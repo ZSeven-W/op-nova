@@ -768,9 +768,19 @@
  }
 
  struct Fragment {
+@@ -65,7 +71,8 @@
+     let world = mat4x4<f32>(x, y, z, t) * vec4<f32>(position, 1.0);
+     // Cofactor matrix handles nonuniform scale without inverting singular transforms.
+     let cofactor = mat3x3<f32>(cross(y.xyz,z.xyz),cross(z.xyz,x.xyz),cross(x.xyz,y.xyz));
+-    return Fragment(camera.view_projection * world, world.xyz, color, uv, cofactor * normal, occlusion, finish, opacity, layer, fabric, tint);
++    let normal_sign = select(1.0, -1.0, dot(x.xyz, cofactor[0]) < 0.0);
++    return Fragment(camera.view_projection * world, world.xyz, color, uv, (cofactor * normal) * normal_sign, occlusion, finish, opacity, layer, fabric, tint);
+ }
+
+ @fragment
 --- /dev/null
 +++ b/crates/jian-render/src/shaders/skinning.wgsl
-@@ -0,0 +1,25 @@
+@@ -0,0 +1,27 @@
 +// Four-influence linear skinning. One deformation feeds both the sun and color passes.
 +struct BindPoint {
 +    x:f32, y:f32, z:f32, nx:f32, ny:f32, nz:f32,
@@ -790,7 +800,9 @@
 +    let p=m*vec4<f32>(v.x,v.y,v.z,1.);
 +    let cofactor=mat3x3<f32>(cross(m[1].xyz,m[2].xyz),cross(m[2].xyz,m[0].xyz),cross(m[0].xyz,m[1].xyz));
 +    let src=vec3<f32>(v.nx,v.ny,v.nz);
-+    let normal=cofactor*src;
++    // Preserve the orientation of the inverse transpose on mirrored bones.
++    let sign_det=select(1.0,-1.0,dot(m[0].xyz,cofactor[0])<0.0);
++    let normal=(cofactor*src)*sign_det;
 +    let n=select(src,normalize(normal),dot(normal,normal)>1e-17);
 +    let j=i*10u;
 +    vertices[j]=p.x;vertices[j+1u]=p.y;vertices[j+2u]=p.z;
@@ -1041,3 +1053,17 @@
                  .ok_or("texture budget exceeded")?;
              images.push(tex);
          }
+--- a/crates/jian-widgets/src/scene3d/skin.rs
++++ b/crates/jian-widgets/src/scene3d/skin.rs
+@@ -163,7 +163,10 @@
+         Self {
+             linear,
+             offset: Vec3A::from_vec4(m.w_axis),
+-            cofactor: Mat3A::from_cols(y.cross(z), z.cross(x), x.cross(y)),
++            // The cofactor is det(M) times the inverse transpose. Normalization
++            // removes its magnitude but a mirrored joint still needs the sign.
++            cofactor: Mat3A::from_cols(y.cross(z), z.cross(x), x.cross(y))
++                * if x.dot(y.cross(z)) < 0. { -1. } else { 1. },
+         }
+     }
+     #[inline]

@@ -570,3 +570,60 @@ fn metal_capture_keeps_frames_and_updates_bones() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn mirrored_skin_normals_follow_inverse_transpose() {
+    use jian_ui::scene3d::{Mat4, Mesh3d, Vec3, VertexWeights};
+    let n = Vec3::new(1., 2., 1.).normalize();
+    let mesh = Mesh3d::new(vec![[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]], vec![0, 1, 2])
+        .unwrap()
+        .with_normals(vec![n.to_array(); 3])
+        .unwrap();
+    for x in [-2., 2.] {
+        let m = Mat4::from_rotation_y(0.3) * Mat4::from_scale(Vec3::new(x, 0.5, 1.5));
+        let blended = VertexWeights { ids: [0, 1, 0, 0], weights: [0.4, 0.6, 0., 0.] };
+        let deformed =
+            mesh.skinned(&[VertexWeights::single(0), blended, VertexWeights::single(1)], &[m, m]).unwrap();
+        let expected = m.inverse().transpose().transform_vector3(n).normalize();
+        for normal in deformed.normals().unwrap() {
+            assert!(Vec3::from(*normal).abs_diff_eq(expected, 1e-5));
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn metal_mirrored_rig_and_instance_match_baked_normals() -> Result<()> {
+    use jian_ui::scene3d::{Mat4, Mesh3d, Object3d, Scene3d, Vec3, VertexWeights};
+    let mut host = WgpuWindowHost::new_offscreen(128, 128, 1.)?;
+    let source = [[-1., -1., 0.], [1., -1., 0.], [0., 1., 0.]];
+    let n = Vec3::new(0.6, 0., 0.8);
+    let mirror = Mat4::from_scale(Vec3::new(-1., 1., 1.));
+    let build = |v: Vec<[f32; 3]>, normal: Vec3| {
+        Mesh3d::new(v, vec![0, 1, 2])
+            .unwrap()
+            .with_normals(vec![normal.to_array(); 3])
+            .unwrap()
+            .with_colors(vec![[255, 255, 255, 255]; 3])
+            .unwrap()
+    };
+    let mut scene = Scene3d::default();
+    scene.light_direction = Vec3::new(-1., 0., 1.).normalize();
+    let baked = build(source.map(|p| [-p[0], p[1], p[2]]).to_vec(), Vec3::new(-0.6, 0., 0.8));
+    scene.objects.push(Object3d::new(1, baked, Mat4::IDENTITY, crate::art::c(0xffffff)));
+    let reference = host.render_viewport_rgba8(&scene)?;
+    let middle = (64 * 128 + 64) * 4;
+    assert!(reference[middle] > 160);
+    let base = build(source.to_vec(), n);
+    scene.objects[0].mesh = base.clone();
+    scene.objects[0].transform = mirror;
+    let instanced = host.render_viewport_rgba8(&scene)?;
+    scene.objects[0].transform = Mat4::IDENTITY;
+    scene.objects[0].mesh = base.bind_skin(vec![VertexWeights::single(0); 3].into(), 1).unwrap();
+    scene.objects[0].mesh.pose_skin(&[mirror]).unwrap();
+    let skinned = host.render_viewport_rgba8(&scene)?;
+    for frame in [&*instanced, &*skinned] {
+        assert!(frame[middle].abs_diff(reference[middle]) <= 1);
+    }
+    Ok(())
+}
