@@ -23,7 +23,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <key>CFBundleIconFile</key><string>Forge.icns</string>
 <key>CFBundleName</key><string>OP Forge</string>
 <key>CFBundleIdentifier</key><string>studio.opforge.editor</string>
-<key>CFBundleVersion</key><string>1</string>
+<key>CFBundleVersion</key><string>2</string>
 <key>CFBundleShortVersionString</key><string>${version}</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
@@ -34,6 +34,13 @@ PLIST
 cp LICENSE THIRD_PARTY_NOTICES.txt "$app/Contents/Resources/"
 cp .deps/op/LICENSE "$app/Contents/Resources/LICENSE-OP"
 cp .deps/op/vendor/jian/LICENSE "$app/Contents/Resources/LICENSE-Jian"
+# Bundle a generic native player. Source builds can also compile it at export time.
+zig="${FORGE_ZIG:-$(command -v zig || true)}"
+if [[ -n "$zig" ]]; then
+    /bin/bash native/windows.sh "$zig" native/windows.c "$app/Contents/Resources/ForgePlayer.exe"
+else
+    echo "Windows export will need Zig on the destination Mac." >&2
+fi
 codesign --force --sign - "$app"
 codesign --verify --strict "$app"
 ditto -c -k --norsrc --noextattr --keepParent "$app" out/OP-Forge-macOS-arm64.zip

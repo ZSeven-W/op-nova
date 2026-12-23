@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>OP Forge</title><link rel="stylesheet" href="screen.css">
+</head>
+<body><main id="game">
+  <header><span id="eyebrow"></span><h1 id="title"></h1><button id="reset">重新开始</button></header>
+  <section class="vitals" id="vitals">
+    <div class="health"><div><strong id="hero"></strong><span id="leftHP"></span></div><i><b id="hbar"></b></i></div>
+    <div class="health threat"><div><strong id="enemy"></strong><span id="rightHP"></span></div><i><b id="ebar"></b></i></div>
+  </section>
+  <section class="arena" id="arena">
+    <div class="unit" id="u0"><canvas></canvas><img alt=""></div>
+    <div class="unit" id="u1"><canvas></canvas><img alt=""></div>
+  </section>
+  <aside id="report" role="status"></aside>
+  <footer><div id="state"></div><div id="buttons"></div></footer>
+  <p id="error" role="alert" hidden></p>
+</main>
+<script src="project.js"></script><script src="runtime.js"></script><script src="play.js"></script>
+</body></html>

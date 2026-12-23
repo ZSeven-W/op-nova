@@ -89,12 +89,7 @@ impl Forge {
                 } else {
                     "打包应用 · 交互式作品集"
                 },
-                labels(&[
-                    "macOS   /   Apple 芯片  .app",
-                    "Android   /   测试签名  .apk",
-                    "iOS   /   模拟器  .app",
-                    "iOS   /   真机未签名  .ipa",
-                ]),
+                labels(&crate::package::LABELS),
                 None,
             ),
             Menu::Developer => (

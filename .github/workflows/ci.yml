@@ -1,0 +1,88 @@
+name: Build and test
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: build-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  package:
+    name: macOS editor and portable exports
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up stable Rust and verified Zig 0.15.2
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          rustup toolchain install stable --profile minimal --component rustfmt --no-self-update
+          rustup default stable
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 -o zig.tar.xz https://ziglang.org/download/0.15.2/zig-aarch64-macos-0.15.2.tar.xz
+          echo '3cc2bab367e185cdfb27501c4b30b1b0653c28d9f73df8dc91488e66ece5fa6b  zig.tar.xz' | shasum -a 256 -c -
+          tar -xf zig.tar.xz
+          echo "FORGE_ZIG=$RUNNER_TEMP/zig-aarch64-macos-0.15.2/zig" >> "$GITHUB_ENV"
+      - name: Compile, sign locally and test the app and exports
+        run: scripts/ci-macos.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tested-builds
+          path: out/ci/
+          if-no-files-found: error
+          compression-level: 1
+          retention-days: 14
+  windows:
+    name: Launch three real Windows players
+    needs: package
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: tested-builds
+      - name: Run graphics startup and embedded replay
+        shell: pwsh
+        run: |
+          $games = @(Get-ChildItem -File -Filter '*.exe')
+          if ($games.Count -ne 3) {throw 'Missing Windows player'}
+          foreach ($game in $games) {
+            Write-Host "Launching $($game.Name)"
+            $process = Start-Process -FilePath $game.FullName -ArgumentList '--self-test' -PassThru
+            if (-not $process.WaitForExit(60000)) { $process.Kill(); throw 'Timed out' }
+            if ($process.ExitCode -ne 0) {throw "Player failed $($process.ExitCode)"}
+          }
+  browser:
+    name: Chrome offline replay and WeChat logic
+    needs: package
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: tested-builds
+          path: bundles
+      - name: Validate mini program structure and run browser tests
+        run: |
+          set -euo pipefail
+          for z in bundles/Orbital*.zip; do unzip -q "$z" -d "expanded/$(basename "$z" .zip)"; done
+          node scripts/check-portable.cjs expanded
+          npm install --ignore-scripts --no-audit --no-fund --prefix "$RUNNER_TEMP/qa" playwright-core@1.65.2
+          NODE_PATH="$RUNNER_TEMP/qa/node_modules" node scripts/check-web.cjs expanded
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: browser-screenshots
+          path: expanded/*.png
+          if-no-files-found: warn
+          retention-days: 7

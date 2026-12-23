@@ -11,12 +11,14 @@ mod dispatch_panel;
 mod imported;
 mod library;
 mod package;
+mod portable;
 mod review;
 mod routing;
 mod samples;
 mod studio;
 mod tools;
 mod ui;
+mod win_export;
 use anyhow::Result;
 use library::{Library, default_dir};
 fn main() -> Result<()> {

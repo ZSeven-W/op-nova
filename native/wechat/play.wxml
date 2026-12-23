@@ -1,0 +1,46 @@
+<view class="screen">
+  <image wx:if="{{background}}" src="{{background}}" class="back" mode="aspectFill"/>
+  <view class="veil"></view>
+  <view class="bar">
+    <text wx:if="{{battle}}">第 {{wave}} / {{count}} 波　 ·　 回合 {{turn}} / {{turns}}</text>
+    <text wx:else>素材 {{page}} / {{count}}</text>
+    <button wx:if="{{battle}}" id="restart" size="mini" bindtap="restart">重新开始</button>
+  </view>
+  <view wx:if="{{battle}}" class="vitals">
+    <view class="health">
+      <text>{{hero}}</text><text class="value">{{hp}} / {{maxHp}}</text>
+      <view class="track"><view class="fill" style="width: {{hpBar}}%"></view></view>
+    </view>
+    <view class="health enemy">
+      <text>{{enemyName}}</text><text class="value">{{enemy}} / {{maxEnemy}}</text>
+      <view class="track"><view class="fill" style="width: {{enemyBar}}%"></view></view>
+    </view>
+  </view>
+  <view class="arena {{battle?'':'gallery'}}">
+    <view class="unit">
+      <canvas type="webgl" id="mesh0" class="body" hidden="{{!!urls[0]}}" bindtouchstart="start" catchtouchmove="drag"></canvas>
+      <image wx:if="{{urls[0]}}" src="{{urls[0]}}" mode="aspectFit" class="body"/>
+    </view>
+    <view wx:if="{{battle}}" class="unit">
+      <canvas type="webgl" id="mesh1" class="body" hidden="{{!!urls[1]}}"></canvas>
+      <image wx:if="{{urls[1]}}" src="{{urls[1]}}" mode="aspectFit" class="body"/>
+    </view>
+  </view>
+  <view class="bottom">
+    <view wx:if="{{error}}" class="error">{{error}}</view>
+    <block wx:if="{{battle}}">
+      <view id="report" class="report">{{report}}</view>
+      <view id="state" class="state">{{outcome===1?'战斗胜利':(outcome===-1?'防线失守':'能量 '+energy+' / 5　 ·　 敌方下击 '+threat)}}</view>
+      <view class="actions" wx:if="{{!outcome}}">
+        <button wx:for="{{cards}}" wx:key="id" id="skill{{index+1}}" data-slot="{{index}}" bindtap="action" class="card color{{index}}" disabled="{{item.locked}}">
+          <text>{{item.name}}</text><text class="details">{{item.compact}}</text><text class="details">能量 {{item.energy}}</text>
+        </button>
+      </view>
+      <button wx:else id="again" class="again" bindtap="restart">再战一局</button>
+    </block>
+    <block wx:else>
+      <view class="state">{{name}}</view>
+      <view class="actions"><button id="prev" class="card" bindtap="move" data-step="-1">上一件</button><button id="next" class="card" bindtap="move" data-step="1">下一件</button></view>
+    </block>
+  </view>
+</view>

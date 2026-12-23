@@ -13,7 +13,16 @@ use std::{
     process::Command,
 };
 
-pub const TARGETS: [&str; 4] = ["macos", "android", "ios-sim", "ios"];
+pub const TARGETS: [&str; 7] = ["macos", "android", "ios-sim", "ios", "windows", "web", "wechat"];
+pub const LABELS: [&str; TARGETS.len()] = [
+    "macOS   /   Apple 芯片  .app",
+    "Android   /   测试签名  .apk",
+    "iOS   /   模拟器  .app",
+    "iOS   /   真机未签名  .ipa",
+    "Windows   /   x64 单文件  .exe",
+    "Web   /   离线网页  .zip",
+    "微信小程序   /   开发者工具工程  .zip",
+];
 fn mesh(m: &op_editor_core::model3d::Model3d) -> Result<Vec<u8>> {
     let scene = op_editor_ui::widgets::model3d::scene(m, 1., 0.);
     pack_geometry(scene.objects)
@@ -21,7 +30,22 @@ fn mesh(m: &op_editor_core::model3d::Model3d) -> Result<Vec<u8>> {
 fn imported_mesh(lib: &Library, name: &str) -> Result<Vec<u8>> {
     pack_geometry(crate::imported::load(&fs::read(lib.path(name)?)?)?.pieces)
 }
-fn pack_geometry(objects: Vec<jian_ui::scene3d::Object3d>) -> Result<Vec<u8>> {
+pub(crate) fn vertex_color(mesh: &jian_ui::scene3d::Mesh3d, i: usize) -> Vec3 {
+    let mut color = Vec3::ONE;
+    if let Some(c) = mesh.colors().and_then(|a| a.get(i)) {
+        color *= Vec3::new(c[0] as f32, c[1] as f32, c[2] as f32) / 255.;
+    }
+    if let (Some(texture), Some(uv)) = (mesh.texture(), mesh.uvs().and_then(|a| a.get(i))) {
+        let [w, h] = texture.size();
+        let x = (uv[0].clamp(0., 1.) * (w - 1) as f32).round() as u32;
+        let y = (uv[1].clamp(0., 1.) * (h - 1) as f32).round() as u32;
+        let t = &texture.pixels()[((y * w + x) * 4) as usize..];
+        color *= Vec3::new(t[0] as f32, t[1] as f32, t[2] as f32) / 255.;
+    }
+
+    color
+}
+pub(crate) fn pack_geometry(objects: Vec<jian_ui::scene3d::Object3d>) -> Result<Vec<u8>> {
     let mut lo = Vec3::splat(f32::INFINITY);
     let mut hi = -lo;
     let mut verts = vec![];
@@ -36,17 +60,7 @@ fn pack_geometry(objects: Vec<jian_ui::scene3d::Object3d>) -> Result<Vec<u8>> {
                 inverse.transform_vector3(normals.map_or(Vec3::Y, |n| n[i].into())).normalize_or_zero();
             lo = lo.min(point);
             hi = hi.max(point);
-            let mut color = Vec3::new(o.color.r, o.color.g, o.color.b);
-            if let Some(c) = o.mesh.colors().and_then(|a| a.get(i)) {
-                color *= Vec3::new(c[0] as f32, c[1] as f32, c[2] as f32) / 255.;
-            }
-            if let (Some(texture), Some(uv)) = (o.mesh.texture(), o.mesh.uvs().and_then(|a| a.get(i))) {
-                let [w, h] = texture.size();
-                let x = (uv[0].clamp(0., 1.) * (w - 1) as f32).round() as u32;
-                let y = (uv[1].clamp(0., 1.) * (h - 1) as f32).round() as u32;
-                let t = &texture.pixels()[((y * w + x) * 4) as usize..];
-                color *= Vec3::new(t[0] as f32, t[1] as f32, t[2] as f32) / 255.;
-            }
+            let color = Vec3::new(o.color.r, o.color.g, o.color.b) * vertex_color(&o.mesh, i);
             verts.push((point, normal, color.to_array()));
         }
         indices.extend(o.mesh.indices().iter().map(|idx| start + *idx));
@@ -84,6 +98,14 @@ fn xml(s: &str) -> String {
     s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
 }
 pub fn build(lib: &Library, target: &str, name: Option<&str>) -> Result<Value> {
+    build_with_appid(lib, target, name, None)
+}
+pub fn build_with_appid(
+    lib: &Library,
+    target: &str,
+    name: Option<&str>,
+    appid: Option<&str>,
+) -> Result<Value> {
     ensure!(TARGETS.contains(&target), "未知平台");
     let entries = lib.list()?;
     let battle = crate::battle::read(lib, crate::battle::LIVE)?;
@@ -104,6 +126,11 @@ pub fn build(lib: &Library, target: &str, name: Option<&str>) -> Result<Value> {
     let work = dir.join("work");
     let assets = work.join("Assets");
     fs::create_dir_all(&assets)?;
+    if matches!(target, "windows" | "web" | "wechat") {
+        let built = crate::portable::build(lib, &dir, target, title, &bundle, battle.as_ref(), appid)?;
+        fs::remove_dir_all(&work)?;
+        return Ok(built);
+    }
     let mut items = vec![];
     for (i, e) in entries.iter().enumerate() {
         let ext = if e.image { e.file.rsplit('.').next().unwrap() } else { "mesh" };

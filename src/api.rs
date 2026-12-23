@@ -22,8 +22,8 @@ pub fn schema() -> Vec<Value> {
         ("acp", "List available and enabled local ACP clients", json!({}), vec![]),
         (
             "package",
-            "Build a standalone native asset viewer",
-            json!({"target":{"type":"string","enum":crate::package::TARGETS},"name":s}),
+            "Package the applied battle or asset gallery for the selected target",
+            json!({"target":{"type":"string","enum":crate::package::TARGETS},"name":s,"appid":s}),
             vec!["target"],
         ),
         (
@@ -86,7 +86,12 @@ pub fn call(lib: &Library, name: &str, args: &Value) -> Result<Value> {
     let mut settings = Settings::load()?;
     Ok(match name {
         "schedule" => crate::dispatch::api(lib, settings, args)?,
-        "package" => crate::package::build(lib, s("target")?, args["name"].as_str())?,
+        "package" => crate::package::build_with_appid(
+            lib,
+            s("target")?,
+            args["name"].as_str(),
+            args["appid"].as_str(),
+        )?,
         "review" => crate::review::review(lib)?,
         "battle" => crate::battle::api(lib, args)?,
         "game" => {
