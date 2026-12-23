@@ -1,0 +1,403 @@
+use crate::{
+    api,
+    library::{Library, doc, read_op, stamp},
+    samples,
+    studio::{Forge, Menu},
+};
+use anyhow::Result;
+use jian_ui::{ElementId, WgpuWindowHost};
+use serde_json::json;
+use std::fs;
+fn fresh() -> Library {
+    Library::open(&std::env::temp_dir().join(format!("opforge-test-{}", stamp())), true).unwrap()
+}
+#[test]
+fn model_round_trip_and_glb() -> Result<()> {
+    let lib = fresh();
+    for e in lib.list()?.iter().filter(|e| !e.image) {
+        let model = lib.model(&e.file)?;
+        assert_eq!(model, read_op(&doc(&model, &e.name)?)?);
+        let bytes = fs::read(lib.export(&e.file)?)?;
+        let glb = jian_ui::scene3d::Model3d::from_bytes(&bytes).map_err(anyhow::Error::msg)?;
+        assert_eq!(glb.primitive_count(), model.parts.len());
+    }
+    fs::remove_dir_all(lib.0)?;
+    Ok(())
+}
+#[test]
+fn compare_before_write() -> Result<()> {
+    let lib = fresh();
+    let file = lib.list()?[0].file.clone();
+    let old = lib.model(&file)?;
+    let edit = json!({"file":file,"part":"琥珀装甲","patch":{"color":"#96ffce"}});
+    api::call(&lib, "patch", &edit)?;
+    assert!(lib.replace(&file, &old, &samples::camera()).is_err());
+    assert!(
+        api::call(&lib, "patch", &json!({"file":file,"part":"琥珀装甲","patch":{"size":[0,-1,0]}}))
+            .is_err()
+    );
+    assert_eq!(lib.model(&file)?.parts[0].color, "#96ffce");
+    assert!(lib.model("../extra.op").is_err());
+    fs::remove_dir_all(lib.0)?;
+    Ok(())
+}
+#[test]
+fn interactive_workspace() -> Result<()> {
+    let lib = fresh();
+    let mut state = Forge::new(lib.clone())?;
+    state.mode(2)?;
+    let mut host = WgpuWindowHost::new_offscreen(1320, 816, 1.)?;
+    let view = host.new_entity(|_| state);
+    host.mount_root_view(&view);
+    let snap = |h: &mut WgpuWindowHost, label: &str| -> Result<()> {
+        let (_, rgba) = h.render_offscreen_rgba8()?;
+        if let Ok(dir) = std::env::var("FORGE_QA") {
+            fs::create_dir_all(&dir)?;
+            image::save_buffer(format!("{dir}/{label}.png"), &rgba, 1320, 816, image::ColorType::Rgba8)?;
+        }
+        Ok(())
+    };
+    let click = |h: &mut WgpuWindowHost, id: ElementId| -> Result<()> {
+        let _ = h.render_offscreen_rgba8()?;
+        let b = h.window().element_bounds(&id).unwrap_or_else(|| panic!("missing {id:?}"));
+        assert!(h.click(b.origin + b.size * 0.5), "{id:?}");
+        Ok(())
+    };
+    snap(&mut host, "home")?;
+    click(&mut host, ("swatch", 3).into())?;
+    assert_eq!(lib.model(&lib.list()?[0].file)?.parts[0].color, "#a690ff");
+    click(&mut host, "undo".into())?;
+    assert_eq!(lib.model(&lib.list()?[0].file)?.parts[0].color, "#ff8c09");
+    click(&mut host, "redo".into())?;
+    click(&mut host, ("plus", 0).into())?;
+    assert_eq!(lib.model(&lib.list()?[0].file)?.parts[0].at[0], 2.);
+    click(&mut host, "developer".into())?;
+    snap(&mut host, "developer")?;
+    click(&mut host, ("option", 1).into())?;
+    assert!(host.read_entity(&view, |s| s.menu == Some(Menu::Mcp)));
+    click(&mut host, "close".into())?;
+    click(&mut host, "package".into())?;
+    snap(&mut host, "package")?;
+    assert!(host.read_entity(&view, |s| s.menu == Some(Menu::Package)));
+    click(&mut host, "close".into())?;
+    click(&mut host, "routing".into())?;
+    click(&mut host, ("rule", 2).into())?;
+    click(&mut host, "choice-tool".into())?;
+    snap(&mut host, "providers")?;
+    assert!(host.click(jian_ui::Point2D::new(420., 190.)));
+    assert!(host.read_entity(&view, |s| s.menu.is_none()));
+    click(&mut host, "routing-close".into())?;
+    click(&mut host, ("mode", 1).into())?;
+    snap(&mut host, "photo")?;
+    assert!(host.read_entity(&view, |s| s.spec().is_none() && s.mode == 1));
+    click(&mut host, "refer".into())?;
+    assert!(host.read_entity(&view, |s| s.mode == 2 && s.reference));
+    click(&mut host, ("tile", 0).into())?;
+    let file = lib.list()?[0].file.clone();
+    api::call(&lib, "patch", &json!({"file":file,"part":"琥珀装甲","patch":{"color":"#118833"}}))?;
+    host.update_entity(&view, |s, _| {
+        s.scan().unwrap();
+        assert_eq!(s.spec().unwrap().parts[0].color, "#118833");
+        assert!(s.history.is_empty())
+    });
+    fs::remove_dir_all(lib.0)?;
+    Ok(())
+}
+
+#[test]
+fn parallel_runs_have_distinct_paths() {
+    let mut seen = std::collections::HashSet::new();
+    for _ in 0..2048 {
+        assert!(seen.insert(stamp()));
+    }
+}
+
+#[test]
+fn focus_and_project_menu() -> Result<()> {
+    use jian_ui::{Modifiers, MouseButton, Point2D};
+    use winit::keyboard::{Key, ModifiersState, NamedKey};
+    let lib = fresh();
+    let mut f = Forge::new(lib.clone())?;
+    let mut host = WgpuWindowHost::new_offscreen(2200, 1408, 2.)?;
+    f.mode(2)?;
+    f.camera.yaw = 37.;
+    f.title_inset = 78.;
+    f.prompt = "保留这条未提交的提示词".into();
+    let v = host.new_entity(|_| f);
+    host.mount_root_view(&v);
+    let frame = |host: &mut WgpuWindowHost, label: &str| -> Result<()> {
+        let (_, bytes) = host.render_offscreen_rgba8()?;
+        if let Ok(dir) = std::env::var("FORGE_QA") {
+            fs::create_dir_all(&dir)?;
+            image::save_buffer(format!("{dir}/{label}.png"), &bytes, 2200, 1408, image::ColorType::Rgba8)?;
+        }
+        Ok(())
+    };
+    let key = |h: &mut WgpuWindowHost, k| {
+        h.update_entity(&v, |s, cx| {
+            crate::desktop::key(s, &Key::Named(k), None, ModifiersState::empty()).unwrap();
+            cx.notify()
+        })
+    };
+    let center = |h: &WgpuWindowHost, id: &'static str| {
+        let b = h.window().element_bounds(&id.into()).unwrap();
+        b.origin + b.size * 0.5
+    };
+    frame(&mut host, "normal")?;
+    let project = host.window().element_bounds(&"project".into()).unwrap();
+    assert!(project.origin.x > 180. && project.origin.x + project.size.x < 464.);
+    let at = center(&host, "project");
+    host.mouse_move(at, Modifiers::empty());
+    host.mouse_down(at, MouseButton::Left, Modifiers::empty(), 1);
+    frame(&mut host, "pressed")?;
+    host.mouse_up(at, MouseButton::Left, Modifiers::empty());
+    frame(&mut host, "project")?;
+    let pop = host.window().element_bounds(&"dropdown".into()).unwrap();
+    assert!(
+        (pop.origin.x - project.origin.x).abs() < 1. && pop.origin.y >= project.origin.y + project.size.y
+    );
+    key(&mut host, NamedKey::Escape);
+    frame(&mut host, "closed")?;
+    let focus = center(&host, "focus");
+    assert!(host.click(focus));
+    frame(&mut host, "focus")?;
+    assert_eq!(host.window().element_bounds(&"stage".into()).unwrap().size, Point2D::new(1100., 704.));
+    assert!(host.window().element_bounds(&"project".into()).is_none());
+    host.update_entity(&v, |s, cx| {
+        s.last_input -= std::time::Duration::from_secs(3);
+        assert!(s.tick().unwrap());
+        cx.notify();
+    });
+    frame(&mut host, "clean")?;
+    assert!(host.window().element_bounds(&"exit-focus".into()).is_none());
+    key(&mut host, NamedKey::Escape);
+    host.read_entity(&v, |s| {
+        assert!(!s.immersive);
+        assert_eq!(s.camera.yaw, 37.);
+        assert_eq!(s.prompt, "保留这条未提交的提示词");
+    });
+    key(&mut host, NamedKey::Tab);
+    key(&mut host, NamedKey::ArrowRight);
+    frame(&mut host, "photo-focus")?;
+    assert!(host.read_entity(&v, |s| s.immersive && s.spec().is_none()));
+    assert!(host.click(center(&host, "exit-focus")));
+    assert!(!host.read_entity(&v, |s| s.immersive));
+    host.update_entity(&v, |s, _| s.typing = true);
+    key(&mut host, NamedKey::Tab);
+    assert!(!host.read_entity(&v, |s| s.immersive));
+    fs::remove_dir_all(lib.0)?;
+    Ok(())
+}
+
+#[test]
+fn design_first_layout_and_harnesses() -> Result<()> {
+    use jian_ui::{Point2D, Rect};
+    for (w, h, provider) in
+        [(1100, 704, "Antigravity"), (1376, 850, "Claude Code"), (1600, 900, "OpenCode")]
+    {
+        let lib = fresh();
+        let mut app = Forge::new(lib.clone())?;
+        app.title_inset = 78.;
+        app.settings.rules[0].priority = vec![crate::routing::Target::new(provider, "")];
+        let mut host = WgpuWindowHost::new_offscreen(w, h, 1.)?;
+        let view = host.new_entity(|_| app);
+        host.mount_root_view(&view);
+        let rect = |host: &WgpuWindowHost, id: ElementId| -> Rect {
+            host.window().element_bounds(&id).unwrap_or_else(|| panic!("no control {id}"))
+        };
+        let click = |host: &mut WgpuWindowHost, id: ElementId| -> Result<()> {
+            let _ = host.render_offscreen_rgba8()?;
+            let b = rect(host, id);
+            assert!(host.click(b.origin + b.size * 0.5));
+            Ok(())
+        };
+        let _ = host.render_offscreen_rgba8()?;
+        assert!(host.window().element_bounds(&("mode", 3).into()).is_none());
+        let input = rect(&host, "brief".into());
+        for id in ["example", "shuffle"] {
+            let box_ = rect(&host, id.into());
+            assert!(
+                input.contains(box_.origin)
+                    && input.contains(box_.origin + box_.size + Point2D::new(0., 9.)),
+                "{input:?} {box_:?}"
+            )
+        }
+        assert!(rect(&host, "split".into()).origin.y + 40. < h as f32);
+        click(&mut host, "shuffle".into())?;
+        assert!(crate::design::brief(&lib)?.is_empty());
+        click(&mut host, "2D".into())?;
+        click(&mut host, "example".into())?;
+        let copy = crate::design::brief(&lib)?;
+        assert!(copy.contains("飞行游戏") && crate::design::flat(&lib));
+        click(&mut host, "manual".into())?;
+        assert!(host.read_entity(&view, |s| {
+            s.design.plan.as_ref().is_some_and(|p| !p.tasks.iter().any(|t| t.kind == "model"))
+        }));
+        click(&mut host, "queue".into())?;
+        assert!(host.read_entity(&view, |s| s.panel.tab == 3 && s.panel.assignments.len() == 3));
+        click(&mut host, ("queue-item", 1).into())?;
+        assert!(host.read_entity(&view, |s| s.panel.assignments.len() == 2 && s.queue_ids() == vec![0, 2]));
+        click(&mut host, "routing-close".into())?;
+        click(&mut host, ("task", 2).into())?;
+        assert!(host.read_entity(&view, |s| s.mode == 3 && !s.prompt.is_empty()));
+        let _ = host.render_offscreen_rgba8()?;
+        for old in ["battle-harness", "battle-model", "provider", "version"] {
+            assert!(host.window().element_bounds(&old.into()).is_none());
+        }
+        click(&mut host, ("attack", 0).into())?;
+        assert!(host.read_entity(&view, |s| s.lab.state.turn == 2));
+        click(&mut host, "damage+".into())?;
+        assert!(host.read_entity(&view, |s| s.lab.state.turn == 1 && s.lab.script.skills[0].damage == 17));
+        click(&mut host, "apply".into())?;
+        assert!(lib.0.join(crate::battle::LIVE).is_file());
+        click(&mut host, ("mode", 2).into())?;
+        let _ = host.render_offscreen_rgba8()?;
+        for old in ["text-tool", "text-version", "model-tool", "provider", "version"] {
+            assert!(host.window().element_bounds(&old.into()).is_none());
+        }
+        click(&mut host, "routing".into())?;
+        click(&mut host, ("rule", 3).into())?;
+        let _ = host.render_offscreen_rgba8()?;
+        let tool = rect(&host, "choice-tool".into());
+        let model = rect(&host, "choice-model".into());
+        assert!(model.origin.x > tool.origin.x + tool.size.x);
+        assert!(model.origin.x + model.size.x < rect(&host, "priority-add".into()).origin.x);
+        assert_eq!(crate::design::brief(&lib)?, copy);
+        fs::remove_dir_all(lib.0)?;
+    }
+    Ok(())
+}
+#[test]
+fn simulate_and_replay_all_edges() -> Result<()> {
+    use crate::battle::Rules;
+    let r = Rules::default();
+    let g = r.compile()?;
+    assert!(!g.path.is_empty());
+    let mut state = r.start();
+    assert!(r.step(state, 2).is_err());
+    for skill in &g.path {
+        state = r.step(state, skill - 1)?;
+    }
+    assert_eq!(r.result(state), 1);
+    assert!(r.step(state, 0).is_err());
+    for seed in 0u32..300 {
+        let mut i = 0;
+        let mut s = r.start();
+        let mut prng = seed;
+        for _ in 0..r.turns {
+            let a = g.rows[i];
+            assert_eq!((a[1], a[2], a[3], a[5]), (s.enemy, s.energy, s.wave as i32, r.threat(s)));
+            prng = prng.wrapping_mul(1664525).wrapping_add(1013904223);
+            let mut action = prng as usize % 3;
+            while a[7 + action] < 0 {
+                action = (action + 1) % 3;
+            }
+            let old = s;
+            s = r.step(s, action)?;
+            i = a[7 + action] as usize;
+            let new = g.rows[i];
+            let card = &r.skills[action];
+            let loss = if new[1] == 0 || new[3] != a[3] { 0 } else { (a[5] - card.guard).max(0) };
+            let hp = ((old.hp + card.heal).min(r.hp) - loss).max(0);
+            assert_eq!(hp, s.hp);
+            assert_eq!(if hp == 0 { -1 } else { new[6] }, r.result(s));
+            if r.result(s) != 0 {
+                break;
+            }
+        }
+    }
+    Ok(())
+}
+#[test]
+fn external_asset_import_and_battle_binding() -> Result<()> {
+    let lib = fresh();
+    let orig = lib.export(&lib.list()?[0].file)?;
+    let file = lib.import(&orig, Some("external"))?;
+    assert_eq!(fs::read(&orig)?, fs::read(lib.export(&file)?)?);
+    let mut s = Forge::new(lib.clone())?;
+    s.select(file.clone())?;
+    assert!(s.is_model() && s.spec().is_none());
+    s.mode(3)?;
+    s.lab.edit(&lib, |r| r.model = file.clone())?;
+    s.load_actors()?;
+    assert_eq!(crate::battle::current(&lib)?.model, file);
+    assert!(crate::imported::load(b"invalid data").is_err());
+    fs::remove_dir_all(lib.0)?;
+    Ok(())
+}
+#[test]
+fn acp_stream_order_and_deny_permission() -> Result<()> {
+    let messages=[
+        json!({"id":1,"result":{"protocolVersion":1}}),
+        json!({"id":2,"result":{"sessionId":"s1","configOptions":[{"id":"model","category":"model","options":[{"value":"a","name":"A"}]}]}}),
+        json!({"id":3,"result":{}}),
+        json!({"method":"session/request_permission","id":"op1","params":{}}),
+        json!({"method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"hey"}}}}),
+        json!({"method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"!"}}}}),
+        json!({"id":4,"result":{"stopReason":"end_turn"}})
+    ].iter().map(|m|m.to_string()).collect::<Vec<_>>().join("\n");
+    let mut sent = vec![];
+    assert_eq!(
+        crate::acp::exchange(
+            &mut sent,
+            messages.as_bytes(),
+            std::path::Path::new("/tmp"),
+            "a",
+            "example",
+            false
+        )?,
+        "hey!"
+    );
+    let log = String::from_utf8(sent)?;
+    assert!(log.contains("session/set_config_option") && log.contains("cancelled"));
+    Ok(())
+}
+
+#[test]
+fn scheduling_respects_capabilities_and_explicit_limits() -> Result<()> {
+    use crate::routing::*;
+    let mut cfg = Settings::default();
+    let explicit = Target::new("Claude Code", "sonnet");
+    cfg.set(3, Rule { priority: vec![explicit.clone()], auto: false })?;
+    cfg.disabled.insert("Claude Code".into());
+    assert!(resolve(&cfg, 3, false).candidates.is_empty());
+    assert!(cfg.set(3, Rule { priority: vec![explicit.clone(), explicit], auto: true }).is_err());
+    assert!(cfg.set(1, Rule { priority: vec![Target::new("DSH", "")], auto: false }).is_err());
+    assert!(
+        resolve(&cfg, 2, true)
+            .candidates
+            .iter()
+            .all(|s| !matches!(s.provider.as_str(), "Antigravity" | "Grok Build" | "DSH" | "Claude Code"))
+    );
+    assert!(resolve(&cfg, 1, false).candidates.iter().all(|s| s.provider != FLOW));
+    assert!(!cfg.rules[3].auto);
+    Ok(())
+}
+#[test]
+fn queue_merges_battle_requirements_and_tracks_selected_tasks() -> Result<()> {
+    let make = |kind: &str, name: &str| crate::design::Task {
+        kind: kind.into(),
+        name: name.into(),
+        brief: name.into(),
+    };
+    let plan = crate::design::Plan {
+        title: "群星".into(),
+        pitch: String::new(),
+        tasks: vec![
+            make("battle", "第一波"),
+            make("model", "主角"),
+            make("battle", "第二波"),
+            make("image", "背景"),
+        ],
+    };
+    let settings = crate::routing::Settings::default();
+    let jobs = crate::dispatch::jobs(&settings, &plan, false, &[])?;
+    assert_eq!(jobs.iter().map(|j| j.kind).collect::<Vec<_>>(), vec![2, 1, 3]);
+    assert_eq!(jobs[2].ids, vec![0, 2]);
+    assert!(jobs[2].prompt.contains("第一波") && jobs[2].prompt.contains("第二波"));
+    let chosen = crate::dispatch::jobs(&settings, &plan, true, &[1])?;
+    assert_eq!(chosen.len(), 1);
+    assert_eq!(chosen[0].kind, 1);
+    assert!(crate::dispatch::jobs(&settings, &plan, true, &[999]).is_err());
+    Ok(())
+}

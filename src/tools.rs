@@ -1,0 +1,474 @@
+use crate::library::{Library, atomic, home, stamp};
+use anyhow::{Context, Result, bail, ensure};
+use op_editor_core::model3d::Model3d;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::{
+    fs,
+    io::{BufRead, BufReader, Read, Write},
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+    sync::mpsc,
+    thread,
+    time::Duration,
+};
+
+pub const KINDS: [&str; 4] = ["text", "image", "model", "battle"];
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Tool {
+    pub name: String,
+    pub kind: String,
+    pub command: String,
+    #[serde(default)]
+    pub args: Vec<String>,
+    #[serde(default)]
+    pub tool: Option<String>,
+    #[serde(default)]
+    pub models: Vec<String>,
+}
+pub use crate::routing::Settings;
+pub fn support() -> PathBuf {
+    std::env::var_os("FORGE_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home().join("Library/Application Support/OP Forge"))
+}
+pub fn tools_path() -> PathBuf {
+    support().join("tools.json")
+}
+pub fn extras() -> Result<Vec<Tool>> {
+    fs::create_dir_all(support())?;
+    let path = tools_path();
+    if !path.exists() {
+        atomic(&path, b"[]\n")?
+    }
+    Ok(serde_json::from_slice(&fs::read(path)?).context("tools.json 格式无效")?)
+}
+pub fn providers(k: usize) -> Vec<String> {
+    let mut names = if k == 1 {
+        vec!["Codex", "Google Flow"]
+    } else {
+        vec!["Codex", "Claude Code", "Antigravity", "DSH", "OpenCode", "Grok Build"]
+    }
+    .into_iter()
+    .map(str::to_string)
+    .collect::<Vec<_>>();
+    if k != 1 {
+        names.extend(crate::acp::enabled().into_iter().map(|v| v.name));
+    }
+    names.extend(extras().unwrap_or_default().into_iter().filter(|t| t.kind == KINDS[k]).map(|t| t.name));
+    names
+}
+pub fn models(name: &str, k: usize) -> Vec<String> {
+    let mut names = vec![String::new()];
+    match name {
+        "Codex" => {
+            if let Ok(raw) = fs::read(home().join(".codex/models_cache.json"))
+                && let Ok(v) = serde_json::from_slice::<Value>(&raw)
+                && let Some(items) = v["models"].as_array()
+            {
+                names.extend(
+                    items
+                        .iter()
+                        .filter(|m| m["visibility"] == "list")
+                        .filter_map(|m| m["slug"].as_str().map(String::from)),
+                );
+            }
+        }
+        name if crate::discovery::NAMES.contains(&name) || name.ends_with(" · ACP") => {
+            names.extend(crate::discovery::cached(name).into_iter().map(|v| v.0));
+        }
+        _ => {
+            if let Some(t) =
+                extras().unwrap_or_default().into_iter().find(|t| t.name == name && t.kind == KINDS[k])
+            {
+                names.extend(t.models)
+            }
+        }
+    }
+    names
+}
+pub fn bin_dirs() -> Vec<PathBuf> {
+    let h = home();
+    let base = h.join("Library/Application Support/OP Forge/Harness");
+    let mut dirs = vec![
+        base.join("node/bin"),
+        base.join("cli/node_modules/.bin"),
+        base.join("cli/node_modules/opencode-darwin-arm64/bin"),
+        base.join("grok-v1/.grok/bin"),
+        h.join(".bun/bin"),
+        h.join(".opencode/bin"),
+        h.join(".local/bin"),
+        h.join("Library/pnpm"),
+        h.join(".grok/bin"),
+        h.join(".cargo/bin"),
+        PathBuf::from("/opt/homebrew/bin"),
+        PathBuf::from("/usr/local/bin"),
+    ];
+    dirs.extend(
+        std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()).filter(|p| p.is_absolute()),
+    );
+    dirs
+}
+pub fn search_path() -> std::ffi::OsString {
+    std::env::join_paths(bin_dirs()).unwrap_or_else(|_| std::env::var_os("PATH").unwrap_or_default())
+}
+pub fn find_bin(name: &str) -> PathBuf {
+    for dir in bin_dirs() {
+        if dir.join(name).is_file() {
+            return dir.join(name);
+        }
+    }
+    PathBuf::from(name)
+}
+pub fn copy(s: &str) -> Result<()> {
+    let mut c = Command::new("/usr/bin/pbcopy").env("LC_CTYPE", "UTF-8").stdin(Stdio::piped()).spawn()?;
+    c.stdin.take().unwrap().write_all(s.as_bytes())?;
+    ensure!(c.wait()?.success(), "复制失败");
+    Ok(())
+}
+pub fn open_flow(prompt: &str) -> Result<()> {
+    copy(prompt)?;
+    Command::new("/usr/bin/open").arg("https://flow.google.com/").spawn()?;
+    Ok(())
+}
+fn rpc<R: BufRead>(out: &mut R, id: u32) -> Result<Value> {
+    loop {
+        let mut s = String::new();
+        ensure!(out.read_line(&mut s)? > 0, "MCP 意外断开");
+        let msg: Value = serde_json::from_str(&s)?;
+        if msg["id"] == id {
+            ensure!(msg.get("error").is_none(), "MCP {}", msg["error"]);
+            return Ok(msg["result"].clone());
+        }
+    }
+}
+pub fn invoke(
+    mut cmd: Command,
+    dir: &Path,
+    input: String,
+    mcp: Option<String>,
+    acp: Option<(String, bool)>,
+) -> Result<String> {
+    let streaming = acp.is_some() || mcp.is_some();
+    let probe = acp.as_ref().is_some_and(|p| p.1);
+    let cwd = dir.to_owned();
+    cmd.current_dir(dir)
+        .env("PATH", search_path())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::from(fs::File::create(dir.join("run.log"))?));
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
+    let mut child = cmd.spawn().context("无法启动工具，请检查安装位置")?;
+    let mut stdin = child.stdin.take().unwrap();
+    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+    let (tx, rx) = mpsc::channel();
+    thread::spawn(move || {
+        let work = move || -> Result<String> {
+            if let Some((model, probe)) = acp {
+                return crate::acp::exchange(stdin, stdout, &cwd, &model, &input, probe);
+            }
+            if let Some(name) = mcp {
+                writeln!(
+                    stdin,
+                    "{}",
+                    json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"op-forge","version":env!("CARGO_PKG_VERSION")}}})
+                )?;
+                rpc(&mut stdout, 1)?;
+                writeln!(stdin, "{}", json!({"jsonrpc":"2.0","method":"notifications/initialized"}))?;
+                writeln!(
+                    stdin,
+                    "{}",
+                    json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":name,"arguments":serde_json::from_str::<Value>(&input)?}})
+                )?;
+                let result = rpc(&mut stdout, 2)?;
+                ensure!(result["isError"] != true, "MCP {}", result["content"][0]["text"]);
+                if let Some(data) = result.get("structuredContent") {
+                    return Ok(data.to_string());
+                }
+                return Ok(result["content"][0]["text"].as_str().context("没有返回文本")?.into());
+            }
+            stdin.write_all(input.as_bytes())?;
+            drop(stdin);
+            let mut content = String::new();
+            stdout.take(8 * 1024 * 1024).read_to_string(&mut content)?;
+            Ok(content)
+        };
+        let _ = tx.send(work());
+    });
+    let response = rx.recv_timeout(Duration::from_secs(if probe { 24 } else { 300 }));
+    let mut ok = false;
+    if response.is_ok() {
+        for _ in 0..60 {
+            if let Some(code) = child.try_wait()? {
+                ok = code.success();
+                break;
+            }
+            thread::sleep(Duration::from_millis(25));
+        }
+    }
+    if child.try_wait()?.is_none() {
+        #[cfg(unix)]
+        {
+            let _ = Command::new("/bin/kill").args(["-TERM", "--", &format!("-{}", child.id())]).status();
+        }
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+    let reply = response.context("生成超时")??;
+    ensure!(
+        ok || (streaming && !reply.trim().is_empty()),
+        "工具执行失败，查看 {}",
+        dir.join("run.log").display()
+    );
+    Ok(reply)
+}
+pub fn parse_json(s: &str) -> Result<Value> {
+    let a = s.find('{').context("没有收到 JSON")?;
+    let b = s.rfind('}').context("JSON 不完整")?;
+    ensure!(a <= b, "JSON 无效");
+    Ok(serde_json::from_str(&s[a..=b])?)
+}
+pub enum Product {
+    Plan(crate::design::Plan),
+    Battle(crate::battle::Rules),
+    Text(String),
+    Model(String, Model3d),
+    File(PathBuf, Option<String>),
+}
+pub fn execute(
+    lib: &Library,
+    target: &crate::routing::Target,
+    k: usize,
+    prompt: &str,
+    source: Option<&str>,
+    before: Option<&crate::battle::Rules>,
+) -> Result<Product> {
+    let planning = k == 4;
+    let k = crate::routing::slot(k);
+    let request = if planning { prompt.to_string() } else { crate::design::context(lib, prompt)? };
+    let prompt = request.as_str();
+    let provider = &target.provider;
+    let model = &target.model;
+    if provider == "Google Flow" {
+        bail!("Google Flow 使用网页工作流，请在桌面打开并拖回图片")
+    }
+    let folder = support().join("Runs").join(stamp().to_string());
+    fs::create_dir_all(&folder)?;
+    let mut brief = match k {
+        0 if planning => crate::design::prompt(&format!(
+            "{}。{prompt}",
+            if crate::design::flat(lib) {
+                "2D 游戏。角色使用透明背景精灵，全部美术任务用 image 类型，不要生成 model 类型"
+            } else {
+                "3D 游戏"
+            }
+        )),
+        3 => crate::battle::brief(before.context("缺少战斗脚本")?, prompt, lib)?,
+
+        0 => format!(
+            "将创意润色成简洁、具体、可执行的中文视觉设计提示词。只返回提示词，最多 180 字，不要运行工具。\n{prompt}"
+        ),
+        1 => format!(
+            "Use the built-in image generation tool to produce ONE new image. Copy the generated image into the current working directory as result.png. Do not edit other files. No code drawing or substitute graphics. Creative brief: {prompt}"
+        ),
+        _ => format!(
+            r##"Design a 3D asset. Reply only with one JSON object, no tools, no code or Markdown. Format {{"name":"中文名称","parts":[{{"id":"body","kind":"sphere","at":[0,0,0],"size":[110,90,80],"rotate":[0,0,0],"color":"#ff9900"}}]}}. Use 1-48 uniquely named parts. Allowed kinds box, sphere, cylinder, torus, cone, capsule. +Y up, +Z toward viewer, rotation XYZ degrees, size 1..230, center model around origin with overall size 200 units. Brief: {prompt}"##
+        ),
+    };
+    let mut reference = None;
+    if let Some(file) = source {
+        let path = lib.path(file)?;
+        if file.to_lowercase().ends_with(".op") && k == 2 {
+            let spec = lib.model(file)?;
+            let parts=spec.parts.iter().map(|p|json!({"id":p.id,"kind":p.kind,"at":p.at,"size":p.size,"rotate":p.rotate,"color":p.color})).collect::<Vec<_>>();
+            brief.push_str(&format!("\nOriginal primitives for reference, preserve unaffected parts. Return the complete part list, up to 256. {}",json!(parts)));
+        } else if !file.to_lowercase().ends_with(".op") && k != 0 {
+            let target = folder.join(format!("reference.{}", path.extension().unwrap().to_string_lossy()));
+            fs::copy(path, &target)?;
+            reference = Some(target);
+        }
+    }
+    let mut stdin = brief.clone();
+    let mut mcp = None;
+    let cmd = match provider.as_str() {
+        "Codex" => {
+            let mut c = Command::new(find_bin("codex"));
+            c.args([
+                "exec",
+                "--ignore-user-config",
+                "--skip-git-repo-check",
+                "--ephemeral",
+                "--color",
+                "never",
+                "--sandbox",
+                if k == 1 { "workspace-write" } else { "read-only" },
+            ]);
+            if !model.is_empty() {
+                c.args(["--model", model]);
+            }
+            if let Some(p) = &reference {
+                c.arg("--image").arg(p);
+            }
+            c.arg("-");
+            c
+        }
+        "Claude Code" => {
+            ensure!(reference.is_none(), "此通道只接受文字或 OP 部件");
+            let mut c = Command::new(find_bin("claude"));
+            c.args(["-p", "--tools", "", "--no-session-persistence", "--output-format", "text"]);
+            if !model.is_empty() {
+                c.args(["--model", model]);
+            }
+            c
+        }
+        "Antigravity" => {
+            ensure!(reference.is_none(), "此通道只接受文字或 OP 部件");
+            let mut c = Command::new(find_bin("agy"));
+            c.args(["--mode", "plan", "--sandbox", "--print-timeout", "285s"]);
+            if !model.is_empty() {
+                c.args(["--model", model]);
+            }
+            c.arg("--print").arg(&brief);
+            stdin.clear();
+            c
+        }
+        "Grok Build" => {
+            let mut c = Command::new(find_bin("grok"));
+            c.args([
+                "--no-memory",
+                "--no-subagents",
+                "--permission-mode",
+                "plan",
+                "--disable-web-search",
+                "--output-format",
+                "plain",
+            ]);
+            if !model.is_empty() {
+                c.arg("--model").arg(model);
+            }
+            c.arg("-p").arg(&brief);
+            stdin.clear();
+            c
+        }
+        "OpenCode" => {
+            let mut c = Command::new(find_bin("opencode"));
+            c.args(["run", "--format", "json", "--agent", "plan"]);
+            if !model.is_empty() {
+                c.arg("--model").arg(model);
+            }
+            if let Some(path) = &reference {
+                c.arg("--file").arg(path);
+            }
+            c
+        }
+        "DSH" => {
+            let mut c = Command::new(find_bin("dsh"));
+            c.args(["--profile", "headless"]);
+            c.arg(&brief);
+            stdin.clear();
+            c
+        }
+        _ if provider.ends_with(" · ACP") => Command::new("noop"),
+        _ => {
+            let tool = extras()?
+                .into_iter()
+                .find(|t| t.name == *provider && t.kind == KINDS[k])
+                .context("未配置工具")?;
+            let mut c = Command::new(find_bin(&tool.command));
+            c.args(tool.args);
+            mcp = tool.tool;
+            stdin=json!({"kind":KINDS[k],"model":model,"prompt":prompt,"brief":brief,"reference":reference,"output_dir":folder}).to_string();
+            c
+        }
+    };
+    let mut answer = if provider == "DSH" && !model.is_empty() {
+        let spec = crate::acp::Adapter {
+            name: "DSH".into(),
+            command: find_bin("dsh").to_string_lossy().into(),
+            args: vec!["--profile".into(), "acp".into()],
+            models: vec![],
+        };
+        crate::acp::call(&spec, model, &brief, false)?
+    } else if provider.ends_with(" · ACP") {
+        let spec =
+            crate::acp::enabled().into_iter().find(|a| a.name == *provider).context("ACP 尚未启用")?;
+        crate::acp::call(&spec, model, &brief, false)?
+    } else {
+        invoke(cmd, &folder, stdin, mcp, None)?
+    };
+    if provider == "OpenCode" {
+        let mut parts = String::new();
+        for line in answer.lines() {
+            if let Ok(e) = serde_json::from_str::<Value>(line) {
+                if e["type"] == "error" {
+                    bail!("OpenCode 生成失败，查看 {}", folder.display())
+                }
+                if e["type"] == "text" {
+                    parts.push_str(e["part"]["text"].as_str().unwrap_or(""));
+                }
+            }
+        }
+        ensure!(!parts.is_empty(), "OpenCode 未返回文本，查看 {}", folder.display());
+        answer = parts;
+    }
+    if provider == "Grok Build" && answer.contains("not authenticated") {
+        bail!("Grok Build 未登录，请先在终端运行 grok 登录")
+    }
+    fs::write(folder.join("reply.txt"), &answer)?;
+    let trace = folder.join("run.log");
+    if planning {
+        let plan: crate::design::Plan = serde_json::from_value(parse_json(&answer)?)?;
+        plan.validate()?;
+        return Ok(Product::Plan(plan));
+    }
+    if k == 3 {
+        let rules: crate::battle::Rules = serde_json::from_value(parse_json(&answer)?)?;
+        rules.validate(lib)?;
+        return Ok(Product::Battle(rules));
+    }
+    if k == 0 {
+        let s =
+            parse_json(&answer).ok().and_then(|v| v["text"].as_str().map(String::from)).unwrap_or(answer);
+        ensure!(!s.trim().is_empty(), "未收到文字，请查看 {}", trace.display());
+        return Ok(Product::Text(s.trim().to_owned()));
+    }
+    if k == 1 {
+        let path = if provider == "Codex" {
+            folder.join("result.png")
+        } else {
+            let result = parse_json(&answer)?;
+            folder.join(result["file"].as_str().context("缺少 file")?)
+        };
+        ensure!(
+            path.is_file() && path.canonicalize()?.starts_with(folder.canonicalize()?),
+            "未收到图片，请查看 {}",
+            trace.display()
+        );
+        let data = fs::read(&path)?;
+        crate::library::validate_image(&data)?;
+        Ok(Product::File(path, Some(format!("生成图-{}", stamp()))))
+    } else {
+        let mut v =
+            parse_json(&answer).with_context(|| format!("没有收到模型，查看 {}", trace.display()))?;
+        if let Some(file) = v["file"].as_str() {
+            let path = folder.join(file).canonicalize()?;
+            ensure!(
+                path.starts_with(folder.canonicalize()?) && crate::imported::external(file),
+                "请将生成的 GLB / glTF 写入本次 output_dir"
+            );
+            crate::imported::load(&fs::read(&path)?)?;
+            return Ok(Product::File(path, v["name"].as_str().map(str::to_owned)));
+        }
+        let name = v["name"].as_str().unwrap_or("新模型").to_owned();
+        crate::library::check(&name)?;
+        v.as_object_mut().context("模型回复应是对象")?.remove("name");
+        let mut spec: Model3d = serde_json::from_value(v)?;
+        spec.softbox = true;
+        spec.validate().map_err(anyhow::Error::msg)?;
+        Ok(Product::Model(name, spec))
+    }
+}

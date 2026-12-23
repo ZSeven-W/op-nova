@@ -1,0 +1,363 @@
+//! One execution path for desktop, CLI, MCP and whole-plan runs.
+use crate::{
+    battle, design,
+    library::{Library, atomic, stamp},
+    routing::{self, FLOW, LABELS, NAMES, Route, Settings, Target},
+    tools::{self, Product},
+};
+use anyhow::{Context, Result, bail, ensure};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::{
+    collections::{BTreeSet, HashMap},
+    fs,
+    sync::Mutex,
+    time::{Instant, UNIX_EPOCH},
+};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Attempt {
+    pub target: Target,
+    pub status: String,
+    pub ms: u64,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Record {
+    pub id: String,
+    pub kind: usize,
+    pub name: String,
+    pub time: u64,
+    pub attempts: Vec<Attempt>,
+    pub status: String,
+    pub output: Option<String>,
+}
+impl Record {
+    fn write(&self, lib: &Library) -> Result<()> {
+        let dir = lib.0.join(".forge/dispatch");
+        fs::create_dir_all(&dir)?;
+        atomic(&dir.join(format!("{}.json", self.id)), &serde_json::to_vec_pretty(self)?)
+    }
+}
+pub fn history(lib: &Library) -> Vec<Record> {
+    let Ok(folder) = fs::read_dir(lib.0.join(".forge/dispatch")) else { return vec![] };
+    let mut paths = folder
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| !p.is_symlink() && p.extension().is_some_and(|e| e == "json"))
+        .collect::<Vec<_>>();
+    paths.sort();
+    paths
+        .into_iter()
+        .rev()
+        .take(60)
+        .filter_map(|p| {
+            let item: Record = serde_json::from_slice(&fs::read(p).ok()?).ok()?;
+            (item.kind < NAMES.len()).then_some(item)
+        })
+        .collect()
+}
+fn save(lib: &Library, project: &str, old: Option<&battle::Rules>, product: Product) -> Result<Value> {
+    Ok(match product {
+        Product::Plan(plan) => {
+            design::publish(lib, project, &plan)?;
+            json!({"plan":plan})
+        }
+        Product::Battle(rules) => {
+            battle::save(lib, battle::DRAFT, &rules, old)?;
+            json!({"battle":rules,"applied":false})
+        }
+        Product::Text(t) => json!({"text":t}),
+        Product::Model(name, m) => json!({"file":lib.add_model(&name,&m)?}),
+        Product::File(path, name) => json!({"file":lib.import(&path,name.as_deref())?}),
+    })
+}
+#[derive(Debug, Clone, Serialize)]
+pub struct Job {
+    #[serde(skip)]
+    pub trace: String,
+    pub kind: usize,
+    pub name: String,
+    pub ids: Vec<usize>,
+    pub route: Route,
+    #[serde(skip)]
+    pub prompt: String,
+}
+impl Job {
+    fn run(&self, lib: &Library, source: Option<&str>, project: &str, dimension: &str) -> Result<Value> {
+        let mut record = Record {
+            id: self.trace.clone(),
+            kind: self.kind,
+            name: self.name.clone(),
+            time: UNIX_EPOCH.elapsed()?.as_secs(),
+            attempts: vec![],
+            status: "等待".into(),
+            output: None,
+        };
+        let result = self.try_next(lib, source, project, dimension, &mut record);
+        if result.is_err() {
+            if let Some(last) = record.attempts.last_mut()
+                && matches!(last.status.as_str(), "运行中" | "输出已验证")
+            {
+                last.status = "项目更新或保存失败".into();
+            }
+            record.status = "失败".into();
+        }
+        // A failed log write must not cause a second, billable request.
+        if let Err(err) = record.write(lib) {
+            eprintln!("记录调度结果失败 {err}");
+        }
+        result
+    }
+    fn try_next(
+        &self,
+        lib: &Library,
+        source: Option<&str>,
+        project: &str,
+        dimension: &str,
+        record: &mut Record,
+    ) -> Result<Value> {
+        ensure!(!self.prompt.trim().is_empty() && self.prompt.len() <= 24000, "请填写任务要求");
+        let old = if self.kind == 3 { Some(battle::current(lib)?) } else { None };
+        let revision =
+            source.map(|f| lib.path(f)?.metadata()?.modified().map_err(anyhow::Error::from)).transpose()?;
+        let check = || -> Result<()> {
+            ensure!(
+                design::brief(lib)? == project && design::dimension(lib) == dimension,
+                "项目设定已变化，已停止调度"
+            );
+            if let Some(script) = &old {
+                ensure!(&battle::current(lib)? == script, "战斗草稿已更新，已停止调度")
+            }
+            if let Some(file) = source {
+                ensure!(
+                    Some(lib.path(file)?.metadata()?.modified()?) == revision,
+                    "参考素材已更新，已停止调度"
+                )
+            }
+            Ok(())
+        };
+        if self.route.candidates.is_empty() {
+            bail!("{}没有可用工具，请在「模型调度」检查登录和分配规则", LABELS[self.kind])
+        }
+        let mut errors = Vec::new();
+        for t in &self.route.candidates {
+            check()?;
+            if t.provider == FLOW {
+                record.status = "待手动导入".into();
+                record.attempts.push(Attempt { target: t.clone(), status: record.status.clone(), ms: 0 });
+                return Ok(json!({"manual":true,"provider":FLOW,"model":"","dispatch":record.id}));
+            }
+            if matches!(t.provider.as_str(), "Claude Code" | "Codex")
+                && !tools::support().join(format!("{}.login", t.provider)).exists()
+                && crate::discovery::login(&t.provider) == Some(false)
+            {
+                record.attempts.push(Attempt { target: t.clone(), status: "未登录".into(), ms: 0 });
+                errors.push(format!("{} · 未登录", t.provider));
+                continue;
+            }
+            record.status = "运行中".into();
+            record.attempts.push(Attempt { target: t.clone(), status: "运行中".into(), ms: 0 });
+            record.write(lib)?;
+            let start = Instant::now();
+            let output = tools::execute(lib, t, self.kind, &self.prompt, source, old.as_ref());
+            let attempt = record.attempts.last_mut().unwrap();
+            attempt.ms = start.elapsed().as_millis() as u64;
+            match output {
+                Ok(output) => {
+                    check()?;
+                    // Persist only after a validated result. A local conflict is terminal.
+                    attempt.status = "输出已验证".into();
+                    let mut value = save(lib, project, old.as_ref(), output)?;
+                    attempt.status = "完成".into();
+                    record.status = "完成".into();
+                    record.output = value["file"].as_str().map(str::to_owned);
+                    value["provider"] = json!(t.provider);
+                    value["model"] = json!(t.model);
+                    value["dispatch"] = json!(record.id);
+                    value["attempts"] = json!(record.attempts);
+                    return Ok(value);
+                }
+                Err(e) => {
+                    let msg = format!("{e:#}");
+                    let reason = if msg.contains("超时") {
+                        "超时"
+                    } else if msg.contains("未登录") {
+                        "未登录"
+                    } else if msg.contains("JSON") || msg.contains("field") || msg.contains("expected") {
+                        "输出无效"
+                    } else {
+                        "调用失败"
+                    };
+                    attempt.status = reason.into();
+                    errors.push(format!("{} · {reason}", t.provider));
+                    if reason == "超时"
+                        || msg.contains("Permission denied")
+                        || e.downcast_ref::<std::io::Error>()
+                            .is_some_and(|e| e.kind() != std::io::ErrorKind::NotFound)
+                    {
+                        return Err(e.context("已暂停，避免重复执行"));
+                    }
+                    if self.route.candidates.len() == 1 {
+                        return Err(e.context(format!("{} 任务失败", t.provider)));
+                    }
+                }
+            }
+        }
+        bail!("{}。详情见设置中的执行记录", errors.join("，"))
+    }
+}
+pub fn generate(
+    lib: &Library,
+    s: &Settings,
+    k: usize,
+    prompt: &str,
+    source: Option<&str>,
+) -> Result<Value> {
+    let photo = source.is_some_and(|f| !f.to_lowercase().ends_with(".op"));
+    if let Some(file) = source {
+        lib.path(file)?;
+        ensure!(
+            matches!(k, 1 | 2) && !crate::imported::external(file) && (k == 2 || photo),
+            "该任务不支持此类型的参考文件"
+        )
+    }
+    let route = routing::resolve(s, k, photo);
+    Job { trace: stamp(), kind: k, name: LABELS[k].into(), ids: vec![], route, prompt: prompt.into() }.run(
+        lib,
+        source,
+        &design::brief(lib)?,
+        design::dimension(lib),
+    )
+}
+
+// Independent assets may run in parallel. All battle requirements are folded into
+// one draft after the assets are visible in the project's library.
+pub fn jobs(s: &Settings, plan: &design::Plan, flat: bool, ids: &[usize]) -> Result<Vec<Job>> {
+    ensure!(ids.iter().all(|i| *i < plan.tasks.len()), "任务编号超出当前清单");
+    let mut assets = vec![];
+    let mut battle: Option<Job> = None;
+    let mut load = HashMap::<String, usize>::new();
+    for (i, t) in plan.tasks.iter().enumerate() {
+        if !ids.is_empty() && !ids.contains(&i) {
+            continue;
+        }
+        let k = if flat && t.kind == "model" { 1 } else { routing::kind(&t.kind)? };
+        if k == 3
+            && let Some(b) = &mut battle
+        {
+            b.ids.push(i);
+            b.name = format!("合并 {} 项战斗要求", b.ids.len());
+            b.prompt.push_str(&format!("\n{}：{}", t.name, t.brief));
+            continue;
+        }
+        let mut route = routing::resolve(s, k, false);
+        if k != 3 && route.preferred == 0 && s.workers > 1 {
+            route.candidates.sort_by_key(|c| load.get(&c.provider).copied().unwrap_or_default());
+        }
+        if let Some(first) = route.candidates.first() {
+            *load.entry(first.provider.clone()).or_default() += 1;
+        }
+        let job = Job {
+            trace: stamp(),
+            kind: k,
+            name: t.name.clone(),
+            ids: vec![i],
+            route,
+            prompt: format!("{}\n{}", t.name, t.brief),
+        };
+        if k == 3 { battle = Some(job) } else { assets.push(job) }
+    }
+    assets.extend(battle);
+    Ok(assets)
+}
+pub fn batch(lib: &Library, s: &Settings, plan: &design::Plan, ids: &[usize]) -> Result<Value> {
+    batch_jobs(lib, s, plan, jobs(s, plan, design::flat(lib), ids)?)
+}
+pub fn batch_jobs(lib: &Library, s: &Settings, plan: &design::Plan, jobs: Vec<Job>) -> Result<Value> {
+    let project = design::brief(lib)?;
+    let dimension = design::dimension(lib);
+    ensure!(design::read_plan(lib, &project).as_ref() == Some(plan), "制作清单已改变，请重新预览");
+    let original = if jobs.iter().any(|j| j.kind == 3) { Some(battle::current(lib)?) } else { None };
+    let results = Mutex::new(vec![Value::Null; jobs.len()]);
+    let perform = |i: usize| {
+        let j = &jobs[i];
+        let execute = || -> Result<Value> {
+            if j.kind == 3 {
+                ensure!(
+                    original.as_ref() == Some(&battle::current(lib)?),
+                    "队列运行期间战斗草稿已更改，未覆盖"
+                );
+            }
+            ensure!(design::read_plan(lib, &project).as_ref() == Some(plan), "制作清单已更新");
+            j.run(lib, None, &project, dimension)
+        };
+        let mut result = match execute() {
+            Ok(v) => {
+                json!({"ok":v["manual"]!=true,"manual":v["manual"]==true,"provider":v["provider"],"model":v["model"],"file":v["file"],"dispatch":v["dispatch"]})
+            }
+            Err(err) => json!({"ok":false,"error":err.to_string()}),
+        };
+        result["ids"] = json!(j.ids);
+        result["name"] = json!(j.name);
+        results.lock().unwrap()[i] = result;
+    };
+    let mut pending = (0..jobs.len()).filter(|i| jobs[*i].kind != 3).collect::<Vec<_>>();
+    while !pending.is_empty() {
+        let mut group = vec![];
+        let mut used = BTreeSet::new();
+        pending.retain(|i| {
+            let key = jobs[*i].route.candidates.first().map(|t| &t.provider);
+            if group.len() < s.workers && used.insert(key) {
+                group.push(*i);
+                false
+            } else {
+                true
+            }
+        });
+        std::thread::scope(|scope| {
+            for i in group {
+                let run = &perform;
+                scope.spawn(move || run(i));
+            }
+        });
+    }
+    for (i, job) in jobs.iter().enumerate() {
+        if job.kind == 3 {
+            perform(i)
+        }
+    }
+    let rows = results.into_inner().unwrap();
+    let completed = rows.iter().filter(|r| r["ok"] == true).count();
+    Ok(json!({"batch":rows,"completed":completed,"total":rows.len()}))
+}
+pub fn api(lib: &Library, mut s: Settings, args: &Value) -> Result<Value> {
+    let op = args["op"].as_str().unwrap_or("preview");
+    if op == "history" {
+        return Ok(json!({"history":history(lib)}));
+    }
+    if op == "configure" {
+        s.configure(args)?;
+        return Ok(json!({"settings":s}));
+    }
+    if op == "batch" || op == "queue" {
+        let plan = design::Design::load(lib)?.plan.context("请先拆分制作清单")?;
+        let ids = if let Some(items) = args.get("indices") {
+            let ids: Vec<usize> = serde_json::from_value(items.clone())?;
+            ensure!(!ids.is_empty(), "请至少选择一项");
+            ids
+        } else {
+            vec![]
+        };
+        if op == "batch" {
+            return batch(lib, &s, &plan, &ids);
+        }
+        return Ok(json!({"jobs":jobs(&s,&plan,design::flat(lib),&ids)?,"workers":s.workers}));
+    }
+    ensure!(op == "preview", "未知调度操作");
+    let mut routes = json!({});
+    for k in routing::ORDER {
+        routes[NAMES[k]] =
+            json!(routing::resolve(&s, k, args["reference_image"] == true && matches!(k, 1 | 2)));
+    }
+    Ok(json!({"routes":routes,"settings":s,"devices":routing::devices()}))
+}

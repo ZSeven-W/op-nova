@@ -1,0 +1,65 @@
+{
+  "title": "轨道防线",
+  "hero": "探索者",
+  "model": "",
+  "hp": 110,
+  "turns": 18,
+  "skills": [
+    {
+      "name": "脉冲射击",
+      "damage": 16,
+      "guard": 0,
+      "heal": 0,
+      "energy": 1
+    },
+    {
+      "name": "折光护盾",
+      "damage": 5,
+      "guard": 22,
+      "heal": 5,
+      "energy": 1
+    },
+    {
+      "name": "星核过载",
+      "damage": 48,
+      "guard": 0,
+      "heal": 0,
+      "energy": -3
+    }
+  ],
+  "waves": [
+    {
+      "name": "巡弋哨兵",
+      "model": "",
+      "hp": 50,
+      "pattern": [
+        9,
+        18,
+        12
+      ],
+      "rage": 4
+    },
+    {
+      "name": "干扰者",
+      "model": "",
+      "hp": 75,
+      "pattern": [
+        14,
+        26,
+        7
+      ],
+      "rage": 5
+    },
+    {
+      "name": "赤曜母舰",
+      "model": "",
+      "hp": 105,
+      "pattern": [
+        16,
+        32,
+        10
+      ],
+      "rage": 6
+    }
+  ]
+}

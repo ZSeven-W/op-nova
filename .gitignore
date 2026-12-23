@@ -1,0 +1,17 @@
+/target/
+/out/
+.DS_Store
+/.deps/
+.env
+.env.*
+*.keystore
+*.p12
+*.mobileprovision
+*.log
+__pycache__/
+*.py[cod]
+.forge/
+.forge.lock
+/Builds/
+/Exports/
+/Reviews/

@@ -1,0 +1,217 @@
+//! Original editable industrial design studies in OP Studio units.
+use op_editor_core::model3d::{
+    Model3d, Part,
+    Solid::{self, *},
+};
+type V = [i32; 3];
+const INK: u32 = 0x202332;
+const STEEL: u32 = 0x505564;
+const WHITE: u32 = 0xeeeae1;
+const AMBER: u32 = 0xff8c09;
+const BLUE: u32 = 0x32eafa;
+#[derive(Default)]
+struct Kit(Vec<Part>);
+impl Kit {
+    fn add(&mut self, name: &str, kind: Solid, at: V, size: V, color: u32, ang: V) {
+        let id = if self.0.iter().any(|p| p.id == name) {
+            format!("{name} {:02}", self.0.len())
+        } else {
+            name.into()
+        };
+        let mut p = Part::new(id, kind);
+        p.group = name.into();
+        p.color = format!("#{color:06x}");
+        p.at = at.map(|v| v as f32);
+        p.size = size.map(|v| v as f32);
+        p.rotate = ang.map(|v| v as f32);
+        p.metallic = if color == STEEL || color == INK { 0.59 } else { 0.22 };
+        p.roughness = 0.32;
+        p.clearcoat = 0.62;
+        p.specular = 0.72;
+        if color == BLUE || color == 0xffbe39 {
+            p.emission = 0.92;
+        }
+        self.0.push(p)
+    }
+    fn p(&mut self, n: &str, k: Solid, a: V, s: V, c: u32) {
+        self.add(n, k, a, s, c, [0; 3]);
+    }
+    fn face(&mut self, n: &str, k: Solid, z: i32, d: i32, h: i32, c: u32) {
+        self.add(n, k, [0, 0, z], [d, h, d], c, [90, 0, 0]);
+    }
+    fn finish(self) -> Model3d {
+        Model3d {
+            parts: self.0,
+            softbox: true,
+            shadows: false,
+            fill_light: 0.56,
+            yaw: 28.,
+            pitch: 12.,
+            zoom: 0.91,
+            ..Default::default()
+        }
+    }
+}
+pub fn probe() -> Model3d {
+    let mut k = Kit::default();
+    k.p("琥珀装甲", Sphere, [0, 0, 14], [173, 165, 153], AMBER);
+    k.p("内骨骼", Sphere, [0, 0, 0], [180, 167, 176], INK);
+    k.p("陶瓷机身", Sphere, [0, 0, -9], [183, 170, 171], WHITE);
+    k.p("尾部护罩", Sphere, [0, 0, -56], [153, 142, 91], AMBER);
+    k.face("后盖", Cylinder, -93, 85, 11, INK);
+    for (i, (z, d, h, c)) in [
+        (65, 129, 14, INK),
+        (73, 124, 8, STEEL),
+        (77, 118, 9, WHITE),
+        (81, 111, 10, INK),
+        (87, 105, 6, 0x414759),
+        (91, 100, 6, 0x101528),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        k.face(&format!("镜头环 {:02}", i + 1), Cylinder, z, d, h, c);
+    }
+    k.p("光学玻璃", Sphere, [0, 0, 91], [97, 97, 34], 0x09132a);
+    for (r, z, c) in [
+        (42, 100, 0x2e4359),
+        (36, 103, 0x086587),
+        (31, 105, 0x133457),
+        (25, 107, BLUE),
+        (21, 108, 0x117391),
+        (17, 109, 0x050d20),
+    ] {
+        k.face("虹膜", Cylinder, z, r * 2, 2, c);
+    }
+    for j in 0..40 {
+        let a = j * 9;
+        let (s, c) = (a as f32).to_radians().sin_cos();
+        k.add(
+            "刻度",
+            Box,
+            [(s * 39.).round() as i32, (c * 39.).round() as i32, 102],
+            [1, if j % 5 == 0 { 5 } else { 3 }, 1],
+            if j % 5 == 0 { BLUE } else { STEEL },
+            [0, 0, -a],
+        );
+    }
+    k.p("高光", Sphere, [-21, 25, 105], [8, 4, 2], 0xc0edff);
+    k.p("高光", Sphere, [-15, 31, 104], [4, 3, 2], 0x6394ca);
+    for s in [-1, 1] {
+        for (x, r, w, c) in [
+            (85, 79, 19, INK),
+            (96, 70, 9, STEEL),
+            (102, 72, 9, INK),
+            (112, 74, 15, AMBER),
+            (125, 71, 17, WHITE),
+            (134, 63, 6, STEEL),
+            (138, 55, 4, INK),
+            (141, 39, 4, 0x334464),
+            (144, 28, 3, BLUE),
+            (146, 23, 3, INK),
+        ] {
+            k.add("推进器", Cylinder, [x * s, 0, -9], [r, w, r], c, [0, 0, 90]);
+        }
+        for j in 0..12 {
+            let a = j * 30;
+            let (sn, cs) = (a as f32).to_radians().sin_cos();
+            k.add(
+                "涡轮",
+                Box,
+                [141 * s, (cs * 21.) as i32, (sn * 21.) as i32 - 9],
+                [3, 8, 3],
+                STEEL,
+                [a + 18, 0, 0],
+            );
+        }
+        for z in [-1, 1] {
+            k.add("关节", Cylinder, [s * 45, -62, 37 * z], [29, 28, 29], INK, [0, 0, 33 * s]);
+            k.add("支架", Capsule, [s * 55, -79, 46 * z], [16, 43, 18], STEEL, [-z * 26, 0, s * 23]);
+            k.add("起落架", Capsule, [s * 62, -88, 50 * z], [15, 39, 17], WHITE, [-z * 22, 0, s * 18]);
+            k.add("脚垫", Sphere, [s * 68, -104, z * 57], [14, 14, 15], AMBER, [0; 3]);
+        }
+        k.add("散热盖", Box, [s * 44, 52, 49], [28, 11, 34], STEEL, [36, 0, -s * 29]);
+        for i in 0..3 {
+            k.add("散热槽", Box, [s * (37 + 6 * i), 60 - i * 3, 53], [3, 5, 22], INK, [36, 0, -s * 29]);
+        }
+        k.add("识别条", Box, [s * 72, 37, 25], [20, 9, 3], INK, [0, s * 69, s * 17]);
+        for j in 0..2 {
+            k.add("状态灯", Box, [s * (73 + 3 * j), 37, 29 - 8 * j], [6, 3, 5], BLUE, [0, s * 69, 0]);
+        }
+    }
+    k.p("底座", Cylinder, [0, -82, 0], [76, 16, 76], STEEL);
+    k.p("下视灯", Cylinder, [0, -91, 0], [48, 6, 48], BLUE);
+    k.p("天线座", Cylinder, [31, 79, -19], [22, 14, 22], INK);
+    k.p("接头", Cylinder, [31, 89, -19], [13, 10, 13], AMBER);
+    k.add("天线", Cylinder, [35, 111, -19], [3, 43, 3], STEEL, [0, 0, -11]);
+    k.p("信标", Sphere, [39, 132, -19], [7; 3], 0xffbe39);
+    k.p("舱盖", Box, [0, 81, 9], [46, 9, 47], 0x454859);
+    for i in -2..=2 {
+        k.p("排气孔", Box, [i * 7, 86, 9], [3, 2, 29], INK);
+    }
+    k.finish()
+}
+pub fn reactor() -> Model3d {
+    let mut k = Kit::default();
+    k.p("能量芯", Cylinder, [0, 0, 0], [51, 151, 51], 0xffbe39);
+    for s in [-1, 1] {
+        for (y, d, h, c) in [
+            (89, 126, 28, STEEL),
+            (70, 131, 9, AMBER),
+            (108, 93, 12, INK),
+            (54, 68, 16, AMBER),
+            (43, 65, 7, INK),
+        ] {
+            k.p("电极", Cylinder, [0, y * s, 0], [d, h, d], c);
+        }
+    }
+    for i in 0..7 {
+        let (a, b) = (i as f32 * std::f32::consts::TAU / 7.).sin_cos();
+        k.p("钛合金框架", Cylinder, [(a * 55.) as i32, 0, (b * 55.) as i32], [8, 159, 8], STEEL);
+        k.p("铜线圈", Torus, [0, (i - 3) * 12, 0], [75, 4, 75], 0xd96922);
+    }
+    k.finish()
+}
+pub fn camera() -> Model3d {
+    let mut k = Kit::default();
+    k.p("机身", Box, [0, 0, 0], [210, 127, 83], 0x323441);
+    k.p("机顶", Box, [0, 51, 0], [211, 32, 86], WHITE);
+    k.p("底板", Box, [0, -57, 0], [212, 15, 85], STEEL);
+    k.p("取景器", Box, [-69, 52, 44], [43, 23, 5], INK);
+    k.p("镜片", Box, [-69, 52, 48], [29, 15, 4], 0x5584b6);
+    k.p("快门", Cylinder, [80, 72, 9], [32, 14, 32], AMBER);
+    k.p("转轮", Cylinder, [-56, 73, 6], [49, 15, 49], STEEL);
+    for (z, d, h, c) in [
+        (45, 117, 15, STEEL),
+        (61, 105, 22, INK),
+        (77, 109, 8, AMBER),
+        (85, 105, 9, INK),
+        (91, 98, 5, STEEL),
+        (95, 85, 6, 0x0e152b),
+        (98, 58, 4, 0x2c447a),
+        (101, 48, 3, 0x101625),
+    ] {
+        k.face("光圈", Cylinder, z, d, h, c);
+    }
+    k.p("反光", Sphere, [-9, 14, 102], [10, 6, 2], BLUE);
+    k.finish()
+}
+pub fn satellite() -> Model3d {
+    let mut k = Kit::default();
+    k.p("中继舱", Cylinder, [0, 0, 0], [68, 127, 68], WHITE);
+    for s in [-1, 1] {
+        k.p("接口", Cylinder, [0, s * 61, 0], [74, 12, 74], STEEL);
+        k.p("太阳翼", Box, [s * 98, 0, 0], [121, 69, 7], 0x394d99);
+        for i in 0..7 {
+            k.p("纵梁", Box, [s * (39 + i * 20), 0, 5], [2, 71, 3], 0x8595b6);
+        }
+        for i in -2..3 {
+            k.p("横梁", Box, [s * 99, 17 * i, 5], [122, 2, 3], 0x929ab1);
+        }
+        k.p("金箔", Cylinder, [0, 40 * s, 0], [70, 21, 70], AMBER);
+    }
+    k.p("天线", Sphere, [0, 78, 0], [112, 23, 112], 0x939db9);
+    k.p("信号端", Cylinder, [0, 98, 0], [4, 33, 4], WHITE);
+    k.p("指示灯", Sphere, [0, 114, 0], [11; 3], BLUE);
+    k.finish()
+}

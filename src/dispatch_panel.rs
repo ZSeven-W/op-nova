@@ -1,0 +1,151 @@
+//! Settings and queue state. A running job always owns an immutable settings snapshot.
+use crate::{
+    dispatch::{self, Record},
+    routing::{self, Rule, Settings, Target},
+    studio::Forge,
+};
+use anyhow::{Context, Result, ensure};
+use serde_json::Value;
+use std::{collections::BTreeSet, sync::mpsc, time::Instant};
+#[derive(Default)]
+pub struct Panel {
+    pub open: bool,
+    pub tab: usize,
+    pub edit: Option<usize>,
+    pub selected: Target,
+    pub page: usize,
+    pub history: Vec<Record>,
+    pub excluded: BTreeSet<usize>,
+    pub results: Vec<Value>,
+    pub queue_plan: Option<crate::design::Plan>,
+    pub devices: Vec<routing::Device>,
+    pub assignments: Vec<dispatch::Job>,
+    pub routes: [routing::Route; 5],
+}
+impl Forge {
+    pub fn update_settings(&mut self, change: impl FnOnce(&mut Settings) -> Result<()>) -> Result<()> {
+        let mut cfg = Settings::load()?;
+        change(&mut cfg)?;
+        cfg.save()?;
+        self.settings = cfg;
+        self.refresh_dispatch();
+        Ok(())
+    }
+    pub fn refresh_dispatch(&mut self) {
+        self.panel.history = dispatch::history(&self.lib);
+        self.panel.devices = routing::devices();
+        self.panel.routes = std::array::from_fn(|k| routing::resolve(&self.settings, k, false));
+        if !self.batch_running {
+            self.preview_queue();
+        }
+    }
+    pub fn preview_queue(&mut self) {
+        let ids = self.queue_ids();
+        self.panel.assignments = if ids.is_empty() {
+            vec![]
+        } else {
+            self.panel
+                .queue_plan
+                .as_ref()
+                .and_then(|plan| dispatch::jobs(&self.settings, plan, self.design.flat, &ids).ok())
+                .unwrap_or_default()
+        };
+    }
+    pub fn show_dispatch(&mut self, tab: usize) {
+        self.typing = false;
+        self.menu = None;
+        self.drag = None;
+        self.panel.open = true;
+        self.panel.tab = tab;
+        self.panel.edit = None;
+        self.panel.page = 0;
+        if !self.batch_running && self.panel.queue_plan != self.design.plan {
+            self.panel.excluded.clear();
+            self.panel.results.clear();
+            self.panel.queue_plan = self.design.plan.clone();
+        }
+        self.refresh_dispatch();
+    }
+    pub fn edit_route(&mut self, k: usize) {
+        self.panel.edit = Some(k);
+        self.panel.page = 0;
+        self.panel.selected = routing::resolve(&self.settings, k, false)
+            .candidates
+            .first()
+            .cloned()
+            .unwrap_or_else(|| Target::new("Codex", ""));
+    }
+    pub fn queue_ids(&self) -> Vec<usize> {
+        (0..self.panel.queue_plan.as_ref().map_or(0, |p| p.tasks.len()))
+            .filter(|id| !self.panel.excluded.contains(id))
+            .collect()
+    }
+    pub fn start_batch(&mut self) -> Result<()> {
+        ensure!(self.busy.is_none(), "有任务正在运行");
+        let plan = self.panel.queue_plan.clone().context("还没有制作清单")?;
+        let ids = self.queue_ids();
+        ensure!(!ids.is_empty(), "请先选择任务");
+        let lib = self.lib.clone();
+        let cfg = self.settings.clone();
+        let jobs = self.panel.assignments.clone();
+        ensure!(!jobs.is_empty(), "没有选中任务");
+        let (tx, rx) = mpsc::channel();
+        self.busy = Some((rx, Instant::now()));
+        self.batch_running = true;
+        self.panel.results.retain(|r| {
+            r["ok"] == true
+                && !ids.iter().any(|i| r["ids"].as_array().is_some_and(|ns| ns.iter().any(|n| n == *i)))
+        });
+        self.status.clear();
+        std::thread::spawn(move || {
+            let _ = tx.send(dispatch::batch_jobs(&lib, &cfg, &plan, jobs));
+        });
+        Ok(())
+    }
+    pub fn dispatch_key(&mut self) {
+        if self.panel.edit.is_some() {
+            self.panel.edit = None;
+            self.panel.page = 0;
+        } else {
+            self.panel.open = false;
+        }
+    }
+    pub fn finish_batch(&mut self, v: &Value) -> Result<()> {
+        self.scan()?;
+        self.panel.results.extend(v["batch"].as_array().cloned().unwrap_or_default());
+        for row in &self.panel.results {
+            if row["ok"] == true
+                && let Some(ids) = row["ids"].as_array()
+            {
+                for i in ids.iter().filter_map(|v| v.as_u64()) {
+                    self.panel.excluded.insert(i as usize);
+                }
+            }
+        }
+        if self.mode == 3 {
+            self.lab.load(&self.lib)?;
+            self.load_actors()?;
+        }
+        self.refresh_dispatch();
+        self.note(format!("已完成 {} / {} 项 · 已完成的任务自动取消勾选", v["completed"], v["total"]));
+        Ok(())
+    }
+    pub fn add_target(&mut self, k: usize) -> Result<()> {
+        let selected = self.panel.selected.clone();
+        self.update_settings(move |s| {
+            let mut rule = s.rules[k].clone();
+            rule.priority.push(selected);
+            s.set(k, rule)
+        })
+    }
+    pub fn reset_rule(&mut self, k: usize) -> Result<()> {
+        self.update_settings(|s| s.set(k, Rule::default()))
+    }
+    pub fn scan_tools(&mut self) {
+        for name in routing::devices().iter().filter(|t| t.status != "未安装") {
+            self.discovery.start(&name.name)
+        }
+        self.refresh_dispatch();
+        self.note("正在检测本机工具和模型");
+    }
+}

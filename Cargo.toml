@@ -1,0 +1,28 @@
+[package]
+name = "op-forge"
+version = "0.1.0"
+license = "MIT"
+description = "A native game workshop for 2D and 3D turn-based battles, built with OP Studio and Jian UI"
+repository = "https://github.com/ZSeven-W/op-forge"
+readme = "README.md"
+rust-version = "1.94"
+edition = "2024"
+publish = false
+
+[dependencies]
+jian-ui = { path = ".deps/op/vendor/jian/crates/jian-ui", features = ["model-3d"] }
+jian-gpu = { path = ".deps/op/vendor/jian/crates/jian-gpu" }
+op-editor-core = { path = ".deps/op/crates/op-editor-core", default-features = false }
+op-editor-ui = { path = ".deps/op/crates/op-editor-ui", default-features = false, features = ["slim-corpus"] }
+winit = "0.30"
+taffy = "0.5"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+anyhow = "1"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
+
+[profile.dev]
+debug = 0
+[profile.release]
+strip = true
+opt-level = 2
