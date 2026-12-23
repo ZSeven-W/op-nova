@@ -18,8 +18,13 @@ with tempfile.TemporaryDirectory() as tmp:
     os.environ["OP_NOVA_HOME"] = str(folder / "settings")
 
     def run(*args, timeout=120):
-        return subprocess.run([exe, "--project", project, *args], check=True, timeout=timeout,
-                              stdout=subprocess.PIPE).stdout
+        try:
+            return subprocess.run([exe, "--project", project, *args], check=True, timeout=timeout,
+                                  stdout=subprocess.PIPE).stdout
+        except subprocess.CalledProcessError:
+            for log in project.glob("Builds/*/work/build.log"):
+                print(log.read_text(encoding="utf-8",errors="replace")[-1800:], flush=True)
+            raise
 
     assert b"OP Nova " in run("--help")
     project = Path(json.loads(run("demo", "3D"))["project"])

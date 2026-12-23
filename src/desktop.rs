@@ -39,6 +39,8 @@ fn run_state(state: Nova, smoke: bool) -> Result<()> {
         ime: false,
         smoke,
         presented: false,
+        started: Instant::now(),
+        retry_frame: None,
     };
     EventLoop::new()?.run_app(&mut desktop)?;
     anyhow::ensure!(!smoke || desktop.presented, "编辑器首帧未显示");
@@ -54,6 +56,8 @@ struct Desktop {
     ime: bool,
     smoke: bool,
     presented: bool,
+    started: Instant,
+    retry_frame: Option<Instant>,
 }
 pub(crate) fn key(s: &mut Nova, key: &Key, text: Option<&str>, mods: ModifiersState) -> Result<()> {
     if *key == Key::Named(NamedKey::Escape) {
@@ -342,9 +346,18 @@ impl ApplicationHandler for Desktop {
                 let _ = host.resize(size.width.max(1), size.height.max(1), scale);
             }
             WindowEvent::RedrawRequested => {
+                if self.retry_frame.is_some_and(|deadline| Instant::now() < deadline) {
+                    return;
+                }
                 if let Err(e) = host.present_surface_frame(|| win.pre_present_notify()) {
-                    eprintln!("{e}");
-                } else if self.smoke {
+                    if self.retry_frame.is_none() {
+                        eprintln!("{e}");
+                    }
+                    self.retry_frame = Some(Instant::now() + Duration::from_millis(220));
+                    return;
+                }
+                self.retry_frame = None;
+                if self.smoke {
                     self.presented = true;
                     host.detach_surface();
                     el.exit();
@@ -450,6 +463,24 @@ impl ApplicationHandler for Desktop {
         win.request_redraw()
     }
     fn about_to_wait(&mut self, el: &ActiveEventLoop) {
+        if self.smoke && self.started.elapsed() > Duration::from_secs(45) {
+            if let Some(host) = &mut self.host {
+                host.detach_surface();
+            }
+            el.exit();
+            return;
+        }
+        if let Some(deadline) = self.retry_frame {
+            if let Some(win) = &self.window
+                && Instant::now() >= deadline
+            {
+                win.request_redraw();
+            }
+            el.set_control_flow(ControlFlow::WaitUntil(
+                deadline.max(Instant::now() + Duration::from_millis(16)),
+            ));
+            return;
+        }
         let tick_ms = if let (Some(h), Some(v)) = (&self.host, &self.view)
             && h.read_entity(v, |s| {
                 s.arena.is_some() || s.mode == 3 && (s.lab.attack.is_some() || s.replay.is_some())

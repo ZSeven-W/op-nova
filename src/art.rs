@@ -20,7 +20,12 @@ impl Media {
             let bytes = std::fs::read(lib.path(&e.file)?)?;
             let image = jian_ui::scene3d::decode_texture(&bytes).map_err(anyhow::Error::msg)?;
             let [w, h] = image.size();
-            Ok(Self::Photo(Arc::new(bytes), e.revision.parse().unwrap_or_default(), w as f32 / h as f32))
+            // File timestamps are not texture identities. Several imported images
+            // can be written in one tick on the same filesystem.
+            use std::hash::{DefaultHasher, Hasher};
+            let mut key = DefaultHasher::new();
+            key.write(&bytes);
+            Ok(Self::Photo(Arc::new(bytes), key.finish(), w as f32 / h as f32))
         } else {
             if crate::imported::external(&e.file) {
                 return Ok(Self::Imported(Arc::new(crate::imported::load(&std::fs::read(

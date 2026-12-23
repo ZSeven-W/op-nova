@@ -498,3 +498,26 @@ fn demo_is_an_independent_editable_project_with_live_replay() -> Result<()> {
     fs::remove_dir_all(root)?;
     Ok(())
 }
+
+#[test]
+fn simultaneous_sprite_and_background_imports_use_distinct_textures() -> Result<()> {
+    use crate::art::Media;
+    let root = std::env::temp_dir().join(format!("nova-texture-{}", stamp()));
+    let lib = crate::demo::create(&root, true)?;
+    let script = crate::battle::current(&lib)?;
+    let fields = [script.sprite, script.background, script.waves[0].sprite.clone()];
+    let when = std::time::SystemTime::now();
+    for path in &fields {
+        fs::OpenOptions::new().write(true).open(lib.0.join(path))?.set_modified(when)?;
+    }
+    let images: Vec<_> = lib.list()?.into_iter().filter(|e| fields.contains(&e.file)).collect();
+    assert_eq!(images.len(), 3);
+    assert!(images.iter().all(|e| e.revision == images[0].revision));
+    let mut ids = std::collections::HashSet::new();
+    for e in &images {
+        let Media::Photo(_, id, _) = Media::load(&lib, e)? else { panic!("missing image") };
+        assert!(ids.insert(id), "duplicate image ID for {}", e.file);
+    }
+    fs::remove_dir_all(root)?;
+    Ok(())
+}

@@ -368,7 +368,7 @@ impl Nova {
             .gap(8.)
             .child(action(
                 chip(104., 34., 0x182838).child(ico("M8 5l11 7L8 19z", 16., AQUA)).child(txt(
-                    if g.auto { "手动接管" } else { "演示 F8" },
+                    if g.auto && g.ended == 0 { "手动接管" } else { "演示 F8" },
                     13.,
                     AQUA,
                     620,
@@ -377,7 +377,7 @@ impl Nova {
                 "survival-auto",
                 |s| {
                     let g = s.arena.as_mut().unwrap();
-                    if g.auto {
+                    if g.auto && g.ended == 0 {
                         g.auto = false;
                     } else {
                         g.restart(true);

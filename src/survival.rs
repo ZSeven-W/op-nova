@@ -674,7 +674,7 @@ mod tests {
         hand.auto = false;
         for _ in 0..7500 {
             if hand.choices.is_some() {
-                hand.select(3 - 1);
+                hand.select(2);
             }
             hand.step();
             if hand.ended != 0 {
@@ -735,7 +735,7 @@ impl crate::studio::Nova {
         }
         match code {
             F8 => {
-                if g.auto {
+                if g.auto && g.ended == 0 {
                     g.auto = false;
                 } else {
                     g.restart(true);

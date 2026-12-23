@@ -13,7 +13,40 @@ fn executable(dir: &Path, name: &str) -> PathBuf {
 fn configured(names: &[&str]) -> Option<PathBuf> {
     names.iter().filter_map(env::var_os).map(PathBuf::from).find(|p| p.is_absolute())
 }
+#[cfg(not(windows))]
 pub(crate) fn build(work: &Path) -> Result<()> {
+    compile(work)
+}
+
+#[cfg(windows)]
+pub(crate) fn build(work: &Path) -> Result<()> {
+    // aapt2 on Windows can fail when its working directory contains non-ASCII
+    // names. Keep SDK paths short and move the verified APK back via Rust.
+    let stage = env::temp_dir().join(format!("nova-apk-{}", crate::library::stamp()));
+    fs::create_dir(&stage)?;
+    let result = (|| -> Result<()> {
+        let temp = stage.join("build");
+        fs::create_dir(&temp)?;
+        fs::create_dir(temp.join("Assets"))?;
+        for name in ["AndroidManifest.xml", "Player.java"] {
+            fs::copy(work.join(name), temp.join(name))?;
+        }
+        for entry in fs::read_dir(work.join("Assets"))? {
+            let f = entry?;
+            ensure!(f.file_type()?.is_file(), "无效的安卓素材");
+            fs::copy(f.path(), temp.join("Assets").join(f.file_name()))?;
+        }
+        compile(&temp)?;
+        fs::copy(stage.join("Preview.apk"), work.parent().unwrap().join("Preview.apk"))?;
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = fs::copy(stage.join("build/build.log"), work.join("build.log"));
+    }
+    let _ = fs::remove_dir_all(&stage);
+    result.with_context(|| format!("Android 打包失败 · {}", work.join("build.log").display()))
+}
+fn compile(work: &Path) -> Result<()> {
     let sdk = configured(&["ANDROID_HOME", "ANDROID_SDK_ROOT"]).unwrap_or_else(|| {
         if cfg!(windows) {
             configured(&["LOCALAPPDATA"])
@@ -27,8 +60,8 @@ pub(crate) fn build(work: &Path) -> Result<()> {
             }
         }
     });
-    let bt = sdk.join("build-tools/36.1.0");
-    let jar = sdk.join("platforms/android-36/android.jar");
+    let bt = sdk.join("build-tools").join("36.1.0");
+    let jar = sdk.join("platforms").join("android-36").join("android.jar");
     ensure!(
         jar.is_file() && executable(&bt, "aapt2").is_file(),
         "请安装 Android SDK 36、Build Tools 36.1.0，或设置 ANDROID_HOME"
@@ -58,8 +91,15 @@ pub(crate) fn build(work: &Path) -> Result<()> {
         let result = c.current_dir(work).output().with_context(|| format!("无法运行 {tool}"))?;
         if !result.status.success() {
             let log = work.join("build.log");
-            fs::write(&log, [result.stdout, result.stderr].concat())?;
-            anyhow::bail!("{tool} 失败，请查看 {}", log.display());
+            let output = [result.stdout, result.stderr].concat();
+            let reason = String::from_utf8_lossy(&output);
+            let stage = c.get_args().next().unwrap_or_default().to_string_lossy();
+            fs::write(&log, &output)?;
+            anyhow::bail!(
+                "{tool} {stage} 失败 ({}) · {}",
+                result.status,
+                reason.lines().take(3).collect::<Vec<_>>().join(" / ")
+            );
         }
         Ok(())
     };
