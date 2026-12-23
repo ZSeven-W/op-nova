@@ -521,3 +521,52 @@ fn simultaneous_sprite_and_background_imports_use_distinct_textures() -> Result<
     fs::remove_dir_all(root)?;
     Ok(())
 }
+
+#[test]
+fn streamed_texture_reuploads_and_recovers_pixels() {
+    use jian_ui::scene3d::{Texture3d, decode_texture};
+    let encoded = include_bytes!("../assets/nova-mark-64.png");
+    let source = decode_texture(encoded).unwrap();
+    let streamed = Texture3d::streamed(encoded.to_vec(), decode_texture).unwrap();
+    assert_eq!(streamed.size(), source.size());
+    let uploaded = streamed.upload_pixels().unwrap();
+    assert_eq!(uploaded.as_ref(), source.pixels());
+    let weak = std::sync::Arc::downgrade(&uploaded);
+    drop(uploaded);
+    assert!(weak.upgrade().is_none(), "staging pixels still retained after upload");
+    assert_eq!(streamed.upload_pixels().unwrap().as_ref(), source.pixels());
+    assert_eq!(streamed.clone().pixels(), source.pixels());
+    assert!(Texture3d::streamed(vec![0; 3], decode_texture).is_err());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn metal_capture_keeps_frames_and_updates_bones() -> Result<()> {
+    use jian_ui::scene3d::{Mat4, Object3d, Scene3d, Vec3, VertexWeights};
+    let mut scene = Scene3d::default();
+    let mut o = Object3d::cuboid(1, Vec3::ZERO, Vec3::ONE, crate::art::c(0xfaa934));
+    o.mesh = o
+        .mesh
+        .clone()
+        .bind_skin(vec![VertexWeights::single(0); o.mesh.positions().len()].into(), 1)
+        .unwrap();
+    scene.objects.push(o);
+    for width in [128u32, 129] {
+        let mut host = WgpuWindowHost::new_offscreen(width, 96, 1.)?;
+        scene.objects[0].mesh.pose_skin(&[Mat4::IDENTITY]).unwrap();
+        let first = host.render_viewport_rgba8(&scene)?;
+        assert_eq!(first.len(), width as usize * 96 * 4);
+        let saved = first.to_vec();
+        assert!(saved.chunks_exact(4).any(|p| p[3] > 0 && p[0] > 0));
+        scene.objects[0].mesh.pose_skin(&[Mat4::from_translation(Vec3::X)]).unwrap();
+        let second = host.render_viewport_rgba8(&scene)?;
+        assert_ne!(&*first, &*second, "pose did not change");
+        assert_eq!(&*first, saved.as_slice(), "an in-use frame was overwritten");
+        drop(first);
+        drop(second);
+        scene.objects[0].mesh.pose_skin(&[Mat4::IDENTITY]).unwrap();
+        let third = host.render_viewport_rgba8(&scene)?;
+        assert_eq!(&*third, saved.as_slice());
+    }
+    Ok(())
+}

@@ -145,7 +145,7 @@ pub fn frames(lib: Library) -> Result<()> {
             cx.notify();
             Ok(())
         })?;
-        let (_, rgba) = host.render_offscreen_rgba8()?;
+        let (_, rgba) = host.render_offscreen_frame()?;
         stream.write_all(&rgba)?;
     }
     Ok(())

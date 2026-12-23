@@ -1,0 +1,4 @@
+interface:
+  display_name: "Nova 性能优化"
+  short_description: "对齐画质与工作负载，定位渲染瓶颈并验证帧率、内存和画面回归"
+  default_prompt: "使用 $nova-performance 对比同一场景的帧耗时、CPU 和内存，保持画质并修复主要瓶颈。"

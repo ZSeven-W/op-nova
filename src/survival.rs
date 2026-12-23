@@ -803,7 +803,7 @@ pub fn frames(lib: crate::library::Library) -> anyhow::Result<()> {
             cx.notify();
             g.ended != 0
         });
-        let (_, rgba) = host.render_offscreen_rgba8()?;
+        let (_, rgba) = host.render_offscreen_frame()?;
         out.write_all(&rgba)?;
         if finished {
             tail += 1;

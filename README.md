@@ -3,7 +3,7 @@
 <p align="center">面向 2D 和 3D 游戏的 AI 原生游戏引擎。和 AI 一起设计玩法、搭建关卡、试玩和发布。</p>
 
 <p align="center">
-  <a href="https://github.com/ZSeven-W/op-nova/releases/tag/v0.1.0">下载 v0.1.0</a> ·
+  <a href="https://github.com/ZSeven-W/op-nova/releases/tag/v0.1.1">下载 v0.1.1</a> ·
   <a href="README.en.md">English</a> ·
   <a href="examples/orbital-defense">示例工程</a> ·
   <a href="docs/scheduling.md">模型调度</a> ·
@@ -18,21 +18,21 @@
 
 ![在引擎内试玩《星潮突围》](docs/screenshots/survival.jpg)
 
-**v0.1.0 提供俯视角实时生存示例和单人回合制战斗编辑器。** 你可以在 Mac、Windows 或 Linux 上用 2D 精灵或 3D 模型搭建关卡。引擎负责结算每一回合、检查关卡能否通关，并将游戏导出到桌面、手机、浏览器和微信小程序。玩家可以离线游玩。
+**v0.1.1 提供俯视角实时生存示例和单人回合制战斗编辑器。** 你可以在 Mac、Windows 或 Linux 上用 2D 精灵或 3D 模型搭建关卡。引擎负责结算每一回合、检查关卡能否通关，并将游戏导出到桌面、手机、浏览器和微信小程序。玩家可以离线游玩。
 
 你和 AI 操作同一个项目。比如，你在编辑器里定好三波敌人的出场顺序，让 AI 通过 CLI 或 MCP 起草技能，再亲自试玩、调整伤害，决定是否应用。策划、生图、建模和战斗脚本可以[分别指定模型](docs/scheduling.md)，也可以全程手动制作。
 
 引擎用 Rust 编写。[Jian UI](https://github.com/ZSeven-W/jian) 提供编辑器界面和 3D 视口，[OP Studio](https://github.com/ZSeven-W/op-studio) 提供模型编辑与导出能力。
 
-## 下载 OP Nova 0.1.0
+## 下载 OP Nova 0.1.1
 
 | 电脑 | 编辑器本体 | 怎么启动 |
 | --- | --- | --- |
-| macOS 14+ · Apple 芯片 | [Mac ZIP](https://github.com/ZSeven-W/op-nova/releases/download/v0.1.0/OP-Nova-v0.1.0-macOS-arm64.zip) | 解压，把 OP Nova.app 拖到「应用程序」 |
-| Windows 10/11 · x64 | [Windows ZIP](https://github.com/ZSeven-W/op-nova/releases/download/v0.1.0/OP-Nova-v0.1.0-Windows-x64.zip) | 完整解压，保留 Resources 文件夹，双击 OP Nova.exe |
-| Linux · x86-64 | [Linux tar.gz](https://github.com/ZSeven-W/op-nova/releases/download/v0.1.0/OP-Nova-v0.1.0-Linux-x64.tar.gz) | 在图形桌面解压，进入 op-nova 文件夹运行 ./op-nova |
+| macOS 14+ · Apple 芯片 | [Mac ZIP](https://github.com/ZSeven-W/op-nova/releases/download/v0.1.1/OP-Nova-v0.1.1-macOS-arm64.zip) | 解压，把 OP Nova.app 拖到「应用程序」 |
+| Windows 10/11 · x64 | [Windows ZIP](https://github.com/ZSeven-W/op-nova/releases/download/v0.1.1/OP-Nova-v0.1.1-Windows-x64.zip) | 完整解压，保留 Resources 文件夹，双击 OP Nova.exe |
+| Linux · x86-64 | [Linux tar.gz](https://github.com/ZSeven-W/op-nova/releases/download/v0.1.1/OP-Nova-v0.1.1-Linux-x64.tar.gz) | 在图形桌面解压，进入 op-nova 文件夹运行 ./op-nova |
 
-[版本说明](docs/release-notes.md) · [构建源码](https://github.com/ZSeven-W/op-nova/releases/download/v0.1.0/OP-Nova-v0.1.0-source.tar.gz) · [SHA-256 校验文件](https://github.com/ZSeven-W/op-nova/releases/download/v0.1.0/SHA256SUMS)
+[版本说明](docs/release-notes.md) · [构建源码](https://github.com/ZSeven-W/op-nova/releases/download/v0.1.1/OP-Nova-v0.1.1-source.tar.gz) · [SHA-256 校验文件](https://github.com/ZSeven-W/op-nova/releases/download/v0.1.1/SHA256SUMS)
 
 Mac 版采用临时签名，未经 Apple 公证。Windows 版未签名。Linux 版以 Ubuntu 24.04 为构建环境，需要 Vulkan 或 OpenGL 驱动和中文字体。文件对话框使用 zenity，打开文件依赖 xdg-utils，剪贴板使用 wl-clipboard 或 xclip。
 
@@ -139,6 +139,12 @@ cargo test --release --locked
 python3 scripts/integration.py target/release/op-nova
 python3 scripts/check-dispatch.py target/release/op-nova
 ```
+
+### 性能分析
+
+在 Codex 中使用 [`$nova-performance`](.agents/skills/nova-performance/SKILL.md) 定位帧率、内存和录制瓶颈。对比两次构建时，固定游戏轨迹和画质设置，分别记录绘制、像素读回和编码时间。可用[逐帧统计脚本](.agents/skills/nova-performance/scripts/compare.py) 检查帧序与汇总结果。
+
+`scripts/prepare.sh` 会在锁定版本的 Jian UI 上应用[渲染补丁](scripts/patches/jian-rendering.patch)。补丁变化时会重建依赖目录，直接修改 `.deps` 的内容不会保留。
 
 ### CLI 与 MCP
 

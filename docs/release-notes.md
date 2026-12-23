@@ -1,4 +1,17 @@
-## OP Nova · 星启
+## OP Nova · 星启 0.1.1
+
+### 渲染、录制与内存优化
+
+- **录制更省内存带宽。** 《轨道防线》和《星潮突围》复用 GPU 读回缓冲区。行对齐时，录制程序可以直接读取映射帧。尚未使用完的帧不会被后续画面覆盖。
+- **降低模型贴图的常驻开销。** 导入 glTF 时保留压缩源数据，按需解码并上传贴图，释放临时 RGBA 数据。仍被关卡引用的材质可以在切换镜头后继续使用。原有贴图尺寸和导入预算保持不变。
+- **减少重复绘制。** 3D 视口分别检查相机和光源的可见范围，保留来自画面外的阴影。全不透明场景可以提前剔除被遮挡的片元。阴影滤波合并相邻采样，保留原有覆盖范围。
+- **为原生项目提供 GPU 蒙皮和独立视口读回。** 支持计算着色器的设备可通过新接口更新骨骼矩阵，阴影和颜色绘制共用变形后的顶点。保留 CPU 蒙皮路径和带界面的录制方式。
+- **新增性能分析 Skill。** 从源码目录使用 `$nova-performance`，可对齐测试场景，核对原始帧序和 GPU 报错，汇总多轮平均帧率、1% Low、P95 帧耗时、CPU 与内存数据。
+- **构建和测试。** macOS 默认使用 GitHub 托管的 macOS 26 Apple 芯片运行器。新增贴图重新上传、骨骼姿态更新、非对齐帧宽和读回缓冲区复用的回归测试。
+
+升级已有源码工作区后，先运行 `scripts/prepare.sh`。它会把渲染补丁应用到锁定版本的 Jian UI。桌面版用户可直接下载对应系统的编辑器。
+
+### 本版包含的示例
 
 星启是一款面向 2D 和 3D 游戏的 AI 原生游戏引擎。本版包含俯视角实时生存游戏《星潮突围》和可编辑的 2D / 3D 回合制关卡《轨道防线》。你和 AI 可以在同一项目里修改设定、素材与战斗脚本，所有生成结果都可以在应用前试玩。
 
@@ -46,5 +59,7 @@ Web 解压后可直接打开 index.html。Linux 游戏需要 GTK 3。微信小�
 从 OP Forge 升级时，Mac 版会在新目录尚未创建的情况下沿用旧项目和模型配置。若 MCP 客户端引用了旧应用路径，请从「开发者工具」复制新配置。下载后可使用 SHA256SUMS 校验编辑器和源码归档。
 
 ### English
+
+Version 0.1.1 reduces redundant GPU readbacks and texture memory use. Both built-in recorders can consume mapped, row-aligned frames directly. Imported glTF textures keep compressed source data for re-upload. The renderer adds separate camera and shadow culling, an opaque rendering path and opt-in GPU skinning for native projects. The repository includes the `$nova-performance` skill for repeatable comparisons and frame-time analysis. Run `scripts/prepare.sh` before rebuilding an existing source checkout.
 
 OP Nova includes a real-time top-down survival game and an editor for single-player turn-based combat. Play Star Surge from the home screen or open Orbital Defense from the project menu. Star Surge can be exported for the current desktop host. Download the editor for Apple silicon macOS, Windows x64 or Linux x64. Extract the entire archive and keep the Resources directory. Play locally without an AI account, or route planning, art, modeling and battle scripting to separate tools. All three editors export turn-based games for Windows, Linux, Android, the web and WeChat Mini Programs. Apple game targets require the Mac editor and Xcode. Android packages are debug-signed. WeChat projects were tested offline only.

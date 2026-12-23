@@ -1,7 +1,7 @@
 <p align="center"><img src="assets/nova.png" alt="OP Nova" width="104"></p>
 <h1 align="center">OP Nova · 星启</h1>
 <p align="center">An AI-native game engine for 2D and 3D games, from the first gameplay idea to a playable export.</p>
-<p align="center"><a href="https://github.com/ZSeven-W/op-nova/releases/tag/v0.1.0">Download v0.1.0</a> · <a href="README.md">简体中文</a> · <a href="examples/orbital-defense">Example project</a> · <a href="LICENSE">MIT</a></p>
+<p align="center"><a href="https://github.com/ZSeven-W/op-nova/releases/tag/v0.1.1">Download v0.1.1</a> · <a href="README.md">简体中文</a> · <a href="examples/orbital-defense">Example project</a> · <a href="LICENSE">MIT</a></p>
 
 <p align="center">
   <a href="https://github.com/ZSeven-W/op-nova/actions/workflows/ci.yml"><img alt="Build and test" src="https://github.com/ZSeven-W/op-nova/actions/workflows/ci.yml/badge.svg?branch=main"></a>
@@ -11,7 +11,7 @@
 
 ![The Orbital Defense battle editor](docs/screenshots/battle.png)
 
-**Version 0.1.0 includes a real-time survival game and a turn-based combat editor.** Build encounters with 2D sprites or 3D models. The engine resolves each turn, searches for a winning sequence and exports games that run offline on desktop, mobile, the web and WeChat.
+**Version 0.1.1 includes a real-time survival game and a turn-based combat editor.** Build encounters with 2D sprites or 3D models. The engine resolves each turn, searches for a winning sequence and exports games that run offline on desktop, mobile, the web and WeChat.
 
 You and your AI tools work on the same project. For example, arrange three waves of enemies in the editor, have an agent draft skills through the CLI or MCP, then playtest and adjust the damage before applying the draft. You can choose different models for planning, art, modeling and battle scripts, or work entirely by hand.
 
@@ -21,11 +21,11 @@ OP Nova is written in Rust. [Jian UI](https://github.com/ZSeven-W/jian) renders 
 
 | Host | Download | Start |
 | --- | --- | --- |
-| Apple silicon · macOS 14+ | [Mac ZIP](https://github.com/ZSeven-W/op-nova/releases/download/v0.1.0/OP-Nova-v0.1.0-macOS-arm64.zip) | Move OP Nova.app to Applications. The build is ad-hoc signed and has not been notarized. |
-| Windows 10/11 x64 | [Windows ZIP](https://github.com/ZSeven-W/op-nova/releases/download/v0.1.0/OP-Nova-v0.1.0-Windows-x64.zip) | Extract the entire archive and launch OP Nova.exe. It is unsigned. |
-| Linux x86-64 | [Linux tar.gz](https://github.com/ZSeven-W/op-nova/releases/download/v0.1.0/OP-Nova-v0.1.0-Linux-x64.tar.gz) | Extract and run ./op-nova from the op-nova directory on a graphical desktop. |
+| Apple silicon · macOS 14+ | [Mac ZIP](https://github.com/ZSeven-W/op-nova/releases/download/v0.1.1/OP-Nova-v0.1.1-macOS-arm64.zip) | Move OP Nova.app to Applications. The build is ad-hoc signed and has not been notarized. |
+| Windows 10/11 x64 | [Windows ZIP](https://github.com/ZSeven-W/op-nova/releases/download/v0.1.1/OP-Nova-v0.1.1-Windows-x64.zip) | Extract the entire archive and launch OP Nova.exe. It is unsigned. |
+| Linux x86-64 | [Linux tar.gz](https://github.com/ZSeven-W/op-nova/releases/download/v0.1.1/OP-Nova-v0.1.1-Linux-x64.tar.gz) | Extract and run ./op-nova from the op-nova directory on a graphical desktop. |
 
-[Source for this build](https://github.com/ZSeven-W/op-nova/releases/download/v0.1.0/OP-Nova-v0.1.0-source.tar.gz) · [SHA-256 checksums](https://github.com/ZSeven-W/op-nova/releases/download/v0.1.0/SHA256SUMS)
+[Source for this build](https://github.com/ZSeven-W/op-nova/releases/download/v0.1.1/OP-Nova-v0.1.1-source.tar.gz) · [SHA-256 checksums](https://github.com/ZSeven-W/op-nova/releases/download/v0.1.1/SHA256SUMS)
 
 Linux builds target Ubuntu 24.04. Install a graphics driver, CJK fonts, zenity, xdg-utils and either wl-clipboard or xclip.
 
@@ -62,6 +62,12 @@ project="$projects/轨道防线"
 Compare the [game brief](examples/orbital-defense/game.md), [battle rules](examples/orbital-defense/battle.json) and [winning sequence](examples/orbital-defense/solution.json). The sample ends in victory on turn 11 with 33 HP. Try lowering the turn limit from 18 to 10 and run the solver again. Can you still defend the station?
 
 The build script fetches the required source modules at pinned public Git commits. If you already have both Git repositories, set `OP_REPO` and `JIAN_REPO` to use them. Run `scripts/prepare.sh` before invoking Cargo directly.
+
+### Performance profiling
+
+Use the [`$nova-performance` skill](.agents/skills/nova-performance/SKILL.md) to investigate frame pacing, memory and recording overhead. Match camera paths and quality settings, then measure drawing, readback and encoding separately. The [comparison script](.agents/skills/nova-performance/scripts/compare.py) checks frame order and summarizes repeated runs.
+
+`scripts/prepare.sh` applies the [rendering patch](scripts/patches/jian-rendering.patch) to the pinned Jian UI sources. When the patch changes, the script replaces the generated dependency directory. Keep any local work outside `.deps`.
 
 ### Upgrading from OP Forge
 

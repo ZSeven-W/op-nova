@@ -1,0 +1,1043 @@
+--- a/crates/jian-gpu/src/context.rs
++++ b/crates/jian-gpu/src/context.rs
+@@ -466,7 +466,14 @@
+     config: &GpuConfig,
+ ) -> Result<(wgpu::Device, wgpu::Queue, AdapterCapabilities), GpuError> {
+     let adapter_limits = adapter.limits();
+-    let limits = wgpu::Limits::downlevel_webgl2_defaults().using_resolution(adapter_limits.clone());
++    // Use the compute-capable baseline only on adapters that advertise it.
++    let compute = wgpu::Limits::downlevel_defaults();
++    let limits = if compute.check_limits(&adapter_limits) {
++        compute
++    } else {
++        wgpu::Limits::downlevel_webgl2_defaults()
++    }
++    .using_resolution(adapter_limits.clone());
+
+     let (device, queue) = adapter
+         .request_device(&wgpu::DeviceDescriptor {
+--- a/crates/jian-gpu/src/offscreen.rs
++++ b/crates/jian-gpu/src/offscreen.rs
+@@ -10,6 +10,7 @@
+
+ /// Offscreen render target backed by non-linear `Rgba8Unorm` textures.
+ pub struct OffscreenTarget {
++    staging: std::sync::Arc<std::sync::Mutex<Option<wgpu::Buffer>>>,
+     width: u32,
+     height: u32,
+     sample_count: u32,
+@@ -22,6 +23,36 @@
+     depth_stencil_view: wgpu::TextureView,
+ }
+
++/// One complete CPU-accessible frame. The underlying staging buffer is
++/// recycled only when the last read is complete. Padded rows are packed.
++pub enum CaptureFrame {
++    Owned(Vec<u8>),
++    Shared(MappedPixels),
++}
++pub struct MappedPixels {
++    view: Option<wgpu::BufferView>,
++    buffer: wgpu::Buffer,
++    pool: std::sync::Arc<std::sync::Mutex<Option<wgpu::Buffer>>>,
++}
++impl std::ops::Deref for CaptureFrame {
++    type Target = [u8];
++    fn deref(&self) -> &[u8] {
++        match self {
++            Self::Owned(bytes) => bytes,
++            Self::Shared(frame) => frame.view.as_deref().expect("mapped pixels"),
++        }
++    }
++}
++impl Drop for MappedPixels {
++    fn drop(&mut self) {
++        drop(self.view.take());
++        self.buffer.unmap();
++        let mut pool = self.pool.lock().unwrap_or_else(|e| e.into_inner());
++        if pool.is_none() {
++            *pool = Some(self.buffer.clone());
++        }
++    }
++}
+ impl OffscreenTarget {
+     /// Allocate a new headless offscreen target using the adapter's preferred
+     /// MSAA sample count (4x when supported).
+@@ -103,6 +134,7 @@
+             depth_stencil_texture.create_view(&wgpu::TextureViewDescriptor::default());
+
+         Ok(Self {
++            staging: Default::default(),
+             width,
+             height,
+             sample_count,
+@@ -180,6 +212,23 @@
+     /// Copy the resolved `Rgba8Unorm` color texture back to CPU memory as
+     /// tightly-packed `width * height * 4` premultiplied RGBA8 bytes.
+     pub fn readback_rgba8(&self, ctx: &GpuContext) -> Result<Vec<u8>, GpuError> {
++        let encoder = ctx
++            .device()
++            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
++                label: Some("jian-gpu-readback-encoder"),
++            });
++        Ok(match self.submit_and_readback(ctx, encoder)? {
++            CaptureFrame::Owned(v) => v,
++            shared => shared.to_vec(),
++        })
++    }
++
++    /// Append the final copy to the render commands so Metal sees one submission.
++    pub fn submit_and_readback(
++        &self,
++        ctx: &GpuContext,
++        mut encoder: wgpu::CommandEncoder,
++    ) -> Result<CaptureFrame, GpuError> {
+         if self.device_epoch != ctx.device_epoch() {
+             return Err(GpuError::DeviceLost {
+                 epoch: self.device_epoch,
+@@ -191,18 +240,17 @@
+         let padded_bpr = unpadded_bpr.div_ceil(align) * align;
+         let buffer_size = u64::from(padded_bpr) * u64::from(self.height);
+
+-        let staging = ctx.device().create_buffer(&wgpu::BufferDescriptor {
+-            label: Some("jian-gpu-offscreen-readback"),
+-            size: buffer_size,
+-            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+-            mapped_at_creation: false,
+-        });
+-
+-        let mut encoder = ctx
+-            .device()
+-            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+-                label: Some("jian-gpu-readback-encoder"),
+-            });
++        let mut saved = self.staging.lock().unwrap_or_else(|e| e.into_inner());
++        let staging = saved.take().unwrap_or_else(|| {
++            ctx.device().create_buffer(&wgpu::BufferDescriptor {
++                label: Some("jian-gpu-offscreen-readback"),
++                size: buffer_size,
++                usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
++                mapped_at_creation: false,
++            })
++        });
++
++        drop(saved);
+         encoder.copy_texture_to_buffer(
+             wgpu::TexelCopyTextureInfo {
+                 texture: &self.color_texture,
+@@ -238,16 +286,20 @@
+             .map_err(|e| GpuError::ReadbackFailed(format!("buffer map error: {e}")))?;
+
+         let mapped = slice.get_mapped_range();
+-        let mut pixels = vec![0u8; (unpadded_bpr * self.height) as usize];
++        let bytes = CaptureFrame::Shared(MappedPixels {
++            view: Some(mapped),
++            buffer: staging,
++            pool: self.staging.clone(),
++        });
++        if unpadded_bpr == padded_bpr {
++            return Ok(bytes);
++        }
++        let mut pixels = Vec::with_capacity((unpadded_bpr * self.height) as usize);
+         for row in 0..self.height as usize {
+             let src_start = row * padded_bpr as usize;
+-            let dst_start = row * unpadded_bpr as usize;
+-            pixels[dst_start..dst_start + unpadded_bpr as usize]
+-                .copy_from_slice(&mapped[src_start..src_start + unpadded_bpr as usize]);
+-        }
+-        drop(mapped);
+-        staging.unmap();
+-        Ok(pixels)
++            pixels.extend_from_slice(&bytes[src_start..src_start + unpadded_bpr as usize]);
++        }
++        Ok(CaptureFrame::Owned(pixels))
+     }
+
+     /// Read back a single pixel `(x, y)` from a previously fetched RGBA8 buffer.
+--- a/crates/jian-render/src/renderer.rs
++++ b/crates/jian-render/src/renderer.rs
+@@ -218,6 +218,41 @@
+         self.transparent_tex = tex;
+         self.transparent_view = view;
+         self.device_epoch = epoch;
++    }
++
++    /// One full-frame 3D view without 2D composition. Reuse its resolved color target.
++    pub fn render_viewport_rgba8(
++        &mut self,
++        ctx: &GpuContext,
++        scene: &jian_widgets::scene3d::Scene3d,
++        w: u32,
++        h: u32,
++    ) -> Result<jian_gpu::offscreen::CaptureFrame, RenderError> {
++        self.sync_epoch(ctx);
++        self.image_cache
++            .begin_frame(ctx.device(), ctx.device_epoch());
++        self.viewports.begin_frame();
++        let mut encoder = ctx
++            .device()
++            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
++                label: Some("jian-direct-viewport"),
++            });
++        self.viewports
++            .draw(
++                ctx,
++                &mut encoder,
++                &mut self.image_cache,
++                RectF::new(0., 0., w as f32, h as f32),
++                1.,
++                scene,
++            )?
++            .ok_or(RenderError::GeometryTooLarge)?;
++        self.viewports.end_frame(&mut self.image_cache);
++        let frame = self.viewports.first_target();
++        if (frame.width(), frame.height()) != (w, h) {
++            return Err(RenderError::GeometryTooLarge);
++        }
++        Ok(frame.submit_and_readback(ctx, encoder)?)
+     }
+
+     /// Render `scene` onto a headless [`OffscreenTarget`] and submit to the GPU queue.
+--- a/crates/jian-render/src/viewport3d.rs
++++ b/crates/jian-render/src/viewport3d.rs
+@@ -14,6 +14,106 @@
+     GpuImageCache, RenderError,
+ };
+
++struct Deformer {
++    pose: wgpu::Buffer,
++    bind: wgpu::BindGroup,
++    groups: u32,
++}
++fn skin_pipeline(device: &wgpu::Device) -> wgpu::ComputePipeline {
++    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
++        label: Some("jian-deform"),
++        source: wgpu::ShaderSource::Wgsl(include_str!("shaders/skinning.wgsl").into()),
++    });
++    device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
++        label: Some("jian-deform"),
++        module: &module,
++        layout: None,
++        entry_point: Some("deform"),
++        compilation_options: Default::default(),
++        cache: None,
++    })
++}
++impl Deformer {
++    fn new(
++        device: &wgpu::Device,
++        pipe: &wgpu::ComputePipeline,
++        mesh: &Mesh3d,
++        vertices: &wgpu::Buffer,
++    ) -> Self {
++        use wgpu::BufferUsages as B;
++        let (weights, palette) = mesh.joints().expect("bound palette");
++        let mut points = Vec::with_capacity(weights.len());
++        for (i, w) in weights.iter().enumerate() {
++            let p = mesh.positions()[i];
++            let n = mesh.normals().map_or([0.; 3], |normals| normals[i]);
++            let mut row = [0u32; 11];
++            for j in 0..3 {
++                row[j] = p[j].to_bits();
++                row[3 + j] = n[j].to_bits();
++            }
++            row[6] = u32::from_le_bytes(w.ids);
++            let sum = w.weights.iter().sum::<f32>();
++            for j in 0..4 {
++                row[7 + j] = (w.weights[j] / sum).to_bits();
++            }
++            points.push(row);
++        }
++        let rest = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
++            label: Some("jian-bind-pose"),
++            contents: bytemuck::cast_slice(&points),
++            usage: B::STORAGE,
++        });
++        let pose = device.create_buffer(&wgpu::BufferDescriptor {
++            label: Some("jian-joint-palette"),
++            size: 64 * palette.len() as u64,
++            usage: B::STORAGE | B::COPY_DST,
++            mapped_at_creation: false,
++        });
++        let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
++            label: Some("jian-skin-io"),
++            layout: &pipe.get_bind_group_layout(0),
++            entries: &[
++                wgpu::BindGroupEntry {
++                    binding: 0,
++                    resource: rest.as_entire_binding(),
++                },
++                wgpu::BindGroupEntry {
++                    binding: 1,
++                    resource: pose.as_entire_binding(),
++                },
++                wgpu::BindGroupEntry {
++                    binding: 2,
++                    resource: vertices.as_entire_binding(),
++                },
++            ],
++        });
++        Self {
++            bind,
++            pose,
++            groups: (weights.len() as u32).div_ceil(128),
++        }
++    }
++    fn encode(
++        &self,
++        ctx: &GpuContext,
++        encoder: &mut wgpu::CommandEncoder,
++        pipe: &wgpu::ComputePipeline,
++        mesh: &Mesh3d,
++    ) {
++        let palette = mesh.joints().unwrap().1;
++        let matrices: Vec<_> = palette.iter().map(|m| m.to_cols_array()).collect();
++        ctx.queue()
++            .write_buffer(&self.pose, 0, bytemuck::cast_slice(&matrices));
++        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
++            label: Some("jian-pose"),
++            timestamp_writes: None,
++        });
++        pass.set_pipeline(pipe);
++        pass.set_bind_group(0, &self.bind, &[]);
++        pass.dispatch_workgroups(self.groups, 1, 1);
++    }
++}
++
+ const COLOR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+ const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth24PlusStencil8;
+ /// Position, UV, normal, visibility, then the packed tint.
+@@ -22,7 +122,10 @@
+
+ #[derive(Default)]
+ pub(crate) struct Viewports {
++    opaque_pipe: Option<wgpu::RenderPipeline>,
+     pipeline: Option<wgpu::RenderPipeline>,
++    skin_pipe: Option<wgpu::ComputePipeline>,
++    skin_lane: usize,
+     layout: Option<wgpu::PipelineLayout>,
+     blend_pipeline: Option<wgpu::RenderPipeline>,
+     depth_pipeline: Option<wgpu::RenderPipeline>,
+@@ -33,7 +136,45 @@
+     next: usize,
+ }
+
++#[derive(Clone, Copy)]
++struct Box3 {
++    center: Vec3,
++    radius: Vec3,
++}
++impl Box3 {
++    fn new(mesh: &Mesh3d) -> Option<Self> {
++        if mesh.joints().is_some() {
++            return None;
++        }
++        let mut lo = Vec3::splat(f32::INFINITY);
++        let mut hi = Vec3::splat(f32::NEG_INFINITY);
++        for &v in mesh.positions() {
++            lo = lo.min(Vec3::from_array(v));
++            hi = hi.max(Vec3::from_array(v));
++        }
++        Some(Self {
++            center: (hi + lo) * 0.5,
++            radius: (hi - lo) * 0.5,
++        })
++    }
++    fn intersects(self, clip: Mat4) -> bool {
++        let w = clip.row(3);
++        let x = clip.row(0);
++        let y = clip.row(1);
++        let z = clip.row(2);
++        // WebGPU NDC z is 0..1. Test the furthest AABB corner, conservatively.
++        for plane in [w + x, w - x, w + y, w - y, z, w - z] {
++            let p = plane.truncate();
++            if p.dot(self.center) + plane.w + p.abs().dot(self.radius) < -0.0005 {
++                return false;
++            }
++        }
++        true
++    }
++}
+ struct Geometry {
++    bounds: Option<Box3>,
++    deformer: Option<Deformer>,
+     // Keeping the shared allocation alive makes its address a stable cache key.
+     mesh: Mesh3d,
+     vertices: wgpu::Buffer,
+@@ -219,11 +360,21 @@
+     samples: u32,
+     layout: Option<&wgpu::PipelineLayout>,
+     blend: bool,
++    opaque: bool,
+ ) -> wgpu::RenderPipeline {
+     let depth = layout.is_none();
+     let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+         label: Some("jian-3d-shader"),
+-        source: wgpu::ShaderSource::Wgsl(include_str!("shaders/viewport3d.wgsl").into()),
++        source: wgpu::ShaderSource::Wgsl({
++            let src = include_str!("shaders/viewport3d.wgsl");
++            // The presence of discard prevents some tile-based GPUs from rejecting
++            // covered fragments early, even if no material ever uses alpha testing.
++            if opaque {
++                src.replace("discard;", "").into()
++            } else {
++                src.into()
++            }
++        }),
+     });
+     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+         label: Some("jian-3d-pipeline"),
+@@ -268,8 +419,12 @@
+ }
+
+ impl Viewports {
++    pub(crate) fn first_target(&self) -> &OffscreenTarget {
++        &self.targets[0].frame
++    }
+     pub fn begin_frame(&mut self) {
+         self.next = 0;
++        self.skin_lane = 0;
+         for mat in self.materials.values_mut() {
+             mat.used = false;
+         }
+@@ -283,7 +438,9 @@
+             cache.release(&key(i));
+         }
+         self.targets.truncate(self.next);
+-        self.materials.retain(|_, m| m.used);
++        // A resident level can switch cameras without reopening every texture.
++        // Drop inactive materials once the last scene owner is gone.
++        self.materials.retain(|_, m| m.used || m.still_referenced());
+         // One frame of grace: whatever the next frame does not pick up goes.
+         self.retired.clear();
+         let unused: Vec<_> = self
+@@ -294,6 +451,9 @@
+             .collect();
+         for key in unused {
+             if let Some(g) = self.meshes.remove(&key) {
++                if g.deformer.is_some() {
++                    continue;
++                }
+                 self.retired.push(Retired {
+                     mesh: g.mesh,
+                     vertices: g.vertices,
+@@ -335,9 +495,16 @@
+         }
+         let samples = ctx.capabilities().msaa_sample_count;
+         let layout = self.layout.get_or_insert_with(|| color_layout(device));
+-        let pipeline = self
+-            .pipeline
+-            .get_or_insert_with(|| create_pipeline(device, samples, Some(layout), false));
++        let opaque = scene
++            .objects
++            .iter()
++            .all(|obj| obj.mesh.texture().is_none_or(|tex| tex.cutoff == 0.));
++        let pipeline = if opaque {
++            &mut self.opaque_pipe
++        } else {
++            &mut self.pipeline
++        }
++        .get_or_insert_with(|| create_pipeline(device, samples, Some(layout), false, opaque));
+         let mut visible: Vec<_> = scene
+             .objects
+             .iter()
+@@ -347,7 +514,7 @@
+         let transparent = visible.iter().any(|o| o.mesh.opacity() < 1.);
+         if transparent {
+             self.blend_pipeline
+-                .get_or_insert_with(|| create_pipeline(device, samples, Some(layout), true));
++                .get_or_insert_with(|| create_pipeline(device, samples, Some(layout), true, false));
+             // Opaque surfaces first, then blended objects sorted back to front.
+             visible.sort_by(
+                 |a, b| match (a.mesh.opacity() < 1., b.mesh.opacity() < 1.) {
+@@ -359,10 +526,26 @@
+             );
+         }
+         let mut instances = Vec::with_capacity(scene.objects.len());
+-        let mut batches: Vec<((GeometryKey, MaterialKey), u64, u32, bool)> = Vec::new();
++        let mut batches: Vec<((GeometryKey, MaterialKey), u64, u32, bool, Mat4)> = Vec::new();
+         for object in visible {
+             let mesh = &object.mesh;
+-            let id = GeometryKey::of(mesh);
++            let skinned = mesh.joints().is_some();
++            if skinned
++                && (limits.max_compute_invocations_per_workgroup < 128
++                    || limits.max_storage_buffers_per_shader_stage < 3
++                    || mesh.positions().len() as u64 * 44
++                        > u64::from(limits.max_storage_buffer_binding_size))
++            {
++                return Err(RenderError::GeometryTooLarge);
++            }
++            let lane = if skinned {
++                self.skin_lane += 1;
++                self.skin_pipe.get_or_insert_with(|| skin_pipeline(device));
++                self.skin_lane
++            } else {
++                0
++            };
++            let id = GeometryKey::of(mesh, lane);
+             let normal = mesh.finish().and_then(|f| f.normal_map.as_ref());
+             let mat = MaterialKey::of(mesh.texture(), normal);
+             match self.materials.entry(mat) {
+@@ -376,65 +559,74 @@
+             {
+                 return Err(RenderError::GeometryTooLarge);
+             }
+-            self.meshes
+-                .entry(id)
+-                .or_insert_with(|| {
+-                    let upload = |contents, usage| {
+-                        device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+-                            label: Some("jian-3d-geometry"),
+-                            contents,
+-                            usage,
+-                        })
++            let geo = self.meshes.entry(id).or_insert_with(|| {
++                let upload = |contents, usage| {
++                    device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
++                        label: Some("jian-3d-geometry"),
++                        contents,
++                        usage,
++                    })
++                };
++                let vertices: Vec<[u32; 10]> = mesh
++                    .positions()
++                    .iter()
++                    .enumerate()
++                    .map(|(i, &[x, y, z])| {
++                        let [u, v] = mesh.uvs().map_or([0.; 2], |uv| uv[i]);
++                        let [a, b, c] = mesh.normals().map_or([0.; 3], |n| n[i]);
++                        let shade = mesh.occlusion().map_or(1., |s| s[i]);
++                        let tint = mesh.colors().map_or([255, 255, 255, 0], |c| c[i]);
++                        let mut row = [0; 10];
++                        row[..9]
++                            .copy_from_slice(&[x, y, z, u, v, a, b, c, shade].map(f32::to_bits));
++                        // Bytes keep their order on either endianness.
++                        row[9] = u32::from_ne_bytes(tint);
++                        row
++                    })
++                    .collect();
++                let contents: &[u8] = bytemuck::cast_slice(&vertices);
++                let previous = self.retired.iter().position(|old| {
++                    std::ptr::eq(old.mesh.indices(), mesh.indices())
++                        && old.vertices.size() == contents.len() as u64
++                });
++                if let Some(at) = previous.filter(|_| !skinned) {
++                    // Nothing recorded for this frame reads a retired
++                    // buffer, so the queued write cannot reach a draw early.
++                    let old = self.retired.swap_remove(at);
++                    ctx.queue().write_buffer(&old.vertices, 0, contents);
++                    return Geometry {
++                        bounds: Box3::new(mesh),
++                        deformer: None,
++                        mesh: mesh.clone(),
++                        vertices: old.vertices,
++                        indices: old.indices,
++                        used: true,
+                     };
+-                    let vertices: Vec<[u32; 10]> = mesh
+-                        .positions()
+-                        .iter()
+-                        .enumerate()
+-                        .map(|(i, &[x, y, z])| {
+-                            let [u, v] = mesh.uvs().map_or([0.; 2], |uv| uv[i]);
+-                            let [a, b, c] = mesh.normals().map_or([0.; 3], |n| n[i]);
+-                            let shade = mesh.occlusion().map_or(1., |s| s[i]);
+-                            let tint = mesh.colors().map_or([255, 255, 255, 0], |c| c[i]);
+-                            let mut row = [0; 10];
+-                            row[..9].copy_from_slice(
+-                                &[x, y, z, u, v, a, b, c, shade].map(f32::to_bits),
+-                            );
+-                            // Bytes keep their order on either endianness.
+-                            row[9] = u32::from_ne_bytes(tint);
+-                            row
+-                        })
+-                        .collect();
+-                    let contents: &[u8] = bytemuck::cast_slice(&vertices);
+-                    let previous = self.retired.iter().position(|old| {
+-                        std::ptr::eq(old.mesh.indices(), mesh.indices())
+-                            && old.vertices.size() == contents.len() as u64
+-                    });
+-                    if let Some(at) = previous {
+-                        // Nothing recorded for this frame reads a retired
+-                        // buffer, so the queued write cannot reach a draw early.
+-                        let old = self.retired.swap_remove(at);
+-                        ctx.queue().write_buffer(&old.vertices, 0, contents);
+-                        return Geometry {
+-                            mesh: mesh.clone(),
+-                            vertices: old.vertices,
+-                            indices: old.indices,
+-                            used: true,
+-                        };
+-                    }
+-                    Geometry {
+-                        mesh: mesh.clone(),
+-                        vertices: upload(
+-                            contents,
+-                            wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+-                        ),
+-                        indices: upload(
+-                            bytemuck::cast_slice(mesh.indices()),
+-                            wgpu::BufferUsages::INDEX,
+-                        ),
+-                        used: true,
+-                    }
+-                })
+-                .used = true;
++                }
++                let mut usage = wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST;
++                if skinned {
++                    usage |= wgpu::BufferUsages::STORAGE;
++                }
++                let vertices = upload(contents, usage);
++                let deformer = skinned.then(|| {
++                    Deformer::new(device, self.skin_pipe.as_ref().unwrap(), mesh, &vertices)
++                });
++                Geometry {
++                    mesh: mesh.clone(),
++                    vertices,
++                    deformer,
++                    bounds: Box3::new(mesh),
++                    indices: upload(
++                        bytemuck::cast_slice(mesh.indices()),
++                        wgpu::BufferUsages::INDEX,
++                    ),
++                    used: true,
++                }
++            });
++            geo.used = true;
++            if let Some(skin) = &geo.deformer {
++                skin.encode(ctx, encoder, self.skin_pipe.as_ref().unwrap(), mesh);
++            }
+             let blend = mesh.opacity() < 1.;
+             if let Some(last) = batches
+                 .last_mut()
+@@ -442,7 +634,13 @@
+             {
+                 last.2 += 1;
+             } else {
+-                batches.push(((id, mat), instances.len() as u64 * INSTANCE_BYTES, 1, blend));
++                batches.push((
++                    (id, mat),
++                    instances.len() as u64 * INSTANCE_BYTES,
++                    1,
++                    blend,
++                    object.transform,
++                ));
+             }
+             let [x, y, z, t] = object.transform.to_cols_array_2d();
+             let c = object.color;
+@@ -506,7 +704,7 @@
+         let depth = sun.map(|_| {
+             &*self
+                 .depth_pipeline
+-                .get_or_insert_with(|| create_pipeline(device, 1, None, false))
++                .get_or_insert_with(|| create_pipeline(device, 1, None, false, false))
+         });
+         let mut allocate = || Target::new(ctx, pipeline, cache, slot, size, instances.len(), depth);
+         if slot == self.targets.len() {
+@@ -570,9 +768,12 @@
+             });
+             pass.set_pipeline(pipe);
+             pass.set_bind_group(0, bind, &[]);
+-            for &((id, mat), offset, count, blend) in &batches {
++            for &((id, mat), offset, count, blend, xf) in &batches {
+                 let g = &self.meshes[&id];
+-                if blend || !mat.casts_shadow() {
++                if blend
++                    || !mat.casts_shadow()
++                    || (count == 1 && g.bounds.is_some_and(|b| !b.intersects(sun.unwrap() * xf)))
++                {
+                     continue;
+                 }
+                 pass.set_vertex_buffer(0, g.vertices.slice(..));
+@@ -611,7 +812,14 @@
+         pass.set_pipeline(pipeline);
+         pass.set_bind_group(0, &target.bind_group, &[]);
+         let mut blending = false;
+-        for ((id, mat), offset, count, blend) in batches {
++        for ((id, mat), offset, count, blend, xf) in batches {
++            if count == 1
++                && self.meshes[&id]
++                    .bounds
++                    .is_some_and(|b| !b.intersects(vp * xf))
++            {
++                continue;
++            }
+             if blend && !blending {
+                 pass.set_pipeline(self.blend_pipeline.as_ref().expect("blend pass prepared"));
+                 blending = true;
+--- a/crates/jian-render/src/viewport_material.rs
++++ b/crates/jian-render/src/viewport_material.rs
+@@ -5,11 +5,27 @@
+ use jian_widgets::scene3d::{Mesh3d, Texture3d, Wrap3d};
+
+ #[derive(Clone, Copy, PartialEq, Eq, Hash)]
+-pub(crate) struct GeometryKey(usize, usize, usize, usize, usize, usize);
++pub(crate) struct GeometryKey(
++    usize,
++    usize,
++    usize,
++    usize,
++    usize,
++    usize,
++    usize,
++    usize,
++    usize,
++);
+
+ impl GeometryKey {
+-    pub fn of(mesh: &Mesh3d) -> Self {
++    pub fn of(mesh: &Mesh3d, lane: usize) -> Self {
++        let (ptr, num) = mesh
++            .joints()
++            .map_or((0, 0), |(b, p)| (b.as_ptr() as usize, p.len()));
+         Self(
++            ptr,
++            num,
++            lane,
+             mesh.positions().as_ptr() as usize,
+             mesh.indices().as_ptr() as usize,
+             mesh.uvs().map_or(0, |p| p.as_ptr() as usize),
+@@ -28,10 +44,10 @@
+         self.3
+     }
+     pub fn of(texture: Option<&Texture3d>, normal: Option<&Texture3d>) -> Self {
+-        let bump = normal.map_or(0, |n| n.pixels().as_ptr() as usize);
++        let bump = normal.map_or(0, |n| n.allocation_id());
+         texture.map_or(Self(0, [Wrap3d::Clamp; 2], false, true, bump), |t| {
+             Self(
+-                t.pixels().as_ptr() as usize,
++                t.allocation_id(),
+                 t.wrap,
+                 t.nearest,
+                 !t.unlit && t.cutoff == 0.,
+@@ -69,6 +85,9 @@
+ }
+
+ impl Material {
++    pub fn still_referenced(&self) -> bool {
++        self._source.as_ref().is_some_and(Texture3d::shared_source)
++    }
+     pub fn new(
+         ctx: &GpuContext,
+         pipeline: &wgpu::RenderPipeline,
+@@ -108,7 +127,11 @@
+                 usage: wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::TEXTURE_BINDING,
+                 view_formats: &[],
+             });
+-            let mut data = std::borrow::Cow::Borrowed(source.map_or(fallback, Texture3d::pixels));
++            let storage = source
++                .map(Texture3d::upload_pixels)
++                .transpose()
++                .map_err(RenderError::ImageDecode)?;
++            let mut data = std::borrow::Cow::Borrowed(storage.as_deref().unwrap_or(fallback));
+             for level in 0..levels {
+                 let (w, h) = (width >> level, height >> level);
+                 let mut copy = texture.as_image_copy();
+--- a/crates/jian-render/src/shaders/viewport3d.wgsl
++++ b/crates/jian-render/src/shaders/viewport3d.wgsl
+@@ -29,15 +29,21 @@
+         return 1.0;
+     }
+     let z = clip.z - max(0.00028, (1.0-diffuse)*0.00115);
+-    let texel = 1.0 / vec2<f32>(textureDimensions(shadow_tex));
+-    var lit = 0.0;
+-    for (var y = -1; y<=1; y++) {
+-        for (var x = -1; x<=1; x++) {
+-            let d = vec2<f32>(f32(x),f32(y)) * texel;
+-            lit += textureSampleCompareLevel(shadow_tex,shadow_sampler,uv+d,z);
+-        }
+-    }
+-    return lit/9.0;
++    // Three adjacent linearly filtered comparisons produce weights
++    // (1-f, 1, 1, f). Regroup in pairs, preserving the full 4x4 footprint.
++    let size=vec2<f32>(textureDimensions(shadow_tex));
++    let coord=uv*size-0.5;
++    let frac=fract(coord);
++    let anchor=floor(coord)+0.5;
++    let wa=vec2<f32>(2.)-frac;
++    let wb=vec2<f32>(1.)+frac;
++    let a=(anchor-1.+1./wa)/size;
++    let b=(anchor+1.+frac/wb)/size;
++    let aa=textureSampleCompareLevel(shadow_tex,shadow_sampler,a,z);
++    let ab=textureSampleCompareLevel(shadow_tex,shadow_sampler,vec2<f32>(a.x,b.y),z);
++    let ba=textureSampleCompareLevel(shadow_tex,shadow_sampler,vec2<f32>(b.x,a.y),z);
++    let bb=textureSampleCompareLevel(shadow_tex,shadow_sampler,b,z);
++    return ((aa*wa.x+ba*wb.x)*wa.y+(ab*wa.x+bb*wb.x)*wb.y)/9.;
+ }
+
+ struct Fragment {
+--- /dev/null
++++ b/crates/jian-render/src/shaders/skinning.wgsl
+@@ -0,0 +1,25 @@
++// Four-influence linear skinning. One deformation feeds both the sun and color passes.
++struct BindPoint {
++    x:f32, y:f32, z:f32, nx:f32, ny:f32, nz:f32,
++    joint:u32, a:f32, b:f32, c:f32, d:f32,
++}
++@group(0) @binding(0) var<storage, read> rest:array<BindPoint>;
++@group(0) @binding(1) var<storage, read> pose:array<mat4x4<f32>>;
++@group(0) @binding(2) var<storage, read_write> vertices:array<f32>;
++@compute @workgroup_size(128)
++fn deform(@builtin(global_invocation_id) gid:vec3<u32>) {
++    let i=gid.x;
++    if i>=arrayLength(&rest) {return;}
++    let v=rest[i];
++    let ids=v.joint;
++    let m=pose[ids&255u]*v.a + pose[(ids>>8u)&255u]*v.b +
++          pose[(ids>>16u)&255u]*v.c + pose[ids>>24u]*v.d;
++    let p=m*vec4<f32>(v.x,v.y,v.z,1.);
++    let cofactor=mat3x3<f32>(cross(m[1].xyz,m[2].xyz),cross(m[2].xyz,m[0].xyz),cross(m[0].xyz,m[1].xyz));
++    let src=vec3<f32>(v.nx,v.ny,v.nz);
++    let normal=cofactor*src;
++    let n=select(src,normalize(normal),dot(normal,normal)>1e-17);
++    let j=i*10u;
++    vertices[j]=p.x;vertices[j+1u]=p.y;vertices[j+2u]=p.z;
++    vertices[j+5u]=n.x;vertices[j+6u]=n.y;vertices[j+7u]=n.z;
++}
+--- a/crates/jian-ui/src/wgpu_host.rs
++++ b/crates/jian-ui/src/wgpu_host.rs
+@@ -666,10 +666,45 @@
+         Ok(report)
+     }
+
++    /// Render an entire 3D view with no 2D overlay. Keep the
++    /// premultiplied, CPU-readable frame alive until the consumer is done.
++    #[cfg(not(target_arch = "wasm32"))]
++    pub fn render_viewport_rgba8(
++        &mut self,
++        scene: &crate::scene3d::Scene3d,
++    ) -> WgpuHostResult<jian_gpu::offscreen::CaptureFrame> {
++        if self.is_device_lost() {
++            let _ = self.recover_device()?;
++        }
++        let ctx = self.gpu.as_ref().ok_or(WgpuHostError::GpuNotInitialized)?;
++        let renderer = self
++            .renderer
++            .as_mut()
++            .ok_or(WgpuHostError::GpuNotInitialized)?;
++        Ok(renderer.render_viewport_rgba8(
++            ctx,
++            scene,
++            self.physical_size.width,
++            self.physical_size.height,
++        )?)
++    }
+     /// Render the mounted root view to the headless [`OffscreenTarget`] and read
+     /// back tightly-packed RGBA8 pixels (auto-recovering if `DeviceLost` is set).
+     #[cfg(not(target_arch = "wasm32"))]
+     pub fn render_offscreen_rgba8(&mut self) -> WgpuHostResult<(FrameReport, Vec<u8>)> {
++        let (report, pixels) = self.render_offscreen_frame()?;
++        let owned = match pixels {
++            jian_gpu::offscreen::CaptureFrame::Owned(v) => v,
++            mapped => mapped.to_vec(),
++        };
++        Ok((report, owned))
++    }
++    /// Capture a full UI frame. A mapped row-aligned frame can be consumed
++    /// directly by an encoder without allocating a second image.
++    #[cfg(not(target_arch = "wasm32"))]
++    pub fn render_offscreen_frame(
++        &mut self,
++    ) -> WgpuHostResult<(FrameReport, jian_gpu::offscreen::CaptureFrame)> {
+         let mut recovered = false;
+         if self.is_device_lost() {
+             let _ = self.recover_device()?;
+@@ -694,7 +729,12 @@
+             .ok_or(WgpuHostError::OffscreenNotInitialized)?;
+
+         renderer.render_to_offscreen(ctx, target, &scene)?;
+-        let rgba8 = target.readback_rgba8(ctx)?;
++        let encoder =
++            ctx.device()
++                .create_command_encoder(&jian_gpu::wgpu::CommandEncoderDescriptor {
++                    label: Some("jian-capture"),
++                });
++        let rgba8 = target.submit_and_readback(ctx, encoder)?;
+         Ok((report, rgba8))
+     }
+ }
+--- a/crates/jian-widgets/src/scene3d.rs
++++ b/crates/jian-widgets/src/scene3d.rs
+@@ -110,6 +110,7 @@
+ /// Immutable indexed triangles. Cloning shares both geometry and GPU buffers.
+ #[derive(Debug, Clone, PartialEq)]
+ pub struct Mesh3d {
++    gpu_pose: Option<(Arc<[VertexWeights]>, Arc<[Mat4]>)>,
+     positions: Arc<[[f32; 3]]>,
+     indices: Arc<[u32]>,
+     uvs: Option<Arc<[[f32; 2]]>>,
+@@ -135,6 +136,7 @@
+             return Err("mesh coordinates must be finite");
+         }
+         Ok(Self {
++            gpu_pose: None,
+             positions: positions.into(),
+             indices: indices.into(),
+             uvs: None,
+@@ -175,6 +177,41 @@
+         self.finish.as_ref().map_or(1.0, |f| f.opacity)
+     }
+
++    /// Opt-in, immutable rest mesh with a per-instance joint palette.
++    /// Bindings are checked once when the asset is loaded.
++    pub fn bind_skin(
++        mut self,
++        weights: Arc<[VertexWeights]>,
++        joints: usize,
++    ) -> Result<Self, &'static str> {
++        if joints == 0 || joints > 256 || weights.len() != self.positions.len() {
++            return Err("invalid rig size");
++        }
++        if weights.iter().any(|w| {
++            w.ids.iter().any(|j| *j as usize >= joints)
++                || w.weights.iter().any(|v| !(0.0..=1.0).contains(v))
++                || (w.weights.iter().sum::<f32>() - 1.).abs() > 1e-4
++        }) {
++            return Err("invalid joint weights");
++        }
++        self.gpu_pose = Some((weights, vec![Mat4::IDENTITY; joints].into()));
++        Ok(self)
++    }
++    pub fn pose_skin(&mut self, pose: &[Mat4]) -> Result<(), &'static str> {
++        let (_, palette) = self.gpu_pose.as_mut().ok_or("unbound mesh")?;
++        if pose.len() != palette.len()
++            || pose
++                .iter()
++                .any(|m| !m.is_finite() || !m.row(3).abs_diff_eq(Vec4::W, 1e-4))
++        {
++            return Err("invalid joint palette");
++        }
++        *palette = Arc::from(pose);
++        Ok(())
++    }
++    pub fn joints(&self) -> Option<(&[VertexWeights], &[Mat4])> {
++        self.gpu_pose.as_ref().map(|(b, p)| (&**b, &**p))
++    }
+     pub fn positions(&self) -> &[[f32; 3]] {
+         &self.positions
+     }
+--- a/crates/jian-widgets/src/texture3d.rs
++++ b/crates/jian-widgets/src/texture3d.rs
+@@ -1,5 +1,19 @@
+ //! Immutable, shared, top-left-origin RGBA8 textures.
+-use std::sync::Arc;
++use std::sync::{Arc, OnceLock};
++
++/// A checked, immutable PNG/JPEG source. Keep the original compressed bytes
++/// for device recovery. Upload only the decoded texels requested by a view.
++type TextureDecoder = fn(&[u8]) -> Result<Texture3d, String>;
++#[derive(Debug)]
++struct Backing {
++    decode: TextureDecoder,
++    requested: OnceLock<Arc<[u8]>>,
++}
++impl PartialEq for Backing {
++    fn eq(&self, other: &Self) -> bool {
++        std::ptr::eq(self, other)
++    }
++}
+
+ #[derive(Debug, Default, Copy, Clone, PartialEq, Eq, Hash)]
+ pub enum Wrap3d {
+@@ -14,6 +28,7 @@
+     width: u32,
+     height: u32,
+     rgba: Arc<[u8]>,
++    backing: Option<Arc<Backing>>,
+     pub wrap: [Wrap3d; 2],
+     pub nearest: bool,
+     /// Preserve authored colors on sky domes and emissive surfaces.
+@@ -36,6 +51,7 @@
+             width,
+             height,
+             rgba: pixels.into(),
++            backing: None,
+             wrap: [Wrap3d::Repeat; 2],
+             nearest: false,
+             unlit: false,
+@@ -45,8 +61,48 @@
+     pub fn size(&self) -> [u32; 2] {
+         [self.width, self.height]
+     }
++    /// Validate one image at a time, never retaining level-wide RGBA copies. Reuse the
++    /// canonical decoder for device recovery or explicit CPU reads.
++    pub fn streamed(encoded: Vec<u8>, decode: TextureDecoder) -> Result<Self, String> {
++        let mut texture = decode(&encoded)?;
++        if texture.backing.is_some() || encoded.is_empty() {
++            return Err("invalid texture backing".into());
++        }
++        texture.rgba = encoded.into();
++        texture.backing = Some(Arc::new(Backing {
++            decode,
++            requested: OnceLock::new(),
++        }));
++        Ok(texture)
++    }
++    pub fn upload_pixels(&self) -> Result<Arc<[u8]>, String> {
++        let Some(b) = self.backing.as_ref() else {
++            return Ok(self.rgba.clone());
++        };
++        if let Some(p) = b.requested.get() {
++            return Ok(p.clone());
++        }
++        let texture = (b.decode)(&self.rgba)?;
++        if texture.size() != self.size() || texture.backing.is_some() {
++            return Err("texture decoder changed format".into());
++        }
++        Ok(texture.rgba)
++    }
++    pub fn shared_source(&self) -> bool {
++        self.backing
++            .as_ref()
++            .is_some_and(|v| Arc::strong_count(v) > 1)
++    }
++    pub fn allocation_id(&self) -> usize {
++        self.rgba.as_ptr() as usize
++    }
+     pub fn pixels(&self) -> &[u8] {
+-        &self.rgba
++        match &self.backing {
++            None => &self.rgba,
++            Some(b) => b
++                .requested
++                .get_or_init(|| self.upload_pixels().expect("validated immutable texture")),
++        }
+     }
+     pub(crate) fn visible(&self, uv: [f32; 2]) -> bool {
+         if self.cutoff <= 0. {
+@@ -63,7 +119,7 @@
+         let read = |x: i32, y: i32| {
+             let x = coord(x, self.width as i32, self.wrap[0]);
+             let y = coord(y, self.height as i32, self.wrap[1]);
+-            self.rgba[((y * self.width as i32 + x) * 4 + 3) as usize] as f32 / 255.
++            self.pixels()[((y * self.width as i32 + x) * 4 + 3) as usize] as f32 / 255.
+         };
+         let x = uv[0] * self.width as f32;
+         let y = uv[1] * self.height as f32;
+--- a/crates/jian-ui/src/model3d/import.rs
++++ b/crates/jian-ui/src/model3d/import.rs
+@@ -88,15 +88,17 @@
+         let mut images = vec![];
+         for img in doc.images() {
+             let tex = match img.source() {
+-                gltf::image::Source::View { view, .. } => {
+-                    decode_texture(view_bytes(view).ok_or("bad image view")?)?
+-                }
++                gltf::image::Source::View { view, .. } => Texture3d::streamed(
++                    view_bytes(view).ok_or("bad image view")?.to_vec(),
++                    decode_texture,
++                )?,
+                 gltf::image::Source::Uri { uri, .. } => {
+-                    decode_texture(&resource(uri, &mut resolve)?)?
++                    Texture3d::streamed(resource(uri, &mut resolve)?, decode_texture)?
+                 }
+             };
++            let [w, h] = tex.size();
+             remaining = remaining
+-                .checked_sub(tex.pixels().len())
++                .checked_sub(w as usize * h as usize * 4)
+                 .ok_or("texture budget exceeded")?;
+             images.push(tex);
+         }
