@@ -55,7 +55,7 @@ pub fn scene(model: &Model3d, cam: Camera, aspect: f32) -> Arc<Scene3d> {
     m.yaw = cam.yaw;
     m.pitch = cam.pitch;
     m.zoom = cam.zoom * 0.769;
-    Arc::new(op_editor_ui::widgets::model3d::scene(&m, aspect, 0.))
+    Arc::new(op_editor_ui::widgets::model3d::render_scene(&m, aspect, 0.))
 }
 pub struct Brand;
 impl IntoElement for Brand {

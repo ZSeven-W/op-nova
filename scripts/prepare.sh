@@ -2,12 +2,9 @@
 # Fetch the exact public sources needed by the Rust path dependencies.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-oprev=0012afeb511e8a8e24f21481194aaacc2b4a0fc3
-jianrev=e742bab6c2bd5e91c8a34aaa16eca4da32ad4673
+oprev=e43bdcca1dc1848a2278b3589c49964646900e70
 dest=".deps/op"
-render_patch=scripts/patches/jian-rendering.patch
-pins="$oprev $jianrev $(git hash-object --no-filters "$render_patch")"
-if [[ -f "$dest/.ready" && "$(cat "$dest/.ready")" == "$pins" ]]; then exit 0; fi
+if [[ -f "$dest/.ready" && "$(cat "$dest/.ready")" == "$oprev" ]]; then exit 0; fi
 mkdir -p .deps
 work=$(mktemp -d "$PWD/.deps/prepare.XXXXXXXX")
 trap 'rm -rf "$work"' EXIT
@@ -34,12 +31,16 @@ extract_sources() {
 }
 extract_sources op-studio "$oprev" "${OP_REPO:-}" "$work/op" Cargo.toml LICENSE \
     crates/op-{ai,ai-skills,editor-core,editor-ui,i18n,util}
+# The Studio commit pins both sources. Read the gitlink without cloning submodules.
+studio_repo="${OP_REPO:-$work/op-studio.git}"
+jianrev=$(git -C "$studio_repo" ls-tree "$oprev" -- vendor/jian | awk '$1=="160000" && $2=="commit" {print $3}')
+if [[ ! "$jianrev" =~ ^[0-9a-f]{40}$ ]]; then
+    echo "Missing vendor/jian gitlink in OP Studio $oprev" >&2
+    exit 1
+fi
 extract_sources jian "$jianrev" "${JIAN_REPO:-}" "$work/op/vendor/jian" Cargo.toml LICENSE \
     crates/jian-{a11y,core,gpu,kit,ops-schema,render,scene,text,ui,widgets} assets
-# Patch only the scratch tree. A rejected hunk leaves the existing checkout intact.
-git apply --no-index --directory="${work#"$PWD"/}/op/vendor/jian" "$render_patch"
-test -f "$work/op/vendor/jian/crates/jian-render/src/shaders/skinning.wgsl"
-printf '%s\n' "$pins" > "$work/op/.ready"
+printf '%s\n' "$oprev" > "$work/op/.ready"
 if [[ -e "$dest" ]]; then
     if [[ ! -f "$dest/.ready" ]]; then
         echo "Unrecognized directory $dest. Move it aside before preparing dependencies." >&2

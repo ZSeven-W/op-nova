@@ -67,7 +67,7 @@ The build script fetches the required source modules at pinned public Git commit
 
 Use the [`$nova-performance` skill](.agents/skills/nova-performance/SKILL.md) to investigate frame pacing, memory and recording overhead. Match camera paths and quality settings, then measure drawing, readback and encoding separately. The [comparison script](.agents/skills/nova-performance/scripts/compare.py) checks frame order and summarizes repeated runs.
 
-`scripts/prepare.sh` applies the [rendering patch](scripts/patches/jian-rendering.patch) to the pinned Jian UI sources. When the patch changes, the script replaces the generated dependency directory. Keep any local work outside `.deps`.
+`scripts/prepare.sh` pins [OP Studio](https://github.com/ZSeven-W/op-studio) and reads the exact [Jian UI](https://github.com/ZSeven-W/jian) revision from its `vendor/jian` submodule. Animation previews, shadows, and capture use the upstream implementations. Dependency updates replace `.deps/op`. Make source changes in the upstream repositories.
 
 ### Upgrading from OP Forge
 
