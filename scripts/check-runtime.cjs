@@ -1,9 +1,9 @@
 // Compare the browser / mini program state to the Rust simulator over many paths.
 const runtime=require("../native/runtime.js"), assert=require("node:assert/strict");
 const {execFileSync}=require("node:child_process");
-const binary=process.argv[2]||"target/release/op-forge";
+const binary=process.argv[2]||"target/release/op-nova";
 const path=require("node:path"), fs=require("node:fs"), os=require("node:os");
-const root=fs.mkdtempSync(path.join(os.tmpdir(),"forge-logic-"));
+const root=fs.mkdtempSync(path.join(os.tmpdir(),"nova-logic-"));
 try {
   const rules=require("../examples/orbital-defense/battle.json");
   fs.writeFileSync(path.join(root,"battle.json"),JSON.stringify(rules));

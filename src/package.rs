@@ -113,7 +113,7 @@ pub fn build_with_appid(
     let title = name
         .or_else(|| battle.as_ref().map(|r| r.title.as_str()))
         .or_else(|| lib.0.file_name()?.to_str())
-        .unwrap_or("Forge Preview");
+        .unwrap_or("OP Nova Preview");
     ensure!(
         title.len() <= 120 && !title.trim().is_empty() && !title.chars().any(char::is_control),
         "应用名无效"
@@ -210,7 +210,7 @@ pub fn build_with_appid(
                 .replace("// FORGE_COMBAT", include_str!("../native/Battle.java")),
         )?;
         fs::write(work.join("android.sh"), include_str!("../native/android.sh"))?;
-        fs::write(work.join("icon.png"), include_bytes!("../assets/forge.png"))?;
+        fs::write(work.join("icon.png"), include_bytes!("../assets/nova.png"))?;
         fs::create_dir_all(support())?;
         run(&work, "/bin/bash", &["android.sh", support().to_str().unwrap()])?;
         dir.join("Preview.apk")
@@ -244,7 +244,7 @@ fn apple(
     fs::create_dir_all(&res)?;
     fs::rename(assets, res.join("Assets"))?;
     let attrs = if mac {
-        "<key>NSPrincipalClass</key><string>NSApplication</string><key>LSMinimumSystemVersion</key><string>14.0</string><key>NSHighResolutionCapable</key><true/><key>CFBundleIconFile</key><string>Forge.icns</string>"
+        "<key>NSPrincipalClass</key><string>NSApplication</string><key>LSMinimumSystemVersion</key><string>14.0</string><key>NSHighResolutionCapable</key><true/><key>CFBundleIconFile</key><string>Nova.icns</string>"
     } else {
         "<key>UIApplicationSceneManifest</key><dict><key>UIApplicationSupportsMultipleScenes</key><false/><key>UISceneConfigurations</key><dict/></dict><key>CFBundleIcons</key><dict><key>CFBundlePrimaryIcon</key><dict><key>CFBundleIconFiles</key><array><string>AppIcon60x60</string></array></dict></dict><key>MinimumOSVersion</key><string>17.0</string><key>UILaunchScreen</key><dict/><key>UIDeviceFamily</key><array><integer>1</integer><integer>2</integer></array><key>UIRequiresFullScreen</key><true/>"
     };
@@ -258,13 +258,13 @@ fn apple(
     );
     fs::write(root.join("Info.plist"), info)?;
     if mac
-        && let Some(p) = std::env::current_exe()?.parent().map(|p| p.join("../Resources/Forge.icns"))
+        && let Some(p) = std::env::current_exe()?.parent().map(|p| p.join("../Resources/Nova.icns"))
         && p.exists()
     {
-        fs::copy(p, res.join("Forge.icns"))?;
+        fs::copy(p, res.join("Nova.icns"))?;
     }
     if !mac {
-        fs::write(work.join("Icon.png"), include_bytes!("../assets/forge.png"))?;
+        fs::write(work.join("Icon.png"), include_bytes!("../assets/nova.png"))?;
         for (scale, size) in [(2, "120"), (3, "180")] {
             let icon = res.join(format!("AppIcon60x60@{scale}x.png"));
             run(work, "/usr/bin/sips", &["-z", size, size, "Icon.png", "--out", icon.to_str().unwrap()])?;

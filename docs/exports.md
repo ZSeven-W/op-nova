@@ -1,16 +1,16 @@
 # 导出游戏与自动发布
 
-工坊本身运行在 Apple 芯片 Mac 上。点击「应用脚本」确认当前战斗，再从窗口右上角选择「打包应用」。未应用脚本的项目会打包成素材浏览器。每次构建写入新的 Builds 子目录，并生成 build.json。Web 与微信会同时保留可编辑的文件夹及 ZIP。
+OP Nova 编辑器运行在 Apple 芯片 Mac 上。点击「应用脚本」确认当前战斗，再从窗口右上角选择「打包应用」。未应用脚本的项目会打包成素材浏览器。每次构建写入新的 Builds 子目录，并生成 build.json。Web 与微信会同时保留可编辑的文件夹及 ZIP。
 
 ## 命令行
 
 ```sh
-forge="$PWD/out/OP Forge.app/Contents/MacOS/op-forge"
+nova="$PWD/out/OP Nova.app/Contents/MacOS/op-nova"
 project="$(mktemp -d)/Orbital Defense"
 cp -R examples/orbital-defense "$project"
-"$forge" --project "$project" package '{"target":"windows"}'
-"$forge" --project "$project" package '{"target":"web"}'
-"$forge" --project "$project" package '{"target":"wechat"}'
+"$nova" --project "$project" package '{"target":"windows"}'
+"$nova" --project "$project" package '{"target":"web"}'
+"$nova" --project "$project" package '{"target":"wechat"}'
 ```
 
 MCP 的 `package` 接收相同参数。桌面、CLI、MCP 使用同一份已应用脚本。三个新增目标只打包关卡实际引用的飞行器、背景和规则。没有战斗时包含项目里的素材。请确认你有权分发使用的内容。
@@ -19,7 +19,7 @@ MCP 的 `package` 接收相同参数。桌面、CLI、MCP 使用同一份已应�
 
 Windows 10/11 x64 可直接运行 Game.exe，素材已嵌入文件。程序使用 Win32 和软件光栅化，支持按键 1、2、3、鼠标点击、R 重开以及拖拽查看模型。EXE 未进行 Authenticode 签名。
 
-发布的 Mac 编辑器内含跨平台播放器。源码开发者可以设置 FORGE_ZIG，或将 Zig 0.15.2 放进 PATH。运行 `scripts/bundle.sh` 会一并编译播放器，未内置时在导出步骤调用 Zig。
+发布的 Mac 编辑器内含跨平台播放器。源码开发者可以设置 OP_NOVA_ZIG，或将 Zig 0.15.2 放进 PATH。运行 `scripts/bundle.sh` 会一并编译播放器，未内置时在导出步骤调用 Zig。
 
 ### Web
 
@@ -27,7 +27,7 @@ Windows 10/11 x64 可直接运行 Game.exe，素材已嵌入文件。程序使�
 
 ### 微信小程序
 
-解压 WeChat.zip，选择包含 project.config.json 的目录导入微信开发者工具。默认 AppID 留空。可在导入时选择测试号，或由 CLI 的 appid 参数、FORGE_WECHAT_APPID 环境变量指定自己的小程序 AppID。请勿将私有配置写入公开制品。
+解压 WeChat.zip，选择包含 project.config.json 的目录导入微信开发者工具。默认 AppID 留空。可在导入时选择测试号，或由 CLI 的 appid 参数、OP_NOVA_WECHAT_APPID 环境变量指定自己的小程序 AppID。请勿将私有配置写入公开制品。
 
 工程使用原生小程序页面与 WebGL 画布，不依赖 web-view 或远程站点。导出器复用网格与重复角色，按需缩小图片，并给单包内的模型和图片数据预留约 1.85 MB 的预算。超出时请简化模型或减少大图。最终上传大小和设备兼容性由微信开发者工具及真机检验。
 

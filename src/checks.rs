@@ -2,14 +2,14 @@ use crate::{
     api,
     library::{Library, doc, read_op, stamp},
     samples,
-    studio::{Forge, Menu},
+    studio::{Menu, Nova},
 };
 use anyhow::Result;
 use jian_ui::{ElementId, WgpuWindowHost};
 use serde_json::json;
 use std::fs;
 fn fresh() -> Library {
-    Library::open(&std::env::temp_dir().join(format!("opforge-test-{}", stamp())), true).unwrap()
+    Library::open(&std::env::temp_dir().join(format!("opnova-test-{}", stamp())), true).unwrap()
 }
 #[test]
 fn model_round_trip_and_glb() -> Result<()> {
@@ -43,15 +43,16 @@ fn compare_before_write() -> Result<()> {
 }
 #[test]
 fn interactive_workspace() -> Result<()> {
-    let lib = fresh();
-    let mut state = Forge::new(lib.clone())?;
+    let test_dir = std::env::temp_dir().join(format!("opnova-test-{}", stamp()));
+    let lib = Library::open(&test_dir.join("轨道防线"), true)?;
+    let mut state = Nova::new(lib.clone())?;
     state.mode(2)?;
     let mut host = WgpuWindowHost::new_offscreen(1320, 816, 1.)?;
     let view = host.new_entity(|_| state);
     host.mount_root_view(&view);
     let snap = |h: &mut WgpuWindowHost, label: &str| -> Result<()> {
         let (_, rgba) = h.render_offscreen_rgba8()?;
-        if let Ok(dir) = std::env::var("FORGE_QA") {
+        if let Ok(dir) = std::env::var("OP_NOVA_QA") {
             fs::create_dir_all(&dir)?;
             image::save_buffer(format!("{dir}/{label}.png"), &rgba, 1320, 816, image::ColorType::Rgba8)?;
         }
@@ -76,10 +77,14 @@ fn interactive_workspace() -> Result<()> {
     click(&mut host, ("option", 1).into())?;
     assert!(host.read_entity(&view, |s| s.menu == Some(Menu::Mcp)));
     click(&mut host, "close".into())?;
+    fs::write(lib.0.join(crate::battle::LIVE), include_bytes!("../examples/orbital-defense/battle.json"))?;
+    click(&mut host, ("mode", 3).into())?;
+    assert!(host.read_entity(&view, |s| s.mode == 3 && s.lab.script.title == "轨道防线"));
     click(&mut host, "package".into())?;
     snap(&mut host, "package")?;
     assert!(host.read_entity(&view, |s| s.menu == Some(Menu::Package)));
     click(&mut host, "close".into())?;
+    click(&mut host, ("mode", 2).into())?;
     click(&mut host, "routing".into())?;
     click(&mut host, ("rule", 2).into())?;
     click(&mut host, "choice-tool".into())?;
@@ -100,7 +105,7 @@ fn interactive_workspace() -> Result<()> {
         assert_eq!(s.spec().unwrap().parts[0].color, "#118833");
         assert!(s.history.is_empty())
     });
-    fs::remove_dir_all(lib.0)?;
+    fs::remove_dir_all(test_dir)?;
     Ok(())
 }
 
@@ -117,7 +122,7 @@ fn focus_and_project_menu() -> Result<()> {
     use jian_ui::{Modifiers, MouseButton, Point2D};
     use winit::keyboard::{Key, ModifiersState, NamedKey};
     let lib = fresh();
-    let mut f = Forge::new(lib.clone())?;
+    let mut f = Nova::new(lib.clone())?;
     let mut host = WgpuWindowHost::new_offscreen(2200, 1408, 2.)?;
     f.mode(2)?;
     f.camera.yaw = 37.;
@@ -127,7 +132,7 @@ fn focus_and_project_menu() -> Result<()> {
     host.mount_root_view(&v);
     let frame = |host: &mut WgpuWindowHost, label: &str| -> Result<()> {
         let (_, bytes) = host.render_offscreen_rgba8()?;
-        if let Ok(dir) = std::env::var("FORGE_QA") {
+        if let Ok(dir) = std::env::var("OP_NOVA_QA") {
             fs::create_dir_all(&dir)?;
             image::save_buffer(format!("{dir}/{label}.png"), &bytes, 2200, 1408, image::ColorType::Rgba8)?;
         }
@@ -196,7 +201,7 @@ fn design_first_layout_and_harnesses() -> Result<()> {
         [(1100, 704, "Antigravity"), (1376, 850, "Claude Code"), (1600, 900, "OpenCode")]
     {
         let lib = fresh();
-        let mut app = Forge::new(lib.clone())?;
+        let mut app = Nova::new(lib.clone())?;
         app.title_inset = 78.;
         app.settings.rules[0].priority = vec![crate::routing::Target::new(provider, "")];
         let mut host = WgpuWindowHost::new_offscreen(w, h, 1.)?;
@@ -314,7 +319,7 @@ fn external_asset_import_and_battle_binding() -> Result<()> {
     let orig = lib.export(&lib.list()?[0].file)?;
     let file = lib.import(&orig, Some("external"))?;
     assert_eq!(fs::read(&orig)?, fs::read(lib.export(&file)?)?);
-    let mut s = Forge::new(lib.clone())?;
+    let mut s = Nova::new(lib.clone())?;
     s.select(file.clone())?;
     assert!(s.is_model() && s.spec().is_none());
     s.mode(3)?;
@@ -404,7 +409,7 @@ fn queue_merges_battle_requirements_and_tracks_selected_tasks() -> Result<()> {
 
 #[test]
 fn portable_targets_package_without_accounts() -> Result<()> {
-    let lib = Library::open(&std::env::temp_dir().join(format!("forge-portable-{}", stamp())), false)?;
+    let lib = Library::open(&std::env::temp_dir().join(format!("nova-portable-{}", stamp())), false)?;
     let rules = crate::battle::Rules::default();
     crate::battle::save(&lib, crate::battle::LIVE, &rules, None)?;
     let title = "A </script> & 飞船";
@@ -432,5 +437,28 @@ fn portable_targets_package_without_accounts() -> Result<()> {
     assert_eq!(mini["assets"], 3);
     assert!(fs::metadata(mini["path"].as_str().unwrap())?.len() < 2 * 1024 * 1024);
     fs::remove_dir_all(lib.0)?;
+    Ok(())
+}
+
+#[test]
+fn existing_projects_and_model_settings_stay_in_place() -> Result<()> {
+    use crate::library::data_dir;
+    let root = std::env::temp_dir().join(format!("opnova-compat-{}", stamp()));
+    for (base, child, file) in
+        [("Documents", "设计实验室", "game.md"), ("Library/Application Support", "", "dispatch.json")]
+    {
+        let parent = root.join(base);
+        let new = parent.join("OP Nova").join(child);
+        let old = parent.join("OP Forge").join(child);
+        assert_eq!(data_dir(&parent, child), new);
+        fs::create_dir_all(&old)?;
+        fs::write(old.join(file), "existing")?;
+        assert_eq!(data_dir(&parent, child), old);
+        assert!(!new.exists());
+        fs::create_dir_all(&new)?;
+        assert_eq!(data_dir(&parent, child), new);
+        assert_eq!(fs::read_to_string(old.join(file))?, "existing");
+    }
+    fs::remove_dir_all(root)?;
     Ok(())
 }

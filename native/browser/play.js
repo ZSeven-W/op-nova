@@ -1,7 +1,7 @@
 "use strict";
 const byId=id=>document.getElementById(id);
 const project=window.OP_PROJECT;
-const game=window.ForgeRuntime.game(project);
+const game=window.NovaRuntime.game(project);
 const set=(id,s)=>{byId(id).textContent=s;};
 const fail=e=>{byId("error").hidden=false;set("error",e.message);};
 const decode=s=>Uint8Array.from(atob(s),ch=>ch.charCodeAt(0)).buffer;
@@ -13,7 +13,7 @@ const units=[0,1].map(i=>{
     try{
       const size=Math.min(1600,Math.max(1,Math.round(el.clientWidth*Math.min(2,window.devicePixelRatio||1))));
       if(canvas.width!==size)canvas.width=canvas.height=size;
-      if(!gfx)gfx=ForgeRuntime.renderer(canvas,project,decode);
+      if(!gfx)gfx=NovaRuntime.renderer(canvas,project,decode);
       gfx.draw(file,angle);
     }catch(e){fail(e);}
   }

@@ -143,5 +143,5 @@
   }
   const runtime={game,renderer};
   if(typeof module!=="undefined" && module.exports)module.exports=runtime;
-  else window.ForgeRuntime=runtime;
+  else window.NovaRuntime=runtime;
 })();

@@ -2,7 +2,7 @@
 use crate::{
     design,
     library::{Library, atomic, stamp},
-    studio::Forge,
+    studio::Nova,
 };
 use anyhow::{Result, ensure};
 use jian_ui::WgpuWindowHost;
@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use std::fs;
 
 pub fn review(lib: &Library) -> Result<Value> {
-    let mut studio = Forge::new(lib.clone())?;
+    let mut studio = Nova::new(lib.clone())?;
     studio.mode(3)?;
     studio.immersive = true;
     let graph = studio.lab.script.compile()?;
@@ -25,7 +25,7 @@ pub fn review(lib: &Library) -> Result<Value> {
     let win = studio.lab.script.result(studio.lab.state) == 1;
     let mut shots = vec![];
     let mut body = String::from(
-        r#"<!doctype html><html lang="zh"><meta charset="utf-8"><title>OP Forge · 战斗验收</title>
+        r#"<!doctype html><html lang="zh"><meta charset="utf-8"><title>OP Nova · 战斗验收</title>
 <style>body{max-width:1060px;margin:40px auto;background:#0f1020;color:#e9e7ff;font:16px system-ui}img{max-width:100%;border-radius:16px}section{margin:32px 0}button,textarea,select{font:inherit;color:inherit;background:#292841;border:1px solid #57577a;padding:10px;border-radius:8px}textarea{width:74%;vertical-align:middle}button{cursor:pointer;background:#7149c9}p{color:#b5b2d6}</style><h1>战斗验收</h1>"#,
     );
     body.push_str(&format!(
@@ -37,7 +37,7 @@ pub fn review(lib: &Library) -> Result<Value> {
     ));
     for (w, h) in [(1100, 704), (1600, 900)] {
         let mut host = WgpuWindowHost::new_offscreen(w, h, 1.)?;
-        let state = Forge::new(lib.clone())?;
+        let state = Nova::new(lib.clone())?;
         let view = host.new_entity(|_| state);
         host.mount_root_view(&view);
         host.update_entity(&view, |s, cx| -> Result<()> {

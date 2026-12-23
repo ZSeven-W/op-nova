@@ -12,7 +12,7 @@ pub(super) fn builtin_sprite(enemy: bool) -> crate::art::Media {
         })
         .clone()
 }
-fn unit(s: &Forge, file: &str, enemy: bool) -> Option<crate::art::Media> {
+fn unit(s: &Nova, file: &str, enemy: bool) -> Option<crate::art::Media> {
     use crate::art::Media;
     static SHIPS: [OnceLock<Media>; 2] = [const { OnceLock::new() }; 2];
     if s.design.flat && file.is_empty() {
@@ -29,12 +29,12 @@ fn unit(s: &Forge, file: &str, enemy: bool) -> Option<crate::art::Media> {
     }
 }
 fn stat(
-    v: &Entity<Forge>,
+    v: &Entity<Nova>,
     id: &'static str,
     w: f32,
     label: &str,
     value: i32,
-    f: impl Fn(&mut Forge, i32) -> Result<()> + Copy + 'static,
+    f: impl Fn(&mut Nova, i32) -> Result<()> + Copy + 'static,
 ) -> Div {
     let button = |direction| {
         subtle(row().size(30.).justify_center()).child(ico(
@@ -70,7 +70,7 @@ fn hp_bar(x: f32, y: f32, w: f32, name: &str, value: i32, total: i32, color: u32
                 .child(div().h(7.).w(w * value as f32 / total as f32).rounded_full().bg(c(color))),
         )
 }
-impl Forge {
+impl Nova {
     fn encounter_panel(&self, v: &Entity<Self>, w: f32, h: f32) -> Div {
         let inner = w - 34.;
         let b = &self.lab;

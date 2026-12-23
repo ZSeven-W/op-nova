@@ -77,7 +77,7 @@ pub(super) fn wrap(s: &str, max: f32) -> Vec<String> {
     lines.push(line);
     lines
 }
-impl Forge {
+impl Nova {
     fn brief_box(&self, v: &Entity<Self>, w: f32, h: f32) -> Div {
         const IDEAS: [(&str, &str, &str); 4] = [
             (

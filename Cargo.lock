@@ -2065,7 +2065,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "op-forge"
+name = "op-nova"
 version = "0.1.0"
 dependencies = [
  "anyhow",

@@ -159,7 +159,7 @@ final class SceneHost:UIResponder,UIWindowSceneDelegate{
 }
 class Host:UIResponder,UIApplicationDelegate{
     func application(_ application:UIApplication,configurationForConnecting session:UISceneSession,options:UIScene.ConnectionOptions)->UISceneConfiguration{
-        let config=UISceneConfiguration(name:"Forge",sessionRole:session.role)
+        let config=UISceneConfiguration(name:"Nova",sessionRole:session.role)
         config.delegateClass=SceneHost.self
         return config
     }

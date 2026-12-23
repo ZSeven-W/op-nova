@@ -28,9 +28,10 @@ pub struct Tool {
 }
 pub use crate::routing::Settings;
 pub fn support() -> PathBuf {
-    std::env::var_os("FORGE_HOME")
+    std::env::var_os("OP_NOVA_HOME")
+        .or_else(|| std::env::var_os("FORGE_HOME"))
         .map(PathBuf::from)
-        .unwrap_or_else(|| home().join("Library/Application Support/OP Forge"))
+        .unwrap_or_else(|| crate::library::data_dir(&home().join("Library/Application Support"), ""))
 }
 pub fn tools_path() -> PathBuf {
     support().join("tools.json")
@@ -89,7 +90,7 @@ pub fn models(name: &str, k: usize) -> Vec<String> {
 }
 pub fn bin_dirs() -> Vec<PathBuf> {
     let h = home();
-    let base = h.join("Library/Application Support/OP Forge/Harness");
+    let base = support().join("Harness");
     let mut dirs = vec![
         base.join("node/bin"),
         base.join("cli/node_modules/.bin"),
@@ -175,7 +176,7 @@ pub fn invoke(
                 writeln!(
                     stdin,
                     "{}",
-                    json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"op-forge","version":env!("CARGO_PKG_VERSION")}}})
+                    json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"op-nova","version":env!("CARGO_PKG_VERSION")}}})
                 )?;
                 rpc(&mut stdout, 1)?;
                 writeln!(stdin, "{}", json!({"jsonrpc":"2.0","method":"notifications/initialized"}))?;

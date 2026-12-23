@@ -1,7 +1,7 @@
 """Isolated desktop bridge checks. No remote model requests."""
 import json, os, pathlib, subprocess, sys, tempfile
 from pathlib import Path
-binary = Path(sys.argv[1] if len(sys.argv)>1 else "target/release/op-forge").resolve()
+binary = Path(sys.argv[1] if len(sys.argv)>1 else "target/release/op-nova").resolve()
 if len(sys.argv)>1 and sys.argv[1]=="--provider":
     for line in sys.stdin:
         event=json.loads(line)
@@ -14,7 +14,7 @@ if len(sys.argv)>1 and sys.argv[1]=="--provider":
         print(json.dumps({'jsonrpc':'2.0','id':event['id'],'result':result}),flush=True)
     sys.exit(0)
 with tempfile.TemporaryDirectory() as wd:
-    env=dict(os.environ,FORGE_HOME=wd)
+    env=dict(os.environ,OP_NOVA_HOME=wd)
     command=[str(binary),"--project",os.path.join(wd,'project')]
     def call(name,**args):
         return json.loads(subprocess.check_output([*command,name,json.dumps(args)],env=env,timeout=10))
@@ -38,7 +38,7 @@ with tempfile.TemporaryDirectory() as wd:
             data=json.loads(p.stdout.readline())
             assert data['id']==idx
             return data['result']
-    assert send(1,'initialize',protocolVersion='2025-06-18')['serverInfo']['name']=='op-forge'
+    assert send(1,'initialize',protocolVersion='2025-06-18')['serverInfo']['name']=='op-nova'
     send(None,'notifications/initialized')
     assert len(send(2,'tools/list')['tools'])==15
     patch={'file':sample,'part':'target','patch':{'color':'#3050ee'}}

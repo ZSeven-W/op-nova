@@ -15,7 +15,7 @@ on:
         required: true
 permissions: {}
 concurrency:
-  group: publish-op-forge
+  group: publish-op-nova
   cancel-in-progress: false
 jobs:
   release:
@@ -74,13 +74,15 @@ jobs:
           set -euo pipefail
           [[ "$(cat build/COMMIT)" = "$REVISION" ]]
           mkdir dist
-          for f in "OP-Forge-$TAG-macOS-arm64.zip" "OP-Forge-$TAG-source.tar.gz" Orbital-Defense-{2D,3D}-{Windows-x64.exe,Web.zip,WeChat.zip}; do
+          for f in "OP-Nova-$TAG-macOS-arm64.zip" "OP-Nova-$TAG-source.tar.gz" Orbital-Defense-{2D,3D}-{Windows-x64.exe,Web.zip,WeChat.zip}; do
             [[ -s "build/$f" && ! -L "build/$f" ]]
             cp "build/$f" dist/
           done
           (cd dist && sha256sum -- * > SHA256SUMS)
           cat > notes.md <<EOF
-          OP Forge ${TAG#v} · 游戏创作工坊
+          OP Nova · 星启 ${TAG#v} · AI 原生游戏引擎
+
+          本版支持用 2D 精灵和 3D 模型制作单人回合制战斗。你和 AI 可以通过编辑器、CLI 和 MCP 在同一项目中协作。
 
           **编辑器** 适用于 Apple 芯片 Mac，使用临时签名，未经 Apple 公证。内置 Windows x64 导出播放器。Windows、Web 和微信小程序均为游戏导出目标。
 
@@ -88,16 +90,16 @@ jobs:
 
           **Build** [Source commit](https://github.com/$GH_REPO/commit/$REVISION) · [CI results](https://github.com/$GH_REPO/actions/runs/$RUN_ID) · [使用说明](https://github.com/$GH_REPO/blob/$REVISION/README.md) · [English](https://github.com/$GH_REPO/blob/$REVISION/README.en.md)
 
-          对应本次打包的源码请下载 **OP-Forge-$TAG-source.tar.gz**。GitHub 自动生成的 Source code 归档对应原始标签，重新打包时不会改动原标签。
+          对应本次打包的源码请下载 **OP-Nova-$TAG-source.tar.gz**。GitHub 自动生成的 Source code 归档对应原始标签，重新打包时不会改动原标签。
 
-          The editor runs on Apple silicon macOS 14+. Windows executables are unsigned game players, not editor installers. Web builds run offline. WeChat Mini Program ZIPs contain source projects, not published apps. Download the explicitly named source archive above for this build. Verify downloads with SHA256SUMS.
+          OP Nova is an AI-native game engine for single-player, turn-based combat in 2D and 3D. The editor runs on Apple silicon macOS 14+. Windows downloads are unsigned game executables. Web builds run offline. WeChat Mini Program ZIPs contain source projects tested offline. Download the explicitly named source archive above for this build. Verify downloads with SHA256SUMS.
           EOF
           if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
-            gh release upload "$TAG" --clobber dist/OP-Forge-*-source.tar.gz dist/Orbital-*
-            gh release upload "$TAG" --clobber dist/OP-Forge-*-macOS-arm64.zip dist/SHA256SUMS
-            gh release edit "$TAG" --notes-file notes.md
+            gh release upload "$TAG" --clobber dist/OP-Nova-*-source.tar.gz dist/Orbital-*
+            gh release upload "$TAG" --clobber dist/OP-Nova-*-macOS-arm64.zip dist/SHA256SUMS
+            gh release edit "$TAG" --title "OP Nova · 星启 ${TAG#v}" --notes-file notes.md
           else
-            gh release create "$TAG" --verify-tag --title "OP Forge ${TAG#v}" --notes-file notes.md dist/*
+            gh release create "$TAG" --verify-tag --title "OP Nova · 星启 ${TAG#v}" --notes-file notes.md dist/*
           fi
           gh release view "$TAG" --json assets > assets.json
           for f in dist/*; do

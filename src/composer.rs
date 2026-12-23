@@ -1,5 +1,5 @@
 use super::*;
-impl Forge {
+impl Nova {
     pub(super) fn composer(&self, v: &Entity<Self>, x: f32, y: f32, w: f32) -> Div {
         let k = self.mode;
         let hint = if k == 3 {

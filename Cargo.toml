@@ -1,9 +1,9 @@
 [package]
-name = "op-forge"
+name = "op-nova"
 version = "0.1.0"
 license = "MIT"
-description = "A native game workshop for 2D and 3D turn-based battles, built with OP Studio and Jian UI"
-repository = "https://github.com/ZSeven-W/op-forge"
+description = "An AI-native game engine for 2D and 3D turn-based combat, built with OP Studio and Jian UI"
+repository = "https://github.com/ZSeven-W/op-nova"
 readme = "README.md"
 rust-version = "1.94"
 edition = "2024"

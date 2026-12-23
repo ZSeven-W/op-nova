@@ -32,7 +32,7 @@ fn main() -> Result<()> {
     let command = args.first().map(String::as_str).unwrap_or("gui");
     if matches!(command, "-h" | "--help" | "help") {
         println!(
-            "OP Forge {}\nUsage: op-forge [--project DIR] [gui | init | mcp | COMMAND '[JSON object]']\n{}",
+            "OP Nova {}\nUsage: op-nova [--project DIR] [gui | init | mcp | COMMAND '[JSON object]']\n{}",
             env!("CARGO_PKG_VERSION"),
             serde_json::to_string_pretty(&api::schema())?
         );
@@ -54,7 +54,7 @@ fn main() -> Result<()> {
         "gui" => desktop::run(lib),
         "capture" => desktop::capture(
             lib,
-            args.get(1).map(String::as_str).unwrap_or("forge.png"),
+            args.get(1).map(String::as_str).unwrap_or("nova.png"),
             args.iter().any(|v| v == "small"),
             args.iter().find_map(|v| v.parse::<usize>().ok()),
         ),

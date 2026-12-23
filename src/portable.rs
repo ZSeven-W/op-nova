@@ -212,6 +212,7 @@ fn javascript(scene: &Scene, dir: &Path, mini: bool, appid: Option<&str>) -> Res
     if mini {
         let appid = appid
             .map(String::from)
+            .or_else(|| std::env::var("OP_NOVA_WECHAT_APPID").ok())
             .or_else(|| std::env::var("FORGE_WECHAT_APPID").ok())
             .unwrap_or_default();
         ensure!(
@@ -224,7 +225,7 @@ fn javascript(scene: &Scene, dir: &Path, mini: bool, appid: Option<&str>) -> Res
         fs::write(
             folder.join("project.config.json"),
             serde_json::to_vec_pretty(&json!({
-                "appid":appid,"projectname":"OP-Forge","compileType":"miniprogram","miniprogramRoot":"./",
+                "appid":appid,"projectname":"OP-Nova","compileType":"miniprogram","miniprogramRoot":"./",
                 "setting":{"es6":true,"minified":true,"urlCheck":true,"postcss":true,"enhance":true}
             }))?,
         )?;

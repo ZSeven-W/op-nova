@@ -91,7 +91,7 @@ impl Element for Brand {
         _: &mut App,
         p: &mut dyn Painter,
     ) {
-        p.draw_image(r, 0xfe7721, include_bytes!("../assets/mark-64.png"));
+        p.draw_image(r, 0xfe7721, include_bytes!("../assets/nova-mark-64.png"));
     }
 }
 pub struct Art {

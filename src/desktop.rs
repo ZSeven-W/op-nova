@@ -1,4 +1,4 @@
-use crate::{library::Library, studio::Forge};
+use crate::{library::Library, studio::Nova};
 use anyhow::Result;
 use jian_gpu::{GpuConfig, PhysicalSize};
 use jian_ui::{Entity, Modifiers, MouseButton, Point2D, WgpuWindowHost};
@@ -21,7 +21,7 @@ pub fn run(lib: Library) -> Result<()> {
         host: None,
         window: None,
         view: None,
-        studio: Some(Forge::new(lib)?),
+        studio: Some(Nova::new(lib)?),
         cursor: Point2D::ZERO,
         keys: ModifiersState::empty(),
         ime: false,
@@ -32,13 +32,13 @@ pub fn run(lib: Library) -> Result<()> {
 struct Desktop {
     host: Option<WgpuWindowHost>,
     window: Option<Window>,
-    view: Option<Entity<Forge>>,
-    studio: Option<Forge>,
+    view: Option<Entity<Nova>>,
+    studio: Option<Nova>,
     cursor: Point2D,
     keys: ModifiersState,
     ime: bool,
 }
-pub(crate) fn key(s: &mut Forge, key: &Key, text: Option<&str>, mods: ModifiersState) -> Result<()> {
+pub(crate) fn key(s: &mut Nova, key: &Key, text: Option<&str>, mods: ModifiersState) -> Result<()> {
     if *key == Key::Named(NamedKey::Escape) {
         if s.panel.open && s.menu.is_none() {
             s.dispatch_key();
@@ -192,7 +192,7 @@ impl ApplicationHandler for Desktop {
             return;
         }
         let attr = Window::default_attributes()
-            .with_title("OP Forge")
+            .with_title("OP Nova")
             .with_min_inner_size(LogicalSize::new(1100., 704.))
             .with_inner_size(LogicalSize::new(1376., 850.));
         #[cfg(target_os = "macos")]
@@ -375,7 +375,7 @@ impl ApplicationHandler for Desktop {
 pub fn capture(lib: Library, out: &str, small: bool, mode: Option<usize>) -> Result<()> {
     let (w, h) = if small { (1100, 704) } else { (1440, 900) };
     let mut host = WgpuWindowHost::new_offscreen(w, h, 1.)?;
-    let mut studio = Forge::new(lib)?;
+    let mut studio = Nova::new(lib)?;
     if let Some(k) = mode {
         anyhow::ensure!(k <= 7, "无效工作区");
         if k >= 4 {

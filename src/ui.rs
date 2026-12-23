@@ -1,6 +1,6 @@
 use crate::{
     art::{Art, Camera, c},
-    studio::{Forge, Menu},
+    studio::{Menu, Nova},
     tools::{self, models, providers},
 };
 use anyhow::Result;
@@ -100,9 +100,9 @@ fn chip(w: f32, h: f32, fill: u32) -> Div {
 }
 fn action(
     d: Div,
-    v: &Entity<Forge>,
+    v: &Entity<Nova>,
     id: impl Into<ElementId>,
-    f: impl Fn(&mut Forge) -> Result<()> + 'static,
+    f: impl Fn(&mut Nova) -> Result<()> + 'static,
 ) -> Div {
     let state = v.clone();
     d.id(id)
@@ -121,7 +121,7 @@ fn action(
             })
         })
 }
-fn menu(d: Div, v: &Entity<Forge>, id: &'static str, m: Menu) -> Div {
+fn menu(d: Div, v: &Entity<Nova>, id: &'static str, m: Menu) -> Div {
     let state = v.clone();
     d.id(id)
         .block_mouse()
@@ -176,13 +176,13 @@ fn short(s: &str, n: usize) -> String {
         format!("{}…", s.chars().take(n - 1).collect::<String>())
     }
 }
-impl Forge {
+impl Nova {
     fn bar(&self, v: &Entity<Self>, w: f32) -> Div {
         let folder = self.lib.0.file_name().unwrap_or_default().to_string_lossy();
         let heading = row()
             .gap(10.)
             .child(crate::art::Brand)
-            .child(txt("OP Forge", 20., INK, 720))
+            .child(txt("OP Nova", 20., INK, 720))
             .child(ico("M16 3L8 21", 16., 0x595d74))
             .child(menu(
                 subtle(
@@ -646,7 +646,7 @@ impl Forge {
         )
     }
 }
-impl Render for Forge {
+impl Render for Nova {
     fn render(&mut self, win: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let v = cx.entity();
         let (w, h) = win.viewport_size();

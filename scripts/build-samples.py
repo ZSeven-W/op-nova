@@ -8,7 +8,7 @@ import zipfile
 from pathlib import Path
 
 parser=argparse.ArgumentParser()
-parser.add_argument("--binary",type=Path,default=Path("target/release/op-forge"))
+parser.add_argument("--binary",type=Path,default=Path("target/release/op-nova"))
 parser.add_argument("--output",type=Path,default=Path("out/dist"))
 parser.add_argument("--gallery",action="store_true")
 args=parser.parse_args()

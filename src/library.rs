@@ -28,8 +28,15 @@ pub fn stamp() -> String {
         ID.fetch_add(1, Ordering::Relaxed)
     )
 }
+// Reuse the previous installation in place. A new directory always takes
+// precedence, and explicit --project and OP_NOVA_HOME paths bypass this choice.
+pub(crate) fn data_dir(parent: &Path, child: &str) -> PathBuf {
+    let current = parent.join("OP Nova").join(child);
+    let legacy = parent.join("OP Forge").join(child);
+    if !current.exists() && legacy.is_dir() { legacy } else { current }
+}
 pub fn default_dir() -> PathBuf {
-    home().join("Documents/OP Forge/设计实验室")
+    data_dir(&home().join("Documents"), "设计实验室")
 }
 pub fn home() -> PathBuf {
     std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."))

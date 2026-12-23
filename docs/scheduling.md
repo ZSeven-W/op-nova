@@ -1,4 +1,4 @@
-# OP Forge 模型调度
+# OP Nova 模型调度
 
 点击顶栏「模型调度」或按 Cmd + 逗号。窄窗口中入口显示为交叉箭头。调度设置由所有项目共用，执行记录按项目保存。
 
@@ -15,7 +15,7 @@
 
 登录状态变化后点「重新检测」。发现命令和模型目录不代表账号有剩余配额。网页模式 Google Flow 只用于明确指定的首选，工坊不会在后台向网页提交。生成完成后需手动导回图片。
 
-调度设置保存在 `~/Library/Application Support/OP Forge/dispatch.json`。首次使用会读取旧版 settings.json，沿用明确偏好，将没有指定模型的旧版默认 Codex 作为自动选择。
+默认配置目录为 `~/Library/Application Support/OP Nova`。升级时若新目录不存在，沿用原来的 `~/Library/Application Support/OP Forge`。可通过 `OP_NOVA_HOME` 指定目录，也兼容 `FORGE_HOME`。调度设置保存在目录内的 `dispatch.json`。首次使用会读取旧版 settings.json，沿用明确偏好，将没有指定模型的旧版默认 Codex 作为自动选择。
 
 一个任务可能使用多个服务的账号额度。对敏感项目，先停用不需要的服务，或在对应规则中关闭自动补位，只添加允许接收内容的模型。
 

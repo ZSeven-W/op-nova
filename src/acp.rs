@@ -149,7 +149,7 @@ pub fn exchange<R: BufRead, W: Write>(
     let init = rpc(
         1,
         "initialize",
-        json!({"protocolVersion":1,"clientCapabilities":{},"clientInfo":{"name":"op-forge","version":env!("CARGO_PKG_VERSION")}}),
+        json!({"protocolVersion":1,"clientCapabilities":{},"clientInfo":{"name":"op-nova","version":env!("CARGO_PKG_VERSION")}}),
         "",
     )?;
     ensure!(init["protocolVersion"] == 1, "需要 ACP v1");

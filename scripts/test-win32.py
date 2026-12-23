@@ -13,7 +13,7 @@ def label(s):
 source,destination = map(Path,sys.argv[1:3])
 exe=source.read_bytes()
 assert exe.startswith(b'MZ')
-data=label("OP Forge · QA")+integers(1)+label("Explorer")+integers(100,3,1)+label("Drone")+integers(10)
+data=label("OP Nova · QA")+integers(1)+label("Explorer")+integers(100,3,1)+label("Drone")+integers(10)
 for i in range(3):
     data+=label("Pulse")+integers(10,0,0,1)
 data+=integers(2,100,10,2,0,1,10,0,1,1,1,100,0,3,0,1,0,1,-1,-1,-1)

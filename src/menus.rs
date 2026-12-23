@@ -1,6 +1,6 @@
 use super::*;
 
-impl Forge {
+impl Nova {
     fn choices(&self, m: Menu) -> (&'static str, Vec<String>, Option<usize>) {
         let labels = |xs: &[&str]| xs.iter().map(|v| v.to_string()).collect();
         match m {
@@ -264,7 +264,8 @@ impl Forge {
                 self.note("命令已复制")
             }
             Menu::Mcp => {
-                let config = json!({"mcpServers":{"op-forge":{"command":exe,"args":["--project",self.lib.0,"mcp"]}}});
+                let config =
+                    json!({"mcpServers":{"op-nova":{"command":exe,"args":["--project",self.lib.0,"mcp"]}}});
                 let text =
                     if i == 0 { serde_json::to_string_pretty(&config)? } else { format!("{cmd} mcp") };
                 tools::copy(&text)?;

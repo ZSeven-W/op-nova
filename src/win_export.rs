@@ -18,13 +18,15 @@ fn string(out: &mut impl Write, s: &str) -> Result<()> {
 }
 
 fn player(dir: &Path) -> Result<Vec<u8>> {
-    if let Some(exe) = std::env::current_exe()?.parent().map(|p| p.join("../Resources/ForgePlayer.exe"))
+    if let Some(exe) = std::env::current_exe()?.parent().map(|p| p.join("../Resources/NovaPlayer.exe"))
         && exe.is_file()
     {
         return Ok(fs::read(exe)?);
     }
-    let compiler =
-        std::env::var_os("FORGE_ZIG").map(PathBuf::from).unwrap_or_else(|| crate::tools::find_bin("zig"));
+    let compiler = std::env::var_os("OP_NOVA_ZIG")
+        .or_else(|| std::env::var_os("FORGE_ZIG"))
+        .map(PathBuf::from)
+        .unwrap_or_else(|| crate::tools::find_bin("zig"));
     fs::write(dir.join("windows.c"), include_str!("../native/windows.c"))?;
     fs::write(dir.join("windows.sh"), include_str!("../native/windows.sh"))?;
     let result = Command::new("/bin/bash")

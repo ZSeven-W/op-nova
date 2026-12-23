@@ -1,5 +1,5 @@
 use super::*;
-impl Forge {
+impl Nova {
     pub(super) fn stage(&self, v: &Entity<Self>, x: f32, w: f32, h: f32) -> Div {
         let view = v.clone();
         let scroll = v.clone();

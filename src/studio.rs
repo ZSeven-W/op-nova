@@ -32,7 +32,7 @@ pub enum Menu {
     Developer,
     Package,
 }
-pub struct Forge {
+pub struct Nova {
     pub lib: Library,
     pub design: crate::design::Design,
     pub lab: crate::battle::Lab,
@@ -72,7 +72,7 @@ pub struct Forge {
     pub last_scan: Instant,
     pub last_status: Instant,
 }
-impl Forge {
+impl Nova {
     pub fn new(lib: Library) -> Result<Self> {
         let mut s = Self {
             design: crate::design::Design::load(&lib)?,
@@ -416,7 +416,7 @@ impl Forge {
     }
     pub fn choose(&mut self, folder: bool) -> Result<()> {
         let cmd = if folder {
-            "POSIX path of (choose folder with prompt \"新建或选择 OP Forge 项目文件夹\")"
+            "POSIX path of (choose folder with prompt \"新建或选择 OP Nova 项目文件夹\")"
         } else {
             "POSIX path of (choose file with prompt \"导入 .op、GLB、内嵌 glTF、PNG、JPEG 或 WebP\")"
         };

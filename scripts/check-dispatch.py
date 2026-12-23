@@ -10,7 +10,7 @@ from pathlib import Path
 
 if len(sys.argv)>1 and sys.argv[1]=="worker":
     data=json.load(sys.stdin)
-    folder=Path(os.environ["FORGE_HOME"])
+    folder=Path(os.environ["OP_NOVA_HOME"])
     who=sys.argv[2]
     def mark(status):
         with open(folder/"events","a") as sink:
@@ -35,7 +35,7 @@ if len(sys.argv)>1 and sys.argv[1]=="worker":
     elif data["kind"]=="image":
         time.sleep(.36)
         dest=Path(data["output_dir"])/"image.png"
-        shutil.copyfile(Path(__file__).resolve().parents[1]/"assets/mark-64.png",dest)
+        shutil.copyfile(Path(__file__).resolve().parents[1]/"assets/nova-mark-64.png",dest)
         result=dict(file="image.png")
     elif data["kind"]=="battle":
         assert "小飞船.op" in data["brief"] and "首领" in data["brief"] and "技能" in data["brief"]
@@ -46,10 +46,10 @@ if len(sys.argv)>1 and sys.argv[1]=="worker":
     mark("end")
     print(json.dumps(result))
     sys.exit(0)
-binary=Path(sys.argv[1] if len(sys.argv)>1 else "target/release/op-forge").resolve()
+binary=Path(sys.argv[1] if len(sys.argv)>1 else "target/release/op-nova").resolve()
 with tempfile.TemporaryDirectory() as wd:
     base=Path(wd)
-    env=dict(os.environ,FORGE_HOME=wd)
+    env=dict(os.environ,OP_NOVA_HOME=wd)
     command=[str(binary),"--project",str(base/"project")]
     def call(name,fail=False,**args):
         p=subprocess.run([*command,name,json.dumps(args)],capture_output=True,text=True,env=env,timeout=20)

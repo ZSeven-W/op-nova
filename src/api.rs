@@ -165,7 +165,7 @@ fn handle(lib: &Library, msg: Value) -> Option<Value> {
     let output = match msg["method"].as_str()? {
         "initialize" => json!({"protocolVersion":match p["protocolVersion"].as_str(){
             Some(v @ ("2024-11-05"|"2025-03-26"|"2025-06-18"|"2025-11-25"))=>v,_=>"2025-06-18"
-        },"capabilities":{"tools":{}},"serverInfo":{"name":"op-forge","version":env!("CARGO_PKG_VERSION")}}),
+        },"capabilities":{"tools":{}},"serverInfo":{"name":"op-nova","version":env!("CARGO_PKG_VERSION")}}),
         "ping" => json!({}),
         "tools/list" => json!({"tools":schema()}),
         "tools/call" => match call(lib, p["name"].as_str().unwrap_or(""), &p["arguments"]) {

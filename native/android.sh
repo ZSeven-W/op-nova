@@ -3,7 +3,7 @@ set -euo pipefail
 sdk="${ANDROID_HOME:-$HOME/Library/Android/sdk}"
 bt="$sdk/build-tools/36.1.0"
 jar="$sdk/platforms/android-36/android.jar"
-export JAVA_HOME="${FORGE_JAVA_HOME:-/Applications/Android Studio.app/Contents/jbr/Contents/Home}"
+export JAVA_HOME="${OP_NOVA_JAVA_HOME:-${FORGE_JAVA_HOME:-/Applications/Android Studio.app/Contents/jbr/Contents/Home}}"
 export PATH="$JAVA_HOME/bin:/opt/homebrew/bin:/usr/bin:/bin"
 mkdir -p classes dex res/drawable-nodpi
 cp icon.png res/drawable-nodpi/icon.png

@@ -1,9 +1,9 @@
-<p align="center"><img src="assets/forge.png" alt="" width="84"></p>
-<h1 align="center">OP Forge · 游戏创作工坊</h1>
-<p align="center">在 Mac 上设计、试玩 2D 与 3D 回合制战斗，导出到桌面、手机、浏览器和微信。</p>
+<p align="center"><img src="assets/nova.png" alt="OP Nova" width="104"></p>
+<h1 align="center">OP Nova · 星启</h1>
+<p align="center">面向 2D 和 3D 游戏的 AI 原生游戏引擎。和 AI 一起设计玩法、搭建关卡、试玩和发布。</p>
 
 <p align="center">
-  <a href="https://github.com/ZSeven-W/op-forge/releases/tag/v0.1.0">下载 v0.1.0</a> ·
+  <a href="https://github.com/ZSeven-W/op-nova/releases/tag/v0.1.0">下载 v0.1.0</a> ·
   <a href="README.en.md">English</a> ·
   <a href="examples/orbital-defense">示例工程</a> ·
   <a href="docs/scheduling.md">模型调度</a> ·
@@ -11,25 +11,29 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/ZSeven-W/op-forge/actions/workflows/ci.yml"><img alt="Build and test" src="https://github.com/ZSeven-W/op-forge/actions/workflows/ci.yml/badge.svg?branch=main"></a>
-  <a href="https://github.com/ZSeven-W/op-forge/releases/latest"><img alt="Release" src="https://img.shields.io/github/v/release/ZSeven-W/op-forge?color=8054ed"></a>
+  <a href="https://github.com/ZSeven-W/op-nova/actions/workflows/ci.yml"><img alt="Build and test" src="https://github.com/ZSeven-W/op-nova/actions/workflows/ci.yml/badge.svg?branch=main"></a>
+  <a href="https://github.com/ZSeven-W/op-nova/releases/latest"><img alt="Release" src="https://img.shields.io/github/v/release/ZSeven-W/op-nova?color=8054ed"></a>
   <a href="LICENSE"><img alt="MIT" src="https://img.shields.io/badge/license-MIT-29aa92"></a>
 </p>
 
 ![轨道防线的 3D 战斗编辑器](docs/screenshots/battle.png)
 
-OP Forge 使用 Rust、[Jian UI](https://github.com/ZSeven-W/jian) 和 [OP Studio](https://github.com/ZSeven-W/op-studio) 的模型编辑与导出模块。桌面界面、CLI 和 MCP 读写同一个项目文件夹。你可以手动搭建关卡，也可以把游戏设定拆成任务，交给不同的模型完成。
+**v0.1.0 专注于单人回合制战斗。** 你可以在 Mac 上用 2D 精灵或 3D 模型搭建关卡。引擎负责结算每一回合、检查关卡能否通关，并将游戏导出到桌面、手机、浏览器和微信小程序。玩家可以离线游玩。
+
+你和 AI 操作同一个项目。比如，你在编辑器里定好三波敌人的出场顺序，让 AI 通过 CLI 或 MCP 起草技能，再亲自试玩、调整伤害，决定是否应用。策划、生图、建模和战斗脚本可以[分别指定模型](docs/scheduling.md)，也可以全程手动制作。
+
+引擎用 Rust 编写。[Jian UI](https://github.com/ZSeven-W/jian) 提供编辑器界面和 3D 视口，[OP Studio](https://github.com/ZSeven-W/op-studio) 提供模型编辑与导出能力。
 
 ## 下载编辑器与游戏
 
-**制作游戏**　[下载 OP Forge 0.1.0 · Apple 芯片 Mac](https://github.com/ZSeven-W/op-forge/releases/download/v0.1.0/OP-Forge-v0.1.0-macOS-arm64.zip) · [本次构建源码](https://github.com/ZSeven-W/op-forge/releases/download/v0.1.0/OP-Forge-v0.1.0-source.tar.gz) · [SHA-256 校验文件](https://github.com/ZSeven-W/op-forge/releases/download/v0.1.0/SHA256SUMS)
+**制作游戏**　[下载 OP Nova 0.1.0 · Apple 芯片 Mac](https://github.com/ZSeven-W/op-nova/releases/download/v0.1.0/OP-Nova-v0.1.0-macOS-arm64.zip) · [本次构建源码](https://github.com/ZSeven-W/op-nova/releases/download/v0.1.0/OP-Nova-v0.1.0-source.tar.gz) · [SHA-256 校验文件](https://github.com/ZSeven-W/op-nova/releases/download/v0.1.0/SHA256SUMS)
 
 **直接试玩**　《轨道防线》有精灵和立体模型两个版本。两者共用三波敌人、三项技能和同一条通关路线。运行样例不需要安装编辑器或登录 AI 服务。
 
 | 版本 | Windows x64 | Web 离线版 | 微信小程序工程 |
 | --- | --- | --- | --- |
-| 2D | [2D EXE](https://github.com/ZSeven-W/op-forge/releases/download/v0.1.0/Orbital-Defense-2D-Windows-x64.exe) | [2D Web ZIP](https://github.com/ZSeven-W/op-forge/releases/download/v0.1.0/Orbital-Defense-2D-Web.zip) | [2D WeChat ZIP](https://github.com/ZSeven-W/op-forge/releases/download/v0.1.0/Orbital-Defense-2D-WeChat.zip) |
-| 3D | [3D EXE](https://github.com/ZSeven-W/op-forge/releases/download/v0.1.0/Orbital-Defense-3D-Windows-x64.exe) | [3D Web ZIP](https://github.com/ZSeven-W/op-forge/releases/download/v0.1.0/Orbital-Defense-3D-Web.zip) | [3D WeChat ZIP](https://github.com/ZSeven-W/op-forge/releases/download/v0.1.0/Orbital-Defense-3D-WeChat.zip) |
+| 2D | [2D EXE](https://github.com/ZSeven-W/op-nova/releases/download/v0.1.0/Orbital-Defense-2D-Windows-x64.exe) | [2D Web ZIP](https://github.com/ZSeven-W/op-nova/releases/download/v0.1.0/Orbital-Defense-2D-Web.zip) | [2D WeChat ZIP](https://github.com/ZSeven-W/op-nova/releases/download/v0.1.0/Orbital-Defense-2D-WeChat.zip) |
+| 3D | [3D EXE](https://github.com/ZSeven-W/op-nova/releases/download/v0.1.0/Orbital-Defense-3D-Windows-x64.exe) | [3D Web ZIP](https://github.com/ZSeven-W/op-nova/releases/download/v0.1.0/Orbital-Defense-3D-Web.zip) | [3D WeChat ZIP](https://github.com/ZSeven-W/op-nova/releases/download/v0.1.0/Orbital-Defense-3D-WeChat.zip) |
 
 Windows 10/11 下载并运行 EXE，文件未做代码签名。Web 版解压后双击 `index.html`，支持鼠标、触控和键盘。微信版解压后导入微信开发者工具，自行选择测试号或填写有权限的 AppID。公开包不含 AppID，微信端只做离线编译和逻辑验证。
 
@@ -37,14 +41,18 @@ Windows 10/11 下载并运行 EXE，文件未做代码签名。Web 版解压后�
 
 ## 先玩一局
 
-编辑器面向装有 macOS 14 或更新版本的 Apple 芯片 Mac。下载 [Mac ZIP](https://github.com/ZSeven-W/op-forge/releases/download/v0.1.0/OP-Forge-v0.1.0-macOS-arm64.zip)，解压后将 OP Forge.app 拖到「应用程序」。当前构建使用本地临时签名，未经 Apple 公证。也可[从源码构建](#从源码构建)。
+编辑器面向装有 macOS 14 或更新版本的 Apple 芯片 Mac。下载 [Mac ZIP](https://github.com/ZSeven-W/op-nova/releases/download/v0.1.0/OP-Nova-v0.1.0-macOS-arm64.zip)，解压后将 OP Nova.app 拖到「应用程序」。当前构建使用本地临时签名，未经 Apple 公证。也可[从源码构建](#从源码构建)。
 
 1. 选择「打开现有工作台」→「战斗」。内置飞行器和测试关卡可以离线使用。
 2. 用 **1、2、3** 选择射击、格挡或强攻。击破敌机会取消它本回合的反击。按 **Tab** 隐藏编辑面板，按 **Esc** 返回。
 3. 修改技能数值或敌方攻击序列，再点「通关测试与画面验收」。工坊会寻找通关路径，重放技能序列，保存开局、换波和胜利画面。
 4. 点「应用脚本」保存正式关卡，再点「打包应用」。项目没有正式战斗脚本时，打包结果是可浏览素材的独立应用。
 
-[《轨道防线》示例](examples/orbital-defense)带有一份可复现的 11 回合通关记录。验收流程参考了 [Ember Forge](https://github.com/Kayshen-X/ember-forge-codex)。示例使用 OP Forge 自己的场景、素材和战斗规则。
+可以从[《轨道防线》的游戏设定](examples/orbital-defense/game.md)开始，对照[战斗脚本](examples/orbital-defense/battle.json)和[通关记录](examples/orbital-defense/solution.json)。按记录出招，第 11 回合获胜，剩余 33 点生命。试着把回合上限从 18 调到 10，再运行通关测试，看看还能否守住轨道站。验收流程参考了 [Ember Forge](https://github.com/Kayshen-X/ember-forge-codex)。
+
+### 从 OP Forge 升级
+
+安装 **OP Nova.app** 后直接打开即可。若尚未创建同名的新项目目录或配置目录，星启会分别沿用旧项目和模型设置，原文件保留在原位。自选项目仍可从项目菜单打开。已接入外部 MCP 客户端的用户，请在「开发者工具」重新复制配置，更新应用路径。
 
 ## 从游戏设定开始
 
@@ -60,7 +68,7 @@ Windows 10/11 下载并运行 EXE，文件未做代码签名。Web 版解压后�
 | 战斗脚本 | 配置三项技能、1 到 5 波敌人和最多 40 回合，直接试玩或编辑 JSON |
 | 画面验收 | 在 1100 × 704 和 1600 × 900 两种窗口取帧，导出评审意见及回放记录 |
 
-**当前运行时支持单人回合制战斗。** 其他类型游戏需要另行实现对应的运行时。AI 输出须通过结构校验，草稿要经用户应用后才会进入正式关卡。
+引擎会校验 AI 生成的战斗脚本。只有你点击「应用脚本」，草稿才会写入正式关卡 `battle.json`。
 
 ### 导入模型
 
@@ -74,7 +82,7 @@ Windows 10/11 下载并运行 EXE，文件未做代码签名。Web 版解压后�
 
 自动补位可能把游戏设定、任务和参考素材交给不同服务并使用其额度。可以停用服务，或关闭某类任务的自动补位，仅使用指定清单。详见[调度规则与接入方式](docs/scheduling.md)。
 
-## 从同一关卡打包七种目标
+## 把同一关卡导出到七个目标
 
 选「应用脚本」，再点击右上角「打包应用」。窗口中显示目标平台、运行要求和文件格式。每次构建生成独立的 `Builds/<目标>-<编号>/` 目录，包含产物和 `build.json`。
 
@@ -94,37 +102,37 @@ Windows 10/11 下载并运行 EXE，文件未做代码签名。Web 版解压后�
 需要 Git、Rust stable、Xcode 和 Python 3。要把 Windows 播放器内置到工坊中，还需 Zig 0.15.2。首次构建会下载固定提交的公开依赖，放在 `.deps`。无需预先安装 OP Studio 或克隆相邻仓库。
 
 ```sh
-git clone https://github.com/ZSeven-W/op-forge.git
-cd op-forge
+git clone https://github.com/ZSeven-W/op-nova.git
+cd op-nova
 scripts/bundle.sh
-open "out/OP Forge.app"
+open "out/OP Nova.app"
 ```
 
 只编译或测试 Rust 代码时，先执行 `scripts/prepare.sh`。已有上游仓库时可设置 `OP_REPO` 和 `JIAN_REPO` 指向本地 Git 仓库。外部精修可通过 `OP_STUDIO_BIN` 指定 OP Studio 可执行文件。
 
 ```sh
 cargo test --release --locked
-python3 scripts/integration.py target/release/op-forge
-python3 scripts/check-dispatch.py target/release/op-forge
+python3 scripts/integration.py target/release/op-nova
+python3 scripts/check-dispatch.py target/release/op-nova
 ```
 
 ### CLI 与 MCP
 
-默认项目位于 `~/Documents/OP Forge/设计实验室`。下列命令在示例的副本上运行，不需要模型账号。
+新用户的默认项目位于 `~/Documents/OP Nova/设计实验室`。下列命令在示例的副本上运行，不需要模型账号。
 
 ```sh
-forge="$PWD/out/OP Forge.app/Contents/MacOS/op-forge"
+nova="$PWD/out/OP Nova.app/Contents/MacOS/op-nova"
 project="$(mktemp -d)/Orbital Defense"
 cp -R examples/orbital-defense "$project"
-"$forge" --project "$project" schedule '{"op":"queue"}'
-"$forge" --project "$project" battle '{"op":"simulate","actions":[1,2,1,1,3,1,1,3,2,2,3]}'
-"$forge" --project "$project" package '{"target":"windows"}'
-"$forge" --project "$project" package '{"target":"web"}'
-"$forge" --project "$project" package '{"target":"wechat"}'
-"$forge" --project "$project" gui
+"$nova" --project "$project" schedule '{"op":"queue"}'
+"$nova" --project "$project" battle '{"op":"simulate","actions":[1,2,1,1,3,1,1,3,2,2,3]}'
+"$nova" --project "$project" package '{"target":"windows"}'
+"$nova" --project "$project" package '{"target":"web"}'
+"$nova" --project "$project" package '{"target":"wechat"}'
+"$nova" --project "$project" gui
 ```
 
-运行 `"$forge" --help` 查看命令和 15 个 MCP 工具的参数。使用 `"$forge" --project "$project" mcp` 启动 stdio 服务，或在「开发者工具」里复制客户端配置。只向可信客户端开放项目，客户端能够写入项目和发起模型调用。
+运行 `"$nova" --help` 查看命令和 15 个 MCP 工具的参数。使用 `"$nova" --project "$project" mcp` 启动 stdio 服务，或在「开发者工具」里复制客户端配置。只向可信客户端开放项目，客户端能够写入项目和发起模型调用。
 
 ### 打包目标
 
@@ -138,7 +146,7 @@ cp -R examples/orbital-defense "$project"
 | web | 离线目录与 Web.zip | 浏览器使用 WebGL 显示 3D 模型 |
 | wechat | 小程序工程目录与 WeChat.zip | 微信开发者工具，AppID 可在导入时选择 |
 
-Apple 端使用 Swift 和 SceneKit，Android 端使用 Java 和 OpenGL ES。Android SDK 与 Java 路径可通过 `ANDROID_HOME` 和 `FORGE_JAVA_HOME` 配置。构建产物在项目的 `Builds` 下，导出的素材在 `Exports`，验收报告在 `Reviews`。
+Apple 端使用 Swift 和 SceneKit，Android 端使用 Java 和 OpenGL ES。Android SDK 与 Java 路径可通过 `ANDROID_HOME` 和 `OP_NOVA_JAVA_HOME` 配置。构建产物在项目的 `Builds` 下，导出的素材在 `Exports`，验收报告在 `Reviews`。
 
 ## 自动构建与发布
 
@@ -146,8 +154,8 @@ Apple 端使用 Swift 和 SceneKit，Android 端使用 Java 和 OpenGL ES。Andr
 
 [发布工作流](.github/workflows/release.yml) 只接收通过检查的同仓库构建。新版本用对应的 Git 标签发布。重新打包时保留原标签，下载上方单独提供的源码压缩包即可获得与构建匹配的完整代码。流程不进行微信提审或应用商店发布。
 
-[CI 运行记录](https://github.com/ZSeven-W/op-forge/actions/workflows/ci.yml) · [发布记录](https://github.com/ZSeven-W/op-forge/actions/workflows/release.yml)
+[CI 运行记录](https://github.com/ZSeven-W/op-nova/actions/workflows/ci.yml) · [发布记录](https://github.com/ZSeven-W/op-nova/actions/workflows/release.yml)
 
 ## 许可与素材
 
-OP Forge 采用 [MIT 许可](LICENSE)。查看 [第三方声明](THIRD_PARTY_NOTICES.txt) 和 [内置图像生成记录](docs/prompts.md)。外部工具、模型服务和自行导入的素材各自适用其许可。
+OP Nova 采用 [MIT 许可](LICENSE)。查看 [第三方声明](THIRD_PARTY_NOTICES.txt) 和 [内置图像生成记录](docs/prompts.md)。外部工具、模型服务和自行导入的素材各自适用其许可。

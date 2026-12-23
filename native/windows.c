@@ -1,4 +1,4 @@
-// OP Forge portable Win32 player. No network, WebView or redistributable runtime.
+// OP Nova portable Win32 player. No network, WebView or redistributable runtime.
 // Build on a Unix host with -DTEST_PLAYER to exercise the binary reader and rasterizer.
 #include <stdint.h>
 #include <stdio.h>
@@ -25,7 +25,7 @@ static Card cards[3];
 static float angle=-.47f;
 static int previous=-1,loss,damage;
 
-static void invalid(void){fputs("Invalid OP Forge resource block.\n",stderr);exit(2);}
+static void invalid(void){fputs("Invalid OP Nova resource block.\n",stderr);exit(2);}
 static const unsigned char *take(size_t n){
     if(n>(size_t)(end-ptr))invalid();
     const unsigned char *v=ptr;ptr+=n;return v;
@@ -264,7 +264,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE prior,PWSTR cmd,int show){
     parse(data,(size_t)len.QuadPart);str(name,title);
     SetProcessDPIAware();
     WNDCLASSW wc={0};wc.hInstance=instance;wc.hCursor=LoadCursorW(NULL,MAKEINTRESOURCEW(32512));wc.lpfnWndProc=window;
-    wc.lpszClassName=L"OPForgePlayer";wc.style=CS_HREDRAW|CS_VREDRAW;
+    wc.lpszClassName=L"OPNovaPlayer";wc.style=CS_HREDRAW|CS_VREDRAW;
     if(!RegisterClassW(&wc))return 4;
     HWND hwnd=CreateWindowW(wc.lpszClassName,title,WS_OVERLAPPEDWINDOW,CW_USEDEFAULT,CW_USEDEFAULT,1060,740,0,0,instance,0);
     if(!hwnd)return 4;

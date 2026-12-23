@@ -10,7 +10,7 @@ revision=$(git rev-parse HEAD)
 [[ "$(gh api "repos/$repo/commits/main" --jq .sha)" = "$revision" ]]
 tag="ci-input-$revision"
 bundle="$PWD/out/$tag.zip"
-(cd out/ci && zip -q -X -9 "$bundle" COMMIT OP-Forge-*-macOS-arm64.zip Orbital-Defense-*.zip Orbital-Defense-*.exe)
+(cd out/ci && zip -q -X -9 "$bundle" COMMIT OP-Nova-*-macOS-arm64.zip Orbital-Defense-*.zip Orbital-Defense-*.exe)
 digest=$(shasum -a 256 "$bundle" | awk '{print $1}')
 gh release create "$tag" --repo "$repo" --target "$revision" --draft --title "Private CI input $revision" --notes "Temporary verification input. Do not publish." "$bundle"
 asset=$(gh release view "$tag" --repo "$repo" --json assets --jq '.assets[0].apiUrl' | awk -F/ '{print $NF}')

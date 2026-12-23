@@ -2,7 +2,7 @@
 use crate::{
     dispatch::{self, Record},
     routing::{self, Rule, Settings, Target},
-    studio::Forge,
+    studio::Nova,
 };
 use anyhow::{Context, Result, ensure};
 use serde_json::Value;
@@ -22,7 +22,7 @@ pub struct Panel {
     pub assignments: Vec<dispatch::Job>,
     pub routes: [routing::Route; 5],
 }
-impl Forge {
+impl Nova {
     pub fn update_settings(&mut self, change: impl FnOnce(&mut Settings) -> Result<()>) -> Result<()> {
         let mut cfg = Settings::load()?;
         change(&mut cfg)?;

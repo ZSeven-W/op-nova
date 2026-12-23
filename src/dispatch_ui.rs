@@ -16,7 +16,7 @@ fn glyph(k: usize) -> &'static str {
 fn paint(k: usize) -> u32 {
     [0xf6bb86, 0xf29dc3, 0x77c8ff, 0x78e0cb, 0xb8a3ff][k]
 }
-pub(super) fn settings_button(v: &Entity<Forge>, wide: bool) -> Div {
+pub(super) fn settings_button(v: &Entity<Nova>, wide: bool) -> Div {
     let d = if wide {
         subtle(row().px(10.).h(34.)).child(ico(ROUTE, 17., LILAC)).child(txt("模型调度", 13., INK, 550))
     } else {
@@ -50,11 +50,11 @@ fn dock_button(label: &str, w: f32) -> Div {
     chip(w, 34., FIELD).child(txt(label, 13., INK, 500))
 }
 fn switch(
-    v: &Entity<Forge>,
+    v: &Entity<Nova>,
     id: &'static str,
     label: &str,
     on: bool,
-    task: impl Fn(&mut Forge) -> Result<()> + 'static,
+    task: impl Fn(&mut Nova) -> Result<()> + 'static,
 ) -> Div {
     action(
         subtle(row().gap(10.).px(6.).h(32.)).child(txt(label, 13., INK, 550)).child(toggle(on)),
@@ -63,7 +63,7 @@ fn switch(
         task,
     )
 }
-impl Forge {
+impl Nova {
     pub(super) fn dispatch_page(&self, v: &Entity<Self>, w: f32, h: f32) -> Div {
         let width = (w - 92.).clamp(940., 1052.);
         let height = (h - 88.).clamp(605., 700.);
