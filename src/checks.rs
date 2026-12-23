@@ -468,3 +468,33 @@ fn existing_projects_and_model_settings_stay_in_place() -> Result<()> {
     fs::remove_dir_all(root)?;
     Ok(())
 }
+
+#[test]
+fn demo_is_an_independent_editable_project_with_live_replay() -> Result<()> {
+    let root = std::env::temp_dir().join(format!("nova-demo-{}", stamp()));
+    for flat in [true, false] {
+        let lib = crate::demo::create(&root, flat)?;
+        let mut app = Nova::new(lib.clone())?;
+        assert_eq!(app.design.flat, flat);
+        assert!(app.design.plan.is_some());
+        app.mode(3)?;
+        assert!(app.lab.applied);
+        app.play_solution()?;
+        assert!(app.immersive);
+        app.advance_replay(2.)?;
+        assert_eq!(app.lab.state.turn, 2);
+        app.play_solution()?;
+        assert!(app.replay.is_none());
+        app.play_solution()?;
+        app.advance_replay(24.)?;
+        assert_eq!(app.lab.script.result(app.lab.state), 1);
+        assert_eq!((app.lab.state.hp, app.lab.state.turn), (33, 11));
+        let mini = crate::package::build_with_appid(&lib, "wechat", None, Some(""))?;
+        assert_eq!(mini["assets"], 5);
+        let web = crate::package::build(&lib, "web", None)?;
+        assert_eq!(web["assets"], 5);
+    }
+    assert_eq!(fs::read_dir(&root)?.count(), 2);
+    fs::remove_dir_all(root)?;
+    Ok(())
+}

@@ -52,9 +52,17 @@ impl Nova {
                 self.spec().unwrap().parts.iter().map(|p| p.id.clone()).collect(),
                 Some(self.active),
             ),
-            Menu::Project => {
-                ("项目", labels(&["新建或打开项目文件夹…", "打开当前项目目录", "回到设计实验室"]), None)
-            }
+            Menu::Project => (
+                "项目",
+                labels(&[
+                    "新建或打开项目文件夹…",
+                    "打开当前项目目录",
+                    "试玩 · 星潮突围",
+                    "打开示例 · 轨道防线",
+                    "回到设计实验室",
+                ]),
+                None,
+            ),
             Menu::Add => {
                 let mut items = labels(&["导入图片、.op、GLB 或 glTF…", "新建 3D 模型"]);
                 if self.spec().is_some() {
@@ -219,6 +227,8 @@ impl Nova {
             Menu::Project => match i {
                 0 => self.choose(true)?,
                 1 => show(&self.lib.0)?,
+                2 => self.start_survival(false)?,
+                3 => self.open_demo()?,
                 _ => {
                     anyhow::ensure!(self.busy.is_none(), "请等待当前任务结束");
                     self.switch_project(crate::library::Library::open(
@@ -310,6 +320,8 @@ impl Nova {
                 let glyph = [
                     "M3 7V5a2 2 0 0 1 2-2h4l2 3h8a2 2 0 0 1 2 2v11H3zM12 9v7M8.5 12.5h7",
                     FOLDER,
+                    SPARK,
+                    "M7 4l12 8-12 8z",
                     "M4 11l8-7 8 7v9h-6v-6h-4v6H4z",
                 ][i];
                 label = label.child(ico(glyph, 16., 0xb6bed5));

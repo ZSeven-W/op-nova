@@ -14,11 +14,26 @@ use winit::{
 };
 
 pub fn run(lib: Library, smoke: bool) -> Result<()> {
+    launch(lib, smoke, None)
+}
+pub fn launch(lib: Library, smoke: bool, arena: Option<bool>) -> Result<()> {
+    let mut state = Nova::new(lib)?;
+    if let Some(auto) = arena {
+        state.start_survival(auto)?;
+    }
+    run_state(state, smoke)
+}
+pub fn standalone(lib: Library, smoke: bool) -> Result<()> {
+    let mut state = Nova::initialize(lib, true)?;
+    state.start_survival(false)?;
+    run_state(state, smoke)
+}
+fn run_state(state: Nova, smoke: bool) -> Result<()> {
     let mut desktop = Desktop {
         host: None,
         window: None,
         view: None,
-        studio: Some(Nova::new(lib)?),
+        studio: Some(state),
         cursor: Point2D::ZERO,
         keys: ModifiersState::empty(),
         ime: false,
@@ -62,6 +77,9 @@ pub(crate) fn key(s: &mut Nova, key: &Key, text: Option<&str>, mods: ModifiersSt
     if s.menu.is_some() || s.panel.open {
         return Ok(());
     }
+    if s.mode == 3 && *key == Key::Named(NamedKey::F8) {
+        return s.play_solution();
+    }
     if *key == Key::Named(NamedKey::Tab) && !s.typing && mods.is_empty() {
         if s.mode != 0 {
             s.toggle_focus();
@@ -74,6 +92,7 @@ pub(crate) fn key(s: &mut Nova, key: &Key, text: Option<&str>, mods: ModifiersSt
         && let Ok(i) = n.parse::<usize>()
         && (1..=3).contains(&i)
     {
+        s.replay = None;
         return s.lab.strike(i - 1);
     }
     if s.mode == 0 && s.typing {
@@ -194,7 +213,7 @@ impl ApplicationHandler for Desktop {
             return;
         }
         let attr = Window::default_attributes()
-            .with_title("OP Nova")
+            .with_title(if self.studio.as_ref().unwrap().player_only { "星潮突围" } else { "OP Nova" })
             .with_min_inner_size(LogicalSize::new(1100., 704.))
             .with_inner_size(LogicalSize::new(1376., 850.));
         #[cfg(target_os = "macos")]
@@ -244,6 +263,74 @@ impl ApplicationHandler for Desktop {
         };
         let scale = win.scale_factor() as f32;
         let mods = Modifiers::empty();
+        if host.read_entity(view, |s| s.arena.is_some()) {
+            match &evt {
+                WindowEvent::KeyboardInput { event, .. }
+                    if !self.keys.super_key() && !self.keys.control_key() && !self.keys.alt_key() =>
+                {
+                    if let winit::keyboard::PhysicalKey::Code(code) = event.physical_key {
+                        if code == winit::keyboard::KeyCode::Escape
+                            && host.read_entity(view, |s| s.player_only)
+                        {
+                            host.detach_surface();
+                            el.exit();
+                            return;
+                        }
+                        host.update_entity(view, |s, cx| {
+                            s.survival_key(code, event.state == ElementState::Pressed, event.repeat);
+                            cx.notify()
+                        });
+                    }
+                    win.request_redraw();
+                    return;
+                }
+                WindowEvent::Focused(false) => host.update_entity(view, |s, cx| {
+                    if let Some(g) = &mut s.arena {
+                        g.input = [false; 4];
+                        g.target = None;
+                        if !g.auto && g.ended == 0 {
+                            g.paused = true;
+                        }
+                    }
+                    cx.notify();
+                }),
+                WindowEvent::DroppedFile(_) | WindowEvent::Ime(_) => return,
+                WindowEvent::CursorMoved { position, .. } => host.update_entity(view, |s, _| {
+                    if let Some(g) = &mut s.arena
+                        && g.target.is_some()
+                    {
+                        let size = win.inner_size();
+                        g.target = Some(
+                            Point2D::new(
+                                position.x as f32 / size.width.max(1) as f32,
+                                position.y as f32 / size.height.max(1) as f32,
+                            ) * crate::survival::FIELD,
+                        );
+                    }
+                }),
+                WindowEvent::MouseInput { button: winit::event::MouseButton::Left, state, .. } => {
+                    let size = win.inner_size().to_logical::<f32>(scale as f64);
+                    let pt = self.cursor / Point2D::new(size.width, size.height) * crate::survival::FIELD;
+                    host.update_entity(view, |s, _| {
+                        if let Some(g) = &mut s.arena {
+                            if *state == ElementState::Released {
+                                g.target = None;
+                            } else if pt.y > 105.
+                                && pt.y < 710.
+                                && !g.editing
+                                && !g.paused
+                                && g.choices.is_none()
+                                && g.ended == 0
+                            {
+                                g.auto = false;
+                                g.target = Some(pt);
+                            }
+                        }
+                    });
+                }
+                _ => (),
+            }
+        }
         match evt {
             WindowEvent::CloseRequested => {
                 host.detach_surface();
@@ -364,8 +451,9 @@ impl ApplicationHandler for Desktop {
     }
     fn about_to_wait(&mut self, el: &ActiveEventLoop) {
         let tick_ms = if let (Some(h), Some(v)) = (&self.host, &self.view)
-            && h.read_entity(v, |s| s.mode == 3 && s.lab.attack.is_some())
-        {
+            && h.read_entity(v, |s| {
+                s.arena.is_some() || s.mode == 3 && (s.lab.attack.is_some() || s.replay.is_some())
+            }) {
             16
         } else {
             200

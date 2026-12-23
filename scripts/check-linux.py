@@ -2,7 +2,6 @@
 from pathlib import Path
 import json
 import os
-import shutil
 import subprocess
 import tempfile
 import zipfile
@@ -22,10 +21,14 @@ with tempfile.TemporaryDirectory() as tmp:
         if mode == "Gallery":
             call("init")
         else:
-            shutil.copytree("examples/orbital-defense", project)
-            (project / "dimension.txt").write_text(mode)
+            project=Path(json.loads(call("demo",mode))["project"])
             call("gui", "--smoke-test")
             call("capture", stage / f"editor-{mode}.png", "3", "small")
+        if mode == "3D":
+            call("survival", "--auto", "--smoke-test")
+            game=json.loads(call("survival-export"))["path"]
+            subprocess.run(["unzip","-qo",game,"-d",base / "standalone"],check=True)
+            subprocess.run([base / "standalone/NovaSurvivor","--smoke-test"],check=True,timeout=90)
         build = json.loads(call("package",'{"target":"linux"}'))
         assert build["target"] == "linux" and build["battle"] == (mode != "Gallery")
         with zipfile.ZipFile(build["path"]) as z:

@@ -36,6 +36,9 @@ pub struct Nova {
     pub lib: Library,
     pub design: crate::design::Design,
     pub lab: crate::battle::Lab,
+    pub replay: Option<crate::demo::Replay>,
+    pub arena: Option<crate::survival::Arena>,
+    pub player_only: bool,
     pub design_ready: bool,
     pub entries: Vec<Entry>,
     pub cache: HashMap<String, Media>,
@@ -74,9 +77,15 @@ pub struct Nova {
 }
 impl Nova {
     pub fn new(lib: Library) -> Result<Self> {
+        Self::initialize(lib, false)
+    }
+    pub fn initialize(lib: Library, player_only: bool) -> Result<Self> {
         let mut s = Self {
             design: crate::design::Design::load(&lib)?,
             lab: Default::default(),
+            replay: None,
+            arena: None,
+            player_only,
             design_ready: false,
             lib,
             entries: vec![],
@@ -93,7 +102,7 @@ impl Nova {
             composing: String::new(),
             typing: false,
             reference: false,
-            settings: Settings::load()?,
+            settings: if player_only { Settings::default() } else { Settings::load()? },
             panel: Default::default(),
             batch_running: false,
             discovery: Default::default(),
@@ -114,6 +123,9 @@ impl Nova {
             last_scan: Instant::now(),
             last_status: Instant::now(),
         };
+        if player_only {
+            return Ok(s);
+        }
         s.scan()?;
         for name in ["Codex", "Claude Code"] {
             if crate::tools::find_bin(if name == "Codex" { "codex" } else { "claude" }).is_file()
@@ -214,6 +226,7 @@ impl Nova {
         self.last_input = Instant::now();
     }
     pub fn toggle_focus(&mut self) {
+        self.replay = None;
         self.immersive = !self.immersive;
         self.drag = None;
         self.menu = None;
@@ -249,6 +262,7 @@ impl Nova {
         self.typing = false;
     }
     pub fn mode(&mut self, k: usize) -> Result<()> {
+        self.replay = None;
         self.immersive = false;
         self.typing = false;
         self.menu = None;
@@ -520,12 +534,20 @@ impl Nova {
         Ok(())
     }
     pub fn tick(&mut self) -> Result<bool> {
+        if let Some(g) = &mut self.arena {
+            return Ok(g.tick());
+        }
         let mut dirty = false;
-        if self.mode == 3
+        if let Some(replay) = &self.replay {
+            self.advance_replay(replay.start.elapsed().as_secs_f32())?;
+            dirty = true;
+        }
+        if self.replay.is_none()
+            && self.mode == 3
             && let Some((since, _)) = self.lab.attack
         {
             dirty = true;
-            if since.elapsed().as_millis() >= 480 {
+            if since.elapsed().as_millis() >= 760 {
                 self.lab.attack = None;
             }
         }

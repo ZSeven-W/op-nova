@@ -20,6 +20,8 @@ mod menus;
 use dispatch_ui::{ROUTE, settings_button};
 #[path = "stage.rs"]
 mod stage;
+#[path = "survival_ui.rs"]
+mod survival_ui;
 const SWORD: &str = "M3 3l5 1 11 11-4 4L4 8zM14 20l6-6M17 17l4 4M14 7l4-4h3v3l-4 4M8 14l-5 5M4 14l6 6";
 const BOOK: &str = "M5 4h14v17H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM7 4v17M11 9h5M11 13h4";
 
@@ -282,6 +284,17 @@ impl Nova {
                         v,
                         "developer",
                         Menu::Developer,
+                    ))
+                    .child(action(
+                        chip(128., 35., PRIMARY).child(ico("M7 4l12 8-12 8z", 16., LILAC)).child(txt(
+                            "星潮突围",
+                            13.,
+                            INK,
+                            600,
+                        )),
+                        v,
+                        "open-demo",
+                        |s| s.start_survival(false),
                     ))
                     .child(action(
                         chip(136., 35., FIELD).child(txt("打开现有工作台", 13., INK, 550)),
@@ -650,6 +663,9 @@ impl Render for Nova {
     fn render(&mut self, win: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let v = cx.entity();
         let (w, h) = win.viewport_size();
+        if self.arena.is_some() {
+            return self.survival_screen(&v, w, h);
+        }
         let left = (0.194 * w).clamp(224., 302.).floor();
         let right = (0.211 * w).clamp(270., 325.).floor();
         let center = w - right - left - 24.;

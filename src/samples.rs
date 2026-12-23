@@ -215,3 +215,87 @@ pub fn satellite() -> Model3d {
     k.p("指示灯", Sphere, [0, 114, 0], [11; 3], BLUE);
     k.finish()
 }
+
+/// Swept-wing jammer and twin-hull command ship. All parts remain editable.
+pub fn interceptor() -> Model3d {
+    let mut k = Kit::default();
+    let purple = 0x9b52ff;
+    k.p("推进舱", Sphere, [0, 0, -27], [109, 78, 169], INK);
+    k.p("偏转甲", Sphere, [0, 7, 4], [96, 74, 141], purple);
+    for side in [-1, 1] {
+        k.add("翼根", Box, [57 * side, 0, -8], [89, 29, 67], STEEL, [0, -19 * side, 0]);
+        k.add("前掠翼", Box, [96 * side, 6, 33], [40, 23, 140], purple, [5, -18 * side, -13 * side]);
+        k.add("离子刃", Box, [82 * side, 6, 95], [14, 12, 87], BLUE, [5, -18 * side, -13 * side]);
+        k.add("侧翼端盖", Box, [104 * side, 10, 2], [29, 25, 95], INK, [5, -18 * side, -13 * side]);
+        k.add("垂直翼", Box, [53 * side, 29, -59], [12, 70, 51], purple, [-25, 0, -27 * side]);
+        k.add("引擎", Cylinder, [48 * side, 0, -64], [42, 88, 42], INK, [90, 0, 0]);
+        k.add("涡轮", Cylinder, [48 * side, 0, -108], [33, 8, 33], BLUE, [90, 0, 0]);
+        for i in 0..4 {
+            k.p("翼灯", Box, [76 * side, 19, -9 + i * 12], [14, 3, 5], BLUE);
+        }
+    }
+    k.face("眼罩", Cylinder, 63, 61, 31, INK);
+    k.face("透镜", Cylinder, 81, 53, 9, BLUE);
+    k.face("感光阵列", Cylinder, 87, 39, 6, 0x15163f);
+    k.p("核心", Sphere, [0, 0, 91], [26, 26, 19], BLUE);
+    k.finish()
+}
+pub fn dreadnought() -> Model3d {
+    let mut k = Kit::default();
+    let red = 0xf03625;
+    let amber = 0xffbe39;
+    k.p("中枢", Box, [0, 0, -23], [197, 91, 99], INK);
+    k.p("核心护甲", Sphere, [0, 0, 10], [149, 148, 127], STEEL);
+    for (z, d, h, c) in [
+        (51, 148, 20, INK),
+        (65, 131, 10, red),
+        (73, 115, 13, STEEL),
+        (81, 102, 12, INK),
+        (88, 87, 4, amber),
+    ] {
+        k.face("磁约束环", Cylinder, z, d, h, c);
+    }
+    k.p("赤曜恒星", Sphere, [0, 0, 92], [77, 77, 48], 0xff7405);
+    k.p("星核", Sphere, [0, 0, 107], [58, 58, 32], amber);
+    for i in 0..16 {
+        let a = i as f32 * std::f32::consts::TAU / 16.;
+        k.add(
+            "环形阵列",
+            Box,
+            [(a.sin() * 57.) as i32, (a.cos() * 57.) as i32, 82],
+            [10, 8, 6],
+            if i % 2 == 0 { amber } else { STEEL },
+            [0, 0, -i * 360 / 16],
+        );
+    }
+    for s in [-1, 1] {
+        k.p("舰体", Box, [92 * s, 0, -8], [61, 97, 184], 0x353747);
+        for side in [-1, 1] {
+            k.add("侧舷装甲", Box, [88 * s, 49 * side, -5], [61, 31, 160], red, [0, 0, 12 * s * side]);
+            k.add("舷窗", Box, [104 * s, 29 * side, 79], [39, 10, 11], amber, [0, 0, 15 * s * side]);
+            k.add("冲角", Box, [94 * s, 43 * side, 84], [36, 26, 75], INK, [-12 * side, -10 * s, 0]);
+            k.add("主炮", Cylinder, [84 * s, 15 * side, 99], [19, 66, 19], STEEL, [90, 0, 0]);
+            k.add("炮口", Cylinder, [84 * s, 15 * side, 133], [14, 3, 14], amber, [90, 0, 0]);
+            k.add(
+                "尾翼",
+                Box,
+                [104 * s, 64 * side, -77],
+                [21, 53, 79],
+                red,
+                [20 * side, 0, -25 * s * side],
+            );
+            for j in 0..4 {
+                k.p(
+                    "冷却栅",
+                    Box,
+                    [124 * s, 18 * side, -61 + j * 26],
+                    [5, 22, 10],
+                    if j % 2 == 0 { amber } else { INK },
+                );
+            }
+        }
+        k.add("主引擎", Cylinder, [95 * s, 0, -113], [68, 56, 68], INK, [90, 0, 0]);
+        k.add("喷口", Cylinder, [95 * s, 0, -143], [55, 6, 55], amber, [90, 0, 0]);
+    }
+    k.finish()
+}

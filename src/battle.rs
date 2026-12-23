@@ -329,6 +329,7 @@ pub struct Lab {
     pub applied: bool,
     pub log: String,
     pub attack: Option<(Instant, usize)>,
+    pub before_hit: Option<State>,
     pub undo: Vec<Rules>,
     pub redo: Vec<Rules>,
 }
@@ -342,6 +343,7 @@ impl Default for Lab {
             skill: 0,
             log: String::new(),
             attack: None,
+            before_hit: None,
             applied: false,
             undo: vec![],
             redo: vec![],
@@ -354,6 +356,7 @@ impl Lab {
         self.wave = self.wave.min(self.script.waves.len() - 1);
         self.log.clear();
         self.attack = None;
+        self.before_hit = None;
     }
     pub fn load(&mut self, lib: &Library) -> Result<bool> {
         let rules = current(lib)?;
@@ -406,6 +409,7 @@ impl Lab {
             format!("承伤 {}", (self.script.threat(old) - skill.guard).max(0))
         };
         self.log = format!("{}  ·  伤害 {}  /  {reply}", skill.name, old.enemy.min(skill.damage));
+        self.before_hit = Some(old);
         self.attack = Some((Instant::now(), i));
         Ok(())
     }

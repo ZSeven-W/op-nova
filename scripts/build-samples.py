@@ -25,8 +25,8 @@ with tempfile.TemporaryDirectory() as tmp:
         if mode=="Gallery":
             call("init",{})
         else:
-            shutil.copytree(source,project)
-            (project/"dimension.txt").write_text(mode)
+            reply=json.loads(subprocess.check_output([binary,"--project",project,"demo",mode],timeout=60))
+            project=Path(reply["project"])
             moves=json.loads((source/"solution.json").read_text())["solution"]
             final=call("battle",dict(op="simulate",actions=moves))
             assert final["outcome"]==1 and final["state"]["hp"]==33,final

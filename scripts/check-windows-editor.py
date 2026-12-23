@@ -6,7 +6,6 @@ import sys
 import json
 import tempfile
 import zipfile
-import shutil
 
 stage = Path("out/windows")
 with tempfile.TemporaryDirectory() as tmp:
@@ -16,7 +15,6 @@ with tempfile.TemporaryDirectory() as tmp:
         archive.extractall(folder)
     exe = folder / "OP Nova/OP Nova.exe"
     project = folder / "试用项目 Game"
-    shutil.copytree("examples/orbital-defense", project)
     os.environ["OP_NOVA_HOME"] = str(folder / "settings")
 
     def run(*args, timeout=120):
@@ -24,10 +22,15 @@ with tempfile.TemporaryDirectory() as tmp:
                               stdout=subprocess.PIPE).stdout
 
     assert b"OP Nova " in run("--help")
+    project = Path(json.loads(run("demo", "3D"))["project"])
     subprocess.run([sys.executable, "scripts/integration.py", exe], check=True, timeout=90)
     subprocess.run([sys.executable, "scripts/check-dispatch.py", exe], check=True, timeout=120)
     print("Opening the native editor and presenting the first window frame", flush=True)
     run("gui", "--smoke-test")
+    run("survival", "--auto", "--smoke-test")
+    with zipfile.ZipFile(json.loads(run("survival-export"))["path"]) as archive:
+        archive.extractall(folder / "standalone")
+    subprocess.run([folder / "standalone/NovaSurvivor.exe","--smoke-test"],check=True,timeout=100)
     for mode in ("2D", "3D"):
         (project / "dimension.txt").write_text(mode + "\n", encoding="ascii")
         frame = stage / f"editor-{mode}.png"

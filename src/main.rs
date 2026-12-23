@@ -5,6 +5,7 @@ mod api;
 mod art;
 mod backdrop;
 mod battle;
+mod demo;
 mod design;
 mod desktop;
 mod discovery;
@@ -19,13 +20,18 @@ mod portable;
 mod review;
 mod routing;
 mod samples;
+mod star_pack;
 mod studio;
+mod survival;
 mod tools;
 mod ui;
 use anyhow::Result;
 use library::{Library, default_dir};
 fn main() -> Result<()> {
     let mut args = std::env::args().skip(1).collect::<Vec<_>>();
+    if let Some(dir) = star_pack::game_resources(&std::env::current_exe()?) {
+        return desktop::standalone(Library(dir), args.iter().any(|v| v == "--smoke-test"));
+    }
     let mut root = default_dir();
     if args.first().is_some_and(|a| a == "--project") {
         anyhow::ensure!(args.len() > 1, "缺少项目路径");
@@ -35,10 +41,15 @@ fn main() -> Result<()> {
     let command = args.first().map(String::as_str).unwrap_or("gui");
     if matches!(command, "-h" | "--help" | "help") {
         println!(
-            "OP Nova {}\nUsage: op-nova [--project DIR] [gui | init | mcp | COMMAND '[JSON object]']\n{}",
+            "OP Nova {}\nUsage: op-nova [--project DIR] [gui | init | mcp | survival [--auto] | survival-export | demo [2D|3D] | COMMAND '[JSON object]']\n{}",
             env!("CARGO_PKG_VERSION"),
             serde_json::to_string_pretty(&api::schema())?
         );
+        return Ok(());
+    }
+    if command == "demo" {
+        let sample = demo::create(&root, args.iter().any(|s| s == "2D"))?;
+        println!("{}", serde_json::json!({"project":sample.0}));
         return Ok(());
     }
     let lib = Library::open(&root, root == default_dir() || command == "init")?;
@@ -55,6 +66,21 @@ fn main() -> Result<()> {
         }
         "mcp" => api::serve(&lib),
         "gui" => desktop::run(lib, args.iter().any(|a| a == "--smoke-test")),
+        "survival-frames" => survival::frames(lib),
+        "survival-export" => {
+            let cfg = survival::Config::load(&lib)?;
+            println!(
+                "{}",
+                serde_json::json!({"path":star_pack::pack(&lib,&cfg)?,"target":std::env::consts::OS})
+            );
+            Ok(())
+        }
+        "survival" => desktop::launch(
+            lib,
+            args.iter().any(|a| a == "--smoke-test"),
+            Some(args.iter().any(|v| v == "--auto")),
+        ),
+        "demo-frames" => demo::frames(lib),
         "capture" => desktop::capture(
             lib,
             args.get(1).map(String::as_str).unwrap_or("nova.png"),

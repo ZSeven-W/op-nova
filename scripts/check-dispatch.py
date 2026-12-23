@@ -13,7 +13,9 @@ if len(sys.argv)>1 and sys.argv[1]=="worker":
     folder=Path(os.environ["OP_NOVA_HOME"])
     who=sys.argv[2]
     def mark(status):
-        with open(folder/"events","a") as sink:
+        # Each process owns a separate journal. Windows append mode can lose
+        # concurrent records written at the same offset in a shared file.
+        with (folder/f"events-{os.getpid()}").open("a", encoding="utf-8") as sink:
             print(json.dumps([time.monotonic(),who,status,data["model"]]),file=sink,flush=True)
     mark("start")
     if who=="Malformed":
@@ -62,7 +64,7 @@ with tempfile.TemporaryDirectory() as wd:
         return call("schedule",op="configure",kind=kind,rule=dict(auto=auto,priority=[
             dict(provider=n,model=m) for n,m in priority]),**opts)
     def events():
-        return [json.loads(row) for row in (base/"events").read_text().splitlines()]
+        return sorted(json.loads(row) for file in base.glob("events-*") for row in file.read_text().splitlines())
     mapping={"Planner":"text","Pencil":"model","Art":"image","Rules":"battle","Busy":"model",
              "Malformed":"model","Off":"model","Changed":"model","Polish":"text","Backup":"model"}
     tools=[dict(name=n,kind=k,command=sys.executable,args=[str(Path(__file__).resolve()),"worker",n],

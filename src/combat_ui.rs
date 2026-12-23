@@ -323,8 +323,7 @@ impl Nova {
         let focus = self.immersive;
         let b = &self.lab;
         let r = &b.script;
-        let t = b.state;
-        let enemy = &r.waves[t.wave];
+
         let left = if focus { 0. } else { (w * 0.19).clamp(230., 285.) };
         let right = if focus { 0. } else { (w * 0.208).clamp(262., 307.) };
         let x = if focus { w * 0.07 } else { left + 36. };
@@ -336,12 +335,35 @@ impl Nova {
             .child(design_ui::backdrop(w, h, self.cache.get(&r.background)))
             .child(pos(0., 0., w, h).bg(Color::rgba_u8(4, 5, 18, 0.27)));
         let y = if focus { 36. } else { 68. };
-        let finish = r.result(t);
-        let progress = b.attack.map(|(at, _)| (at.elapsed().as_secs_f32() / 0.48).min(1.)).unwrap_or(1.);
+
+        let clock = self.replay.as_ref().map(|v| v.seconds).unwrap_or_default();
+        let progress = b
+            .attack
+            .map(|(at, _)| {
+                let elapsed = if let Some(replay) = &self.replay {
+                    replay.elapsed_since_action()
+                } else {
+                    at.elapsed().as_secs_f32()
+                };
+                (elapsed / 0.76).clamp(0., 1.)
+            })
+            .unwrap_or(1.);
+        let previous = b.before_hit.filter(|old| old.wave < r.waves.len()).unwrap_or(b.state);
+        let changed = previous.wave != b.state.wave;
+        let defeated = changed || b.state.enemy == 0;
+        let t = if progress < 0.36 || (defeated && progress < 0.89) { previous } else { b.state };
+        let enemy = &r.waves[t.wave];
+        let finish = if progress < 0.95 { 0 } else { r.result(t) };
+        let skill = b.attack.map(|a| a.1).unwrap_or(0);
+        let over = skill == 2;
+        let block = skill == 1;
         let hit = (progress * std::f32::consts::PI).sin();
         let size = (width * 0.437).min((bottom - y - 160.) * 0.89).max(146.);
         let middle = (bottom + y) * 0.5 + 1.;
         for side in [false, true] {
+            if side && defeated && progress > 0.55 && (!changed || progress < 0.90) {
+                continue;
+            }
             let model = if self.design.flat {
                 if side { &enemy.sprite } else { &r.sprite }
             } else if side {
@@ -350,26 +372,108 @@ impl Nova {
                 &r.model
             };
             let unit_x = x + width * if side { 0.76 } else { 0.24 };
-            let camera = Camera { yaw: if side { 46. } else { -46. }, pitch: 9., zoom: 1. };
+            let phase = clock * 1.65 + if side { 2.5 } else { 0. };
+            let drift = if self.replay.is_some() { phase.sin() } else { 0. };
+            let camera = Camera {
+                yaw: (if side { 42. } else { -46. }) + drift * 7. + hit * if side { -13. } else { 7. },
+                pitch: 9. + drift * 3.,
+                zoom: 1. + hit * 0.035,
+            };
+            let size = if side && t.wave == 2 { size * 1.1 } else { size };
+            let impulse = if side {
+                hit * if over { 32. } else { 15. }
+            } else if block {
+                -hit * 9.
+            } else {
+                hit * 25.
+            };
             d = d.child(
-                pos(
-                    unit_x - size * 0.5 + if side { hit * 12. } else { hit * 26. },
-                    middle - size * 0.5,
-                    size,
-                    size,
-                )
-                .child(Art { media: unit(self, model, side), camera, main: true }),
+                pos(unit_x - size * 0.5 + impulse, middle - size * 0.5 + drift * size * 0.027, size, size)
+                    .child(Art { media: unit(self, model, side), camera, main: true }),
             );
         }
         if hit > 0.01 {
-            d = d.child(
-                pos(x + width * 0.35, middle - 3., width * 0.33, 6.).rounded_full().bg(Color::rgba_u8(
-                    126,
-                    246,
-                    255,
-                    hit * 0.86,
-                )),
-            );
+            // A projecting shield, a narrow pulse or a multi-beam overload.
+            let color = if over {
+                (255, 154, 62)
+            } else if block {
+                (72, 255, 193)
+            } else {
+                (76, 218, 255)
+            };
+            let tint = |alpha: f32| Color::rgba_u8(color.0, color.1, color.2, (hit * alpha).min(1.));
+            let from = x + width * 0.35;
+            let to = x + width * 0.69;
+            let end = from + (to - from) * (progress * 3.).min(1.);
+            if block {
+                for (scale, alpha) in [(0.98, 0.07), (0.94, 0.11), (0.90, 0.09)] {
+                    let r = size * scale * 0.5;
+                    d = d.child(
+                        pos(x + width * 0.24 - r, middle - r, 2. * r, 2. * r)
+                            .rounded_full()
+                            .border_1()
+                            .border_color(tint(1.))
+                            .bg(tint(alpha)),
+                    );
+                }
+            }
+            let spread = if over { 3 } else { 1 };
+            for j in 0..spread {
+                let cy = middle + (j as f32 - (spread - 1) as f32 * 0.5) * size * 0.055;
+                for (thick, a) in [(26., 0.09), (13., 0.23), (6., 0.92), (2., 1.)] {
+                    let height = thick * if block { 0.5 } else { 1. };
+                    d = d.child(
+                        pos(from, cy - height * 0.5, end - from, height)
+                            .rounded_full()
+                            .bg(if thick == 2. { Color::rgba_u8(255, 255, 255, hit) } else { tint(a) }),
+                    );
+                }
+            }
+            if progress > 0.27 {
+                let distance = size * (progress - 0.27);
+                let burst = if defeated { 52 } else { 22 };
+                let center = if defeated && progress > 0.48 { x + width * 0.75 } else { to };
+                for j in 0..burst {
+                    let rad = j as f32 * 2.4;
+                    let r = distance * (0.25 + (j % 5) as f32 * 0.12) * if defeated { 1.4 } else { 1. };
+                    let radius = (2. + (j % 4) as f32) * if over { 1.6 } else { 1. };
+                    d = d.child(
+                        pos(center + r * rad.cos(), middle + r * rad.sin(), radius, radius)
+                            .rounded_full()
+                            .bg(tint(1.)),
+                    );
+                }
+                let power = if defeated {
+                    1.25
+                } else if over {
+                    0.88
+                } else {
+                    0.45
+                };
+                for j in (1..=16).rev() {
+                    let r = size * power * hit * (j as f32 / 50.);
+                    d = d.child(
+                        pos(center - r, middle - r, r * 2., r * 2.)
+                            .rounded_full()
+                            .bg(tint((17 - j) as f32 * 0.011)),
+                    );
+                }
+                for j in 0..3 {
+                    let rad = size * power * ((progress - 0.27) * 0.6 + j as f32 * 0.03);
+                    d = d.child(
+                        pos(center - rad, middle - rad, rad * 2., rad * 2.)
+                            .rounded_full()
+                            .border_1()
+                            .border_color(tint(0.75)),
+                    );
+                }
+                let core = size * power * hit * 0.046;
+                d = d.child(
+                    pos(center - core, middle - core, core * 2., core * 2.)
+                        .rounded_full()
+                        .bg(Color::rgba_u8(255, 255, 236, hit)),
+                );
+            }
         }
         let button = if focus { "退出试玩" } else { "沉浸试玩" };
         let nav = row()
@@ -391,7 +495,25 @@ impl Nova {
             ))
             .child(
                 row()
+                    .child(action(
+                        chip(if width < 610. { 50. } else { 90. }, 34., ACTIVE).child(txt(
+                            if self.replay.is_some() {
+                                "接管"
+                            } else if width < 610. {
+                                "演示"
+                            } else {
+                                "演示  F8"
+                            },
+                            13.,
+                            INK,
+                            600,
+                        )),
+                        v,
+                        "auto-replay",
+                        |s| s.play_solution(),
+                    ))
                     .child(action(ico_btn(ROTATE), v, "restart", |s| {
+                        s.replay = None;
                         s.lab.reset();
                         Ok(())
                     }))
@@ -459,19 +581,44 @@ impl Nova {
                 card,
                 v,
                 ("attack", i),
-                move |s| s.lab.strike(i),
+                move |s| {
+                    s.replay = None;
+                    s.lab.strike(i)
+                },
             )));
         }
         if finish != 0 {
-            d = d.child(pos(x + width * 0.5 - 72., middle - 22., 144., 44.).child(action(
-                chip(144., 44., PRIMARY).child(txt("再战一局", 15., INK, 600)),
-                v,
-                "again",
-                |s| {
-                    s.lab.reset();
-                    Ok(())
-                },
-            )));
+            d = d.child(
+                pos(x + width * 0.5 - 108., middle - 72., 216., 145.)
+                    .rounded(18.)
+                    .bg(Color::rgba_u8(9, 13, 33, 0.94))
+                    .items_center()
+                    .justify_center()
+                    .flex_col()
+                    .gap(8.)
+                    .child(txt(
+                        if finish == 1 { "战斗胜利" } else { "防线失守" },
+                        24.,
+                        if finish == 1 { ICE } else { RED },
+                        710,
+                    ))
+                    .child(txt(
+                        format!("{} 回合    ·    剩余生命 {}", t.turn.min(r.turns), t.hp),
+                        13.,
+                        INK,
+                        500,
+                    ))
+                    .child(action(
+                        chip(144., 44., PRIMARY).child(txt("再战一局", 15., INK, 600)),
+                        v,
+                        "again",
+                        |s| {
+                            s.replay = None;
+                            s.lab.reset();
+                            Ok(())
+                        },
+                    )),
+            );
         }
         if !focus {
             d = d

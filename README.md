@@ -16,39 +16,62 @@
   <a href="LICENSE"><img alt="MIT" src="https://img.shields.io/badge/license-MIT-29aa92"></a>
 </p>
 
-![轨道防线的 3D 战斗编辑器](docs/screenshots/battle.png)
+![在引擎内试玩《星潮突围》](docs/screenshots/survival.jpg)
 
-**v0.1.0 专注于单人回合制战斗。** 你可以在 Mac 上用 2D 精灵或 3D 模型搭建关卡。引擎负责结算每一回合、检查关卡能否通关，并将游戏导出到桌面、手机、浏览器和微信小程序。玩家可以离线游玩。
+**v0.1.0 提供俯视角实时生存示例和单人回合制战斗编辑器。** 你可以在 Mac、Windows 或 Linux 上用 2D 精灵或 3D 模型搭建关卡。引擎负责结算每一回合、检查关卡能否通关，并将游戏导出到桌面、手机、浏览器和微信小程序。玩家可以离线游玩。
 
 你和 AI 操作同一个项目。比如，你在编辑器里定好三波敌人的出场顺序，让 AI 通过 CLI 或 MCP 起草技能，再亲自试玩、调整伤害，决定是否应用。策划、生图、建模和战斗脚本可以[分别指定模型](docs/scheduling.md)，也可以全程手动制作。
 
 引擎用 Rust 编写。[Jian UI](https://github.com/ZSeven-W/jian) 提供编辑器界面和 3D 视口，[OP Studio](https://github.com/ZSeven-W/op-studio) 提供模型编辑与导出能力。
 
-## 下载编辑器与游戏
+## 下载 OP Nova 0.1.0
 
-**制作游戏**　[下载 OP Nova 0.1.0 · Apple 芯片 Mac](https://github.com/ZSeven-W/op-nova/releases/download/v0.1.0/OP-Nova-v0.1.0-macOS-arm64.zip) · [本次构建源码](https://github.com/ZSeven-W/op-nova/releases/download/v0.1.0/OP-Nova-v0.1.0-source.tar.gz) · [SHA-256 校验文件](https://github.com/ZSeven-W/op-nova/releases/download/v0.1.0/SHA256SUMS)
+| 电脑 | 编辑器本体 | 怎么启动 |
+| --- | --- | --- |
+| macOS 14+ · Apple 芯片 | [Mac ZIP](https://github.com/ZSeven-W/op-nova/releases/download/v0.1.0/OP-Nova-v0.1.0-macOS-arm64.zip) | 解压，把 OP Nova.app 拖到「应用程序」 |
+| Windows 10/11 · x64 | [Windows ZIP](https://github.com/ZSeven-W/op-nova/releases/download/v0.1.0/OP-Nova-v0.1.0-Windows-x64.zip) | 完整解压，保留 Resources 文件夹，双击 OP Nova.exe |
+| Linux · x86-64 | [Linux tar.gz](https://github.com/ZSeven-W/op-nova/releases/download/v0.1.0/OP-Nova-v0.1.0-Linux-x64.tar.gz) | 在图形桌面解压，进入 op-nova 文件夹运行 ./op-nova |
 
-**直接试玩**　《轨道防线》有精灵和立体模型两个版本。两者共用三波敌人、三项技能和同一条通关路线。运行样例不需要安装编辑器或登录 AI 服务。
+[版本说明](docs/release-notes.md) · [构建源码](https://github.com/ZSeven-W/op-nova/releases/download/v0.1.0/OP-Nova-v0.1.0-source.tar.gz) · [SHA-256 校验文件](https://github.com/ZSeven-W/op-nova/releases/download/v0.1.0/SHA256SUMS)
 
-| 版本 | Windows x64 | Web 离线版 | 微信小程序工程 |
-| --- | --- | --- | --- |
-| 2D | [2D EXE](https://github.com/ZSeven-W/op-nova/releases/download/v0.1.0/Orbital-Defense-2D-Windows-x64.exe) | [2D Web ZIP](https://github.com/ZSeven-W/op-nova/releases/download/v0.1.0/Orbital-Defense-2D-Web.zip) | [2D WeChat ZIP](https://github.com/ZSeven-W/op-nova/releases/download/v0.1.0/Orbital-Defense-2D-WeChat.zip) |
-| 3D | [3D EXE](https://github.com/ZSeven-W/op-nova/releases/download/v0.1.0/Orbital-Defense-3D-Windows-x64.exe) | [3D Web ZIP](https://github.com/ZSeven-W/op-nova/releases/download/v0.1.0/Orbital-Defense-3D-Web.zip) | [3D WeChat ZIP](https://github.com/ZSeven-W/op-nova/releases/download/v0.1.0/Orbital-Defense-3D-WeChat.zip) |
+Mac 版采用临时签名，未经 Apple 公证。Windows 版未签名。Linux 版以 Ubuntu 24.04 为构建环境，需要 Vulkan 或 OpenGL 驱动和中文字体。文件对话框使用 zenity，打开文件依赖 xdg-utils，剪贴板使用 wl-clipboard 或 xclip。
 
-Windows 10/11 下载并运行 EXE，文件未做代码签名。Web 版解压后双击 `index.html`，支持鼠标、触控和键盘。微信版解压后导入微信开发者工具，自行选择测试号或填写有权限的 AppID。公开包不含 AppID，微信端只做离线编译和逻辑验证。
+## 在引擎里试玩《星潮突围》
 
-![《轨道防线》3D Web 版实机画面](docs/screenshots/web-desktop.png)
+点首页的「星潮突围」，或在项目菜单里选「试玩 · 星潮突围」。驾驶战机冲出包围，收集绿色晶体升级。武器会自动瞄准附近敌人，机头跟随移动方向。
 
-## 先玩一局
+| 操作 | 按键 |
+| --- | --- |
+| 移动 | WASD、方向键或按住鼠标左键拖动 |
+| 相位冲刺 | 空格，可撞击敌人并清除附近弹幕 |
+| 升级 | 按 1、2、3 或点击技能卡，选择时战斗暂停 |
+| 暂停、重开、退出 | P、R、Esc |
+| 演示与接管 | F8 开始自动演示，按方向键或点击「手动接管」接手 |
+| 编辑本局 | Tab 或右上角齿轮，调节飞行速度、敌群密度和首领出现时间 |
 
-编辑器面向装有 macOS 14 或更新版本的 Apple 芯片 Mac。下载 [Mac ZIP](https://github.com/ZSeven-W/op-nova/releases/download/v0.1.0/OP-Nova-v0.1.0-macOS-arm64.zip)，解压后将 OP Nova.app 拖到「应用程序」。当前构建使用本地临时签名，未经 Apple 公证。也可[从源码构建](#从源码构建)。
+![实时升级三选一](docs/screenshots/upgrades.jpg)
 
-1. 选择「打开现有工作台」→「战斗」。内置飞行器和测试关卡可以离线使用。
-2. 用 **1、2、3** 选择射击、格挡或强攻。击破敌机会取消它本回合的反击。按 **Tab** 隐藏编辑面板，按 **Esc** 返回。
-3. 修改技能数值或敌方攻击序列，再点「通关测试与画面验收」。工坊会寻找通关路径，重放技能序列，保存开局、换波和胜利画面。
-4. 点「应用脚本」保存正式关卡，再点「打包应用」。项目没有正式战斗脚本时，打包结果是可浏览素材的独立应用。
+点击「保存并重新开始」把参数保存在当前项目的 `survival.json`。点「打包本机游戏」即可生成当前桌面系统的独立游戏。实时示例使用独立运行时，下方跨平台导出表适用于回合制项目和素材浏览器。
 
-可以从[《轨道防线》的游戏设定](examples/orbital-defense/game.md)开始，对照[战斗脚本](examples/orbital-defense/battle.json)和[通关记录](examples/orbital-defense/solution.json)。按记录出招，第 11 回合获胜，剩余 33 点生命。试着把回合上限从 18 调到 10，再运行通关测试，看看还能否守住轨道站。验收流程参考了 [Ember Forge](https://github.com/Kayshen-X/ember-forge-codex)。
+## 在引擎里试玩《轨道防线》
+
+![轨道防线的 3D 战斗编辑器](docs/screenshots/battle.png)
+
+
+1. 首页选 **2D** 或 **3D**，打开左上角项目菜单，选「打开示例 · 轨道防线」。每次创建独立副本，原项目保持不变。无需模型账号。
+2. 按 **F8** 或点击「演示」进入沉浸回放。引擎实时计算通关路线，依次迎战巡弋哨兵、干扰者和赤曜母舰。原始关卡在第 11 回合获胜，还剩 33 点生命。
+3. 用 **1、2、3** 接管战斗，选择脉冲射击、折光护盾或星核过载。按 **Esc** 回编辑器，**Tab** 切换沉浸试玩。修改技能后再次演示，回放会使用新的战斗规则。
+4. 在「3D」里调整母舰的装甲和炮口，或在「战斗」里替换背景。点「通关测试与画面验收」导出关键画面。确认后点「应用脚本」和「打包应用」。
+
+![引擎内的赤曜母舰战斗](docs/screenshots/replay.jpg)
+
+想录一段演示视频，可以直接录制 F8 回放，也可以用 [录制脚本](scripts/record-demo.py) 从引擎导出 1080p、30 fps 的 MP4。默认录制《星潮突围》。指定 `--demo orbital` 则展示制作清单、可编辑的 3D 飞行器、2D 与 3D 战场和完整通关过程。脚本需要 Python 3 和 FFmpeg。
+
+```sh
+python3 scripts/record-demo.py --binary "out/OP Nova.app/Contents/MacOS/op-nova" --output star.mp4
+```
+
+[游戏设定](examples/orbital-defense/game.md) · [战斗脚本](examples/orbital-defense/battle.json) · [通关记录](examples/orbital-defense/solution.json)。测试和验收流程参考了 [Ember Forge](https://github.com/Kayshen-X/ember-forge-codex)。
 
 ### 从 OP Forge 升级
 
@@ -82,16 +105,17 @@ Windows 10/11 下载并运行 EXE，文件未做代码签名。Web 版解压后�
 
 自动补位可能把游戏设定、任务和参考素材交给不同服务并使用其额度。可以停用服务，或关闭某类任务的自动补位，仅使用指定清单。详见[调度规则与接入方式](docs/scheduling.md)。
 
-## 把同一关卡导出到七个目标
+## 从同一关卡导出游戏
 
-选「应用脚本」，再点击右上角「打包应用」。窗口中显示目标平台、运行要求和文件格式。每次构建生成独立的 `Builds/<目标>-<编号>/` 目录，包含产物和 `build.json`。
+选「应用脚本」，再点击右上角「打包应用」。三端编辑器都能打包 Windows、Linux、Android、Web 和微信小程序。Mac 版另有三种 Apple 目标。窗口中显示目标平台、运行要求和文件格式。每次构建生成独立的 `Builds/<目标>-<编号>/` 目录，包含产物和 `build.json`。
 
 <p align="center">
-  <img src="docs/screenshots/export-menu.png" width="69%" alt="七个打包选项">
+  <img src="docs/screenshots/export-menu.png" width="69%" alt="Mac 编辑器的八个打包选项">
   <img src="docs/screenshots/web-mobile.png" width="20%" alt="2D Web 手机布局">
 </p>
 
 - **Windows** 使用内置 Win32 播放器，素材和关卡数据在同一个 x64 EXE 内。
+- **Linux** 生成包含原生 x86-64 程序的 Linux.zip，解压后执行 `./Game`，需要 GTK 3。
 - **Web** 生成离线文件夹和 ZIP。把文件夹上传到静态服务器即可部署。3D 模型使用 WebGL 渲染。
 - **微信小程序** 生成原生 WXML、WXSS、JavaScript 和 WebGL 画布工程。工坊复用网格，压缩图片，并检查单包数据预算。导入、测试和提交由开发者完成。
 
@@ -108,7 +132,7 @@ scripts/bundle.sh
 open "out/OP Nova.app"
 ```
 
-只编译或测试 Rust 代码时，先执行 `scripts/prepare.sh`。已有上游仓库时可设置 `OP_REPO` 和 `JIAN_REPO` 指向本地 Git 仓库。外部精修可通过 `OP_STUDIO_BIN` 指定 OP Studio 可执行文件。
+Windows 和 Linux 的源码构建步骤见[导出指南](docs/exports.md)。只编译或测试 Rust 代码时，先执行 `scripts/prepare.sh`。已有上游仓库时可设置 `OP_REPO` 和 `JIAN_REPO` 指向本地 Git 仓库。外部精修可通过 `OP_STUDIO_BIN` 指定 OP Studio 可执行文件。
 
 ```sh
 cargo test --release --locked
@@ -122,8 +146,9 @@ python3 scripts/check-dispatch.py target/release/op-nova
 
 ```sh
 nova="$PWD/out/OP Nova.app/Contents/MacOS/op-nova"
-project="$(mktemp -d)/Orbital Defense"
-cp -R examples/orbital-defense "$project"
+projects="$(mktemp -d)"
+"$nova" --project "$projects" demo 3D
+project="$projects/轨道防线"
 "$nova" --project "$project" schedule '{"op":"queue"}'
 "$nova" --project "$project" battle '{"op":"simulate","actions":[1,2,1,1,3,1,1,3,2,2,3]}'
 "$nova" --project "$project" package '{"target":"windows"}'
@@ -139,10 +164,11 @@ cp -R examples/orbital-defense "$project"
 | 目标 | 产物 | 构建条件 |
 | --- | --- | --- |
 | macos | Apple 芯片 .app | Xcode 与 macOS SDK，临时签名 |
-| android | 调试签名 APK | Android SDK 36、Build Tools 36.1.0 和 Android Studio JBR |
+| android | 调试签名 APK | Android SDK 36、Build Tools 36.1.0 和 JDK 17+ |
 | ios-sim | Apple 芯片模拟器 .app | Xcode 与 iOS Simulator SDK |
 | ios | 未签名 IPA | Xcode 与 iPhoneOS SDK，安装前需签名和描述文件 |
-| windows | Windows x64 单文件 .exe | 已内置播放器的 Mac 包，或本机 Zig 0.15.2 |
+| windows | Windows x64 单文件 .exe | 三端发行包均内置播放器 |
+| linux | 包含 x86-64 程序的 Linux.zip | 已内置 Linux 播放器，运行游戏需要 GTK 3 |
 | web | 离线目录与 Web.zip | 浏览器使用 WebGL 显示 3D 模型 |
 | wechat | 小程序工程目录与 WeChat.zip | 微信开发者工具，AppID 可在导入时选择 |
 
@@ -150,9 +176,9 @@ Apple 端使用 Swift 和 SceneKit，Android 端使用 Java 和 OpenGL ES。Andr
 
 ## 自动构建与发布
 
-[构建和测试](.github/workflows/ci.yml) 在主分支推送、PR 和版本标签上运行。流程检查 Rust、CLI、MCP 与调度器，构建 Mac 编辑器和样例，在 Windows runner 启动 EXE，在 Chrome 验证离线战斗与素材浏览，并运行微信页面逻辑测试。
+[构建和测试](.github/workflows/ci.yml) 在 GitHub 托管的 Apple 芯片 Mac、Windows 和 Linux 上从源码构建编辑器。测试会启动原生播放器、在 Chrome 回放离线战斗，并检查微信页面逻辑。
 
-[发布工作流](.github/workflows/release.yml) 只接收通过检查的同仓库构建。新版本用对应的 Git 标签发布。重新打包时保留原标签，下载上方单独提供的源码压缩包即可获得与构建匹配的完整代码。流程不进行微信提审或应用商店发布。
+[发布工作流](.github/workflows/release.yml) 要求同一提交的托管构建和跨平台测试全部通过。Release 只提供三端编辑器、对应源码和校验文件。示例可从引擎内直接打开。重打包保留原 Git 标签，获取本次构建的源码请使用独立的源码压缩包。
 
 [CI 运行记录](https://github.com/ZSeven-W/op-nova/actions/workflows/ci.yml) · [发布记录](https://github.com/ZSeven-W/op-nova/actions/workflows/release.yml)
 
