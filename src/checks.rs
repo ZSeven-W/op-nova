@@ -401,3 +401,36 @@ fn queue_merges_battle_requirements_and_tracks_selected_tasks() -> Result<()> {
     assert!(crate::dispatch::jobs(&settings, &plan, true, &[999]).is_err());
     Ok(())
 }
+
+#[test]
+fn portable_targets_package_without_accounts() -> Result<()> {
+    let lib = Library::open(&std::env::temp_dir().join(format!("forge-portable-{}", stamp())), false)?;
+    let rules = crate::battle::Rules::default();
+    crate::battle::save(&lib, crate::battle::LIVE, &rules, None)?;
+    let title = "A </script> & 飞船";
+    let web = crate::package::build(&lib, "web", Some(title))?;
+    let root = std::path::PathBuf::from(web["folder"].as_str().unwrap());
+    let player = fs::read_to_string(root.join("index.html"))?;
+    assert!(!player.contains(title));
+    let script = fs::read_to_string(root.join("project.js"))?;
+    let data: serde_json::Value = serde_json::from_str(
+        script.strip_prefix("window.OP_PROJECT=").unwrap().trim().trim_end_matches(';'),
+    )?;
+    assert_eq!(data["title"], title);
+    assert_eq!(data["refs"], json!([0, 1, 2, 2, 2]));
+    assert_eq!(data["files"].as_array().unwrap().len(), 3);
+    assert!(!data["shapes"].as_array().unwrap().is_empty());
+    assert!(crate::package::build_with_appid(&lib, "wechat", None, Some("invalid")).is_err());
+    crate::design::change_dimension(&lib, "2D")?;
+    let mini = crate::package::build_with_appid(&lib, "wechat", None, Some(""))?;
+    let root = std::path::PathBuf::from(mini["folder"].as_str().unwrap());
+    let config: serde_json::Value = serde_json::from_slice(&fs::read(root.join("project.config.json"))?)?;
+    assert_eq!(config["appid"], "");
+    assert_eq!(config["compileType"], "miniprogram");
+    assert!(root.join("pages/play/play.wxml").is_file());
+    assert_eq!(mini["dimension"], "2D");
+    assert_eq!(mini["assets"], 3);
+    assert!(fs::metadata(mini["path"].as_str().unwrap())?.len() < 2 * 1024 * 1024);
+    fs::remove_dir_all(lib.0)?;
+    Ok(())
+}

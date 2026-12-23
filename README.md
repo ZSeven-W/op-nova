@@ -1,6 +1,6 @@
 <p align="center"><img src="assets/forge.png" alt="" width="84"></p>
 <h1 align="center">OP Forge · 游戏创作工坊</h1>
-<p align="center">在同一个原生工作台里编排 2D 与 3D 回合制战斗，试玩并导出独立应用。</p>
+<p align="center">在 Mac 上设计、试玩 2D 与 3D 回合制战斗，导出到桌面、手机、浏览器和微信。</p>
 
 <p align="center">
   <a href="https://github.com/ZSeven-W/op-forge/releases/tag/v0.1.0">下载 v0.1.0</a> ·
@@ -10,15 +10,36 @@
   <a href="LICENSE">MIT</a>
 </p>
 
+<p align="center">
+  <a href="https://github.com/ZSeven-W/op-forge/actions/workflows/ci.yml"><img alt="Build and test" src="https://github.com/ZSeven-W/op-forge/actions/workflows/ci.yml/badge.svg?branch=main"></a>
+  <a href="https://github.com/ZSeven-W/op-forge/releases/latest"><img alt="Release" src="https://img.shields.io/github/v/release/ZSeven-W/op-forge?color=8054ed"></a>
+  <a href="LICENSE"><img alt="MIT" src="https://img.shields.io/badge/license-MIT-29aa92"></a>
+</p>
+
 ![轨道防线的 3D 战斗编辑器](docs/screenshots/battle.png)
 
 OP Forge 使用 Rust、[Jian UI](https://github.com/ZSeven-W/jian) 和 [OP Studio](https://github.com/ZSeven-W/op-studio) 的模型编辑与导出模块。桌面界面、CLI 和 MCP 读写同一个项目文件夹。你可以手动搭建关卡，也可以把游戏设定拆成任务，交给不同的模型完成。
+
+## 下载编辑器与游戏
+
+**制作游戏**　[下载 OP Forge 0.1.0 · Apple 芯片 Mac](https://github.com/ZSeven-W/op-forge/releases/download/v0.1.0/OP-Forge-v0.1.0-macOS-arm64.zip) · [本次构建源码](https://github.com/ZSeven-W/op-forge/releases/download/v0.1.0/OP-Forge-v0.1.0-source.tar.gz) · [SHA-256 校验文件](https://github.com/ZSeven-W/op-forge/releases/download/v0.1.0/SHA256SUMS)
+
+**直接试玩**　《轨道防线》有精灵和立体模型两个版本。两者共用三波敌人、三项技能和同一条通关路线。运行样例不需要安装编辑器或登录 AI 服务。
+
+| 版本 | Windows x64 | Web 离线版 | 微信小程序工程 |
+| --- | --- | --- | --- |
+| 2D | [2D EXE](https://github.com/ZSeven-W/op-forge/releases/download/v0.1.0/Orbital-Defense-2D-Windows-x64.exe) | [2D Web ZIP](https://github.com/ZSeven-W/op-forge/releases/download/v0.1.0/Orbital-Defense-2D-Web.zip) | [2D WeChat ZIP](https://github.com/ZSeven-W/op-forge/releases/download/v0.1.0/Orbital-Defense-2D-WeChat.zip) |
+| 3D | [3D EXE](https://github.com/ZSeven-W/op-forge/releases/download/v0.1.0/Orbital-Defense-3D-Windows-x64.exe) | [3D Web ZIP](https://github.com/ZSeven-W/op-forge/releases/download/v0.1.0/Orbital-Defense-3D-Web.zip) | [3D WeChat ZIP](https://github.com/ZSeven-W/op-forge/releases/download/v0.1.0/Orbital-Defense-3D-WeChat.zip) |
+
+Windows 10/11 下载并运行 EXE，文件未做代码签名。Web 版解压后双击 `index.html`，支持鼠标、触控和键盘。微信版解压后导入微信开发者工具，自行选择测试号或填写有权限的 AppID。公开包不含 AppID，微信端只做离线编译和逻辑验证。
+
+![《轨道防线》3D Web 版实机画面](docs/screenshots/web-desktop.png)
 
 ## 先玩一局
 
 编辑器面向装有 macOS 14 或更新版本的 Apple 芯片 Mac。下载 [Mac ZIP](https://github.com/ZSeven-W/op-forge/releases/download/v0.1.0/OP-Forge-v0.1.0-macOS-arm64.zip)，解压后将 OP Forge.app 拖到「应用程序」。当前构建使用本地临时签名，未经 Apple 公证。也可[从源码构建](#从源码构建)。
 
-1. 打开「现有工作台」，点击「战斗」。内置飞行器和测试关卡可以离线使用。
+1. 选择「打开现有工作台」→「战斗」。内置飞行器和测试关卡可以离线使用。
 2. 用 **1、2、3** 选择射击、格挡或强攻。击破敌机会取消它本回合的反击。按 **Tab** 隐藏编辑面板，按 **Esc** 返回。
 3. 修改技能数值或敌方攻击序列，再点「通关测试与画面验收」。工坊会寻找通关路径，重放技能序列，保存开局、换波和胜利画面。
 4. 点「应用脚本」保存正式关卡，再点「打包应用」。项目没有正式战斗脚本时，打包结果是可浏览素材的独立应用。
@@ -53,11 +74,20 @@ OP Forge 使用 Rust、[Jian UI](https://github.com/ZSeven-W/jian) 和 [OP Studi
 
 自动补位可能把游戏设定、任务和参考素材交给不同服务并使用其额度。可以停用服务，或关闭某类任务的自动补位，仅使用指定清单。详见[调度规则与接入方式](docs/scheduling.md)。
 
-## Windows、Web 和微信小程序
+## 从同一关卡打包七种目标
 
-在「打包应用」中选择目标。编辑器运行在 Mac 上，导出的 Windows 游戏是独立的 x64 EXE。Web 包解压后可以直接双击 index.html，也可部署到任意静态站点。微信包是使用原生 WXML、WXSS、JavaScript 和 WebGL 画布的小程序工程，解压后导入微信开发者工具，再选择自己的 AppID 或测试号。
+选「应用脚本」，再点击右上角「打包应用」。窗口中显示目标平台、运行要求和文件格式。每次构建生成独立的 `Builds/<目标>-<编号>/` 目录，包含产物和 `build.json`。
 
-[导出指南和 CI/CD](docs/exports.md) · [构建记录](https://github.com/ZSeven-W/op-forge/actions) · [游戏样例下载](https://github.com/ZSeven-W/op-forge/releases/tag/v0.1.0)
+<p align="center">
+  <img src="docs/screenshots/export-menu.png" width="69%" alt="七个打包选项">
+  <img src="docs/screenshots/web-mobile.png" width="20%" alt="2D Web 手机布局">
+</p>
+
+- **Windows** 使用内置 Win32 播放器，素材和关卡数据在同一个 x64 EXE 内。
+- **Web** 生成离线文件夹和 ZIP。把文件夹上传到静态服务器即可部署。3D 模型使用 WebGL 渲染。
+- **微信小程序** 生成原生 WXML、WXSS、JavaScript 和 WebGL 画布工程。工坊复用网格，压缩图片，并检查单包数据预算。导入、测试和提交由开发者完成。
+
+[查看导出指南](docs/exports.md) · [打包目标与依赖](#打包目标)
 
 ## 从源码构建
 
@@ -88,6 +118,9 @@ project="$(mktemp -d)/Orbital Defense"
 cp -R examples/orbital-defense "$project"
 "$forge" --project "$project" schedule '{"op":"queue"}'
 "$forge" --project "$project" battle '{"op":"simulate","actions":[1,2,1,1,3,1,1,3,2,2,3]}'
+"$forge" --project "$project" package '{"target":"windows"}'
+"$forge" --project "$project" package '{"target":"web"}'
+"$forge" --project "$project" package '{"target":"wechat"}'
 "$forge" --project "$project" gui
 ```
 
@@ -106,6 +139,14 @@ cp -R examples/orbital-defense "$project"
 | wechat | 小程序工程目录与 WeChat.zip | 微信开发者工具，AppID 可在导入时选择 |
 
 Apple 端使用 Swift 和 SceneKit，Android 端使用 Java 和 OpenGL ES。Android SDK 与 Java 路径可通过 `ANDROID_HOME` 和 `FORGE_JAVA_HOME` 配置。构建产物在项目的 `Builds` 下，导出的素材在 `Exports`，验收报告在 `Reviews`。
+
+## 自动构建与发布
+
+[构建和测试](.github/workflows/ci.yml) 在主分支推送、PR 和版本标签上运行。流程检查 Rust、CLI、MCP 与调度器，构建 Mac 编辑器和样例，在 Windows runner 启动 EXE，在 Chrome 验证离线战斗与素材浏览，并运行微信页面逻辑测试。
+
+[发布工作流](.github/workflows/release.yml) 只接收通过检查的同仓库构建。新版本用对应的 Git 标签发布。重新打包时保留原标签，下载上方单独提供的源码压缩包即可获得与构建匹配的完整代码。流程不进行微信提审或应用商店发布。
+
+[CI 运行记录](https://github.com/ZSeven-W/op-forge/actions/workflows/ci.yml) · [发布记录](https://github.com/ZSeven-W/op-forge/actions/workflows/release.yml)
 
 ## 许可与素材
 

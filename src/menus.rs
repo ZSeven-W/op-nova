@@ -412,11 +412,21 @@ impl Forge {
                     }
                 }
             };
-            let opt = chip(352., 39., if selected { ACTIVE } else { FIELD })
-                .px(12.)
-                .justify_between()
-                .child(txt(short(&name, 26), 14., INK, 550))
-                .child(txt(hint, 11., LILAC, 600));
+            let base = chip(352., 39., if selected { ACTIVE } else { FIELD }).px(12.).justify_between();
+            let opt = if m == Menu::Package {
+                // File types have a dedicated column, even at the smallest window size.
+                let (platform, rest) = name.split_once('/').unwrap_or((&name, ""));
+                let (detail, extension) = rest.trim().rsplit_once(' ').unwrap_or((rest, ""));
+                base.child(
+                    row()
+                        .gap(10.)
+                        .child(div().w(93.).child(txt(platform.trim(), 14., INK, 600)))
+                        .child(txt(detail.trim(), 12., MUTED, 450)),
+                )
+                .child(txt(extension, 13., LILAC, 650))
+            } else {
+                base.child(txt(short(&name, 26), 14., INK, 550)).child(txt(hint, 11., LILAC, 600))
+            };
             sheet = sheet.child(action(opt, v, ("option", i), move |s| s.choose_option(m, i)));
         }
         if pages > 1 {

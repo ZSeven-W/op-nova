@@ -3,9 +3,28 @@
 <p align="center">Design, playtest and export turn-based battles in 2D and 3D.</p>
 <p align="center"><a href="https://github.com/ZSeven-W/op-forge/releases/tag/v0.1.0">Download v0.1.0</a> · <a href="README.md">简体中文</a> · <a href="examples/orbital-defense">Example project</a> · <a href="LICENSE">MIT</a></p>
 
+<p align="center">
+  <a href="https://github.com/ZSeven-W/op-forge/actions/workflows/ci.yml"><img alt="Build and test" src="https://github.com/ZSeven-W/op-forge/actions/workflows/ci.yml/badge.svg?branch=main"></a>
+  <a href="https://github.com/ZSeven-W/op-forge/releases/latest"><img alt="Release" src="https://img.shields.io/github/v/release/ZSeven-W/op-forge?color=8054ed"></a>
+  <a href="LICENSE"><img alt="MIT" src="https://img.shields.io/badge/license-MIT-29aa92"></a>
+</p>
+
 ![The Orbital Defense battle editor](docs/screenshots/battle.png)
 
 OP Forge is a native Rust editor for Apple silicon Macs running macOS 14 or later. [Jian UI](https://github.com/ZSeven-W/jian) renders the interface and 3D viewport. [OP Studio](https://github.com/ZSeven-W/op-studio) provides editable model parts and GLB export. The user interface is currently in Chinese.
+
+## Get the editor or play Orbital Defense
+
+[Mac editor · Apple silicon](https://github.com/ZSeven-W/op-forge/releases/download/v0.1.0/OP-Forge-v0.1.0-macOS-arm64.zip) · [Source for this build](https://github.com/ZSeven-W/op-forge/releases/download/v0.1.0/OP-Forge-v0.1.0-source.tar.gz) · [SHA-256 checksums](https://github.com/ZSeven-W/op-forge/releases/download/v0.1.0/SHA256SUMS)
+
+The game exports use the same battle rules and need no editor, AI account or network connection to play. For Windows 10/11, run the unsigned x64 EXE. For Web, extract the ZIP and open `index.html`. For WeChat, import the extracted project into WeChat DevTools and choose a test account or enter your own AppID.
+
+| Edition | Windows x64 | Offline Web | WeChat Mini Program |
+| --- | --- | --- | --- |
+| 2D | [2D EXE](https://github.com/ZSeven-W/op-forge/releases/download/v0.1.0/Orbital-Defense-2D-Windows-x64.exe) | [2D Web ZIP](https://github.com/ZSeven-W/op-forge/releases/download/v0.1.0/Orbital-Defense-2D-Web.zip) | [2D WeChat ZIP](https://github.com/ZSeven-W/op-forge/releases/download/v0.1.0/Orbital-Defense-2D-WeChat.zip) |
+| 3D | [3D EXE](https://github.com/ZSeven-W/op-forge/releases/download/v0.1.0/Orbital-Defense-3D-Windows-x64.exe) | [3D Web ZIP](https://github.com/ZSeven-W/op-forge/releases/download/v0.1.0/Orbital-Defense-3D-Web.zip) | [3D WeChat ZIP](https://github.com/ZSeven-W/op-forge/releases/download/v0.1.0/Orbital-Defense-3D-WeChat.zip) |
+
+![3D Web player](docs/screenshots/web-desktop.png)
 
 ## Try the example
 
@@ -36,7 +55,29 @@ The sample ends in victory on turn 11 with 33 HP. The script fetches only the re
 - Run `review` to replay a solution and capture frames at two sizes. The current runtime supports single-player turn-based combat. Without an applied battle, the exported app is an asset viewer.
 - Export native macOS and iOS simulator apps, an unsigned iOS device IPA or a debug-signed Android APK. Apple targets require Xcode and their SDKs. Android requires SDK 36, Build Tools 36.1.0 and a JDK such as Android Studio's JBR.
 
-## Additional export targets
+## Seven build targets
+
+<p align="center">
+  <img src="docs/screenshots/export-menu.png" width="69%" alt="The export menu">
+  <img src="docs/screenshots/web-mobile.png" width="20%" alt="The 2D mobile browser layout">
+</p>
+
+| CLI target | Output |
+| --- | --- |
+| `macos` | Apple silicon .app |
+| `android` | Debug-signed APK |
+| `ios-sim` | Apple silicon simulator .app |
+| `ios` | Unsigned device IPA |
+| `windows` | Standalone x64 EXE |
+| `web` | Static offline folder and ZIP |
+| `wechat` | Mini Program source project and ZIP |
+
+```sh
+"$forge" --project "$project" package '{"target":"windows"}'
+"$forge" --project "$project" package '{"target":"web"}'
+"$forge" --project "$project" package '{"target":"wechat"}'
+```
+
 
 The editor runs on macOS. Use **打包应用** to build a standalone unsigned Windows x64 game, an offline Web ZIP, or a WeChat Mini Program project. The Mac release bundles the Windows player. Install Zig 0.15.2 when building the editor from source to include it.
 
@@ -49,6 +90,10 @@ After extraction, open the Web build's index.html directly or serve the folder o
 Press **Cmd + comma** for routing settings. You can set ordered model preferences for planning, prompt editing, image generation, modeling and battle scripting. The editor discovers local CLIs and supports opt-in ACP clients and custom CLI/MCP adapters. External tools, accounts and credentials are not included.
 
 Automatic fallback may send a brief and reference assets to other enabled services and use their quotas. Disable unwanted services or limit each task to an explicit list before working on a sensitive project. Run the CLI with `--help` for all 15 MCP tools. Use `--project DIR mcp` for a stdio server with project write access.
+
+## Continuous integration and delivery
+
+[CI](.github/workflows/ci.yml) builds on pushes, pull requests and version tags. Windows runners launch the exported players. Linux runs offline browser tests and WeChat page logic. The [release workflow](.github/workflows/release.yml) checks the tested commit and file digests before publishing. For repackaged releases use the explicitly named source archive above. GitHub’s automatic source links continue to point at the original tag.
 
 ## Tests
 
