@@ -53,9 +53,15 @@ OP Forge 使用 Rust、[Jian UI](https://github.com/ZSeven-W/jian) 和 [OP Studi
 
 自动补位可能把游戏设定、任务和参考素材交给不同服务并使用其额度。可以停用服务，或关闭某类任务的自动补位，仅使用指定清单。详见[调度规则与接入方式](docs/scheduling.md)。
 
+## Windows、Web 和微信小程序
+
+在「打包应用」中选择目标。编辑器运行在 Mac 上，导出的 Windows 游戏是独立的 x64 EXE。Web 包解压后可以直接双击 index.html，也可部署到任意静态站点。微信包是使用原生 WXML、WXSS、JavaScript 和 WebGL 画布的小程序工程，解压后导入微信开发者工具，再选择自己的 AppID 或测试号。
+
+[导出指南和 CI/CD](docs/exports.md) · [构建记录](https://github.com/ZSeven-W/op-forge/actions) · [游戏样例下载](https://github.com/ZSeven-W/op-forge/releases/tag/v0.1.0)
+
 ## 从源码构建
 
-需要 Git、Rust stable、Xcode 和 Python 3。首次构建会下载固定提交的公开依赖，放在 `.deps`。无需预先安装 OP Studio 或克隆相邻仓库。
+需要 Git、Rust stable、Xcode 和 Python 3。要把 Windows 播放器内置到工坊中，还需 Zig 0.15.2。首次构建会下载固定提交的公开依赖，放在 `.deps`。无需预先安装 OP Studio 或克隆相邻仓库。
 
 ```sh
 git clone https://github.com/ZSeven-W/op-forge.git
@@ -95,6 +101,9 @@ cp -R examples/orbital-defense "$project"
 | android | 调试签名 APK | Android SDK 36、Build Tools 36.1.0 和 Android Studio JBR |
 | ios-sim | Apple 芯片模拟器 .app | Xcode 与 iOS Simulator SDK |
 | ios | 未签名 IPA | Xcode 与 iPhoneOS SDK，安装前需签名和描述文件 |
+| windows | Windows x64 单文件 .exe | 已内置播放器的 Mac 包，或本机 Zig 0.15.2 |
+| web | 离线目录与 Web.zip | 浏览器使用 WebGL 显示 3D 模型 |
+| wechat | 小程序工程目录与 WeChat.zip | 微信开发者工具，AppID 可在导入时选择 |
 
 Apple 端使用 Swift 和 SceneKit，Android 端使用 Java 和 OpenGL ES。Android SDK 与 Java 路径可通过 `ANDROID_HOME` 和 `FORGE_JAVA_HOME` 配置。构建产物在项目的 `Builds` 下，导出的素材在 `Exports`，验收报告在 `Reviews`。
 

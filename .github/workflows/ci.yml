@@ -11,9 +11,41 @@ concurrency:
   group: build-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
+  templates:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Offline page and syntax checks
+        run: |
+          node --check native/browser/play.js
+          node --check native/wechat/play.js
+          node scripts/verify-templates.cjs
+          python3 -m compileall -q scripts
+          for script in scripts/*.sh native/*.sh; do bash -n "$script"; done
+  win32:
+    name: Win32 runtime startup
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build and launch a native test encounter
+        shell: pwsh
+        run: |
+          clang -std=c11 -O2 -DUNICODE -D_UNICODE native/windows.c -o Player.exe -luser32 -lgdi32 -lmsimg32 '-Wl,/SUBSYSTEM:WINDOWS'
+          if ($LASTEXITCODE -ne 0) {exit $LASTEXITCODE}
+          python scripts/test-win32.py Player.exe Smoke.exe
+          if ($LASTEXITCODE -ne 0) {exit $LASTEXITCODE}
+          $p = Start-Process -FilePath "$PWD/Smoke.exe" -ArgumentList '--self-test' -PassThru
+          if (-not $p.WaitForExit(60000)) { $p.Kill(); throw 'Timed out' }
+          exit $p.ExitCode
   package:
     name: macOS editor and portable exports
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

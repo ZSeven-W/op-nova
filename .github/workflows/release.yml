@@ -1,0 +1,106 @@
+name: Publish tested release
+on:
+  workflow_run:
+    workflows: ["Build and test"]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Successful Build and test run on the current main commit
+        type: string
+        required: true
+      tag:
+        description: Existing version to repackage without moving its Git tag
+        type: string
+        required: true
+permissions: {}
+concurrency:
+  group: publish-op-forge
+  cancel-in-progress: false
+jobs:
+  release:
+    if: >-
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.head_repository.full_name == github.repository &&
+       startsWith(github.event.workflow_run.head_branch, 'v'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    permissions:
+      actions: read
+      contents: write
+    env:
+      GH_REPO: ${{ github.repository }}
+      RUN_ID: ${{ inputs.run_id || github.event.workflow_run.id }}
+      TAG: ${{ inputs.tag || github.event.workflow_run.head_branch }}
+    steps:
+      - name: Authorize the exact build and version
+        id: verify
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ && "$RUN_ID" =~ ^[0-9]+$ ]]
+          gh api "repos/$GH_REPO/actions/runs/$RUN_ID" > run.json
+          jq -e --arg repo "$GH_REPO" '
+            .path==".github/workflows/ci.yml" and .conclusion=="success" and
+            .head_repository.full_name==$repo and (.event=="push" or .event=="workflow_dispatch")
+          ' run.json
+          revision=$(jq -r .head_sha run.json)
+          branch=$(jq -r .head_branch run.json)
+          tag_sha=$(gh api "repos/$GH_REPO/commits/$TAG" --jq .sha)
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            [[ "$branch" = main && "$revision" = "$GITHUB_SHA" ]]
+            gh release view "$TAG" --json isImmutable --jq .isImmutable | grep -qx false
+          else
+            [[ "$branch" = "$TAG" && "$revision" = "$tag_sha" ]]
+          fi
+          actual=$(gh api "repos/$GH_REPO/contents/Cargo.toml?ref=$revision" --jq .content | base64 -d | awk -F'"' '/^version = /{print $2;exit}')
+          [[ "v$actual" = "$TAG" ]]
+          echo "revision=$revision" >> "$GITHUB_OUTPUT"
+      - name: Retrieve this run's verified artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: tested-builds
+          run-id: ${{ env.RUN_ID }}
+          github-token: ${{ github.token }}
+          path: build
+      - name: Verify files, publish release assets and compare remote digests
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REVISION: ${{ steps.verify.outputs.revision }}
+        run: |
+          set -euo pipefail
+          [[ "$(cat build/COMMIT)" = "$REVISION" ]]
+          mkdir dist
+          for f in "OP-Forge-$TAG-macOS-arm64.zip" "OP-Forge-$TAG-source.tar.gz" Orbital-Defense-{2D,3D}-{Windows-x64.exe,Web.zip,WeChat.zip}; do
+            [[ -s "build/$f" && ! -L "build/$f" ]]
+            cp "build/$f" dist/
+          done
+          (cd dist && sha256sum -- * > SHA256SUMS)
+          cat > notes.md <<EOF
+          OP Forge ${TAG#v} · 游戏创作工坊
+
+          **编辑器** 适用于 Apple 芯片 Mac，使用临时签名，未经 Apple 公证。内置 Windows x64 导出播放器。Windows、Web 和微信小程序均为游戏导出目标。
+
+          **示例** 《轨道防线》有 2D 和 3D 两种版本。Windows 下载 EXE，Web 解压后打开 index.html，微信小程序解压后用微信开发者工具导入，按需填写自己的 AppID。小程序未上传或提审。
+
+          **Build** [Source commit](https://github.com/$GH_REPO/commit/$REVISION) · [CI results](https://github.com/$GH_REPO/actions/runs/$RUN_ID) · [使用说明](https://github.com/$GH_REPO/blob/$REVISION/README.md) · [English](https://github.com/$GH_REPO/blob/$REVISION/README.en.md)
+
+          对应本次打包的源码请下载 **OP-Forge-$TAG-source.tar.gz**。GitHub 自动生成的 Source code 归档对应原始标签，重新打包时不会改动原标签。
+
+          The editor runs on Apple silicon macOS 14+. Windows executables are unsigned game players, not editor installers. Web builds run offline. WeChat Mini Program ZIPs contain source projects, not published apps. Download the explicitly named source archive above for this build. Verify downloads with SHA256SUMS.
+          EOF
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            gh release upload "$TAG" --clobber dist/OP-Forge-*-source.tar.gz dist/Orbital-*
+            gh release upload "$TAG" --clobber dist/OP-Forge-*-macOS-arm64.zip dist/SHA256SUMS
+            gh release edit "$TAG" --notes-file notes.md
+          else
+            gh release create "$TAG" --verify-tag --title "OP Forge ${TAG#v}" --notes-file notes.md dist/*
+          fi
+          gh release view "$TAG" --json assets > assets.json
+          for f in dist/*; do
+            digest="sha256:$(sha256sum "$f" | cut -d' ' -f1)"
+            jq -e --arg name "$(basename "$f")" --arg digest "$digest" 'any(.assets[]; .name==$name and .digest==$digest)' assets.json
+          done

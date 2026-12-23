@@ -36,6 +36,14 @@ The sample ends in victory on turn 11 with 33 HP. The script fetches only the re
 - Run `review` to replay a solution and capture frames at two sizes. The current runtime supports single-player turn-based combat. Without an applied battle, the exported app is an asset viewer.
 - Export native macOS and iOS simulator apps, an unsigned iOS device IPA or a debug-signed Android APK. Apple targets require Xcode and their SDKs. Android requires SDK 36, Build Tools 36.1.0 and a JDK such as Android Studio's JBR.
 
+## Additional export targets
+
+The editor runs on macOS. Use **打包应用** to build a standalone unsigned Windows x64 game, an offline Web ZIP, or a WeChat Mini Program project. The Mac release bundles the Windows player. Install Zig 0.15.2 when building the editor from source to include it.
+
+After extraction, open the Web build's index.html directly or serve the folder over HTTP. Import the WeChat project into WeChat DevTools with your own AppID. No account, AppID or deployment credential is included in the public samples. Mini Program testing is offline only.
+
+[Export and release workflow](docs/exports.md) · [GitHub Actions](https://github.com/ZSeven-W/op-forge/actions)
+
 ## Local tools and privacy
 
 Press **Cmd + comma** for routing settings. You can set ordered model preferences for planning, prompt editing, image generation, modeling and battle scripting. The editor discovers local CLIs and supports opt-in ACP clients and custom CLI/MCP adapters. External tools, accounts and credentials are not included.
