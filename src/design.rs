@@ -42,7 +42,7 @@ impl Plan {
     }
 }
 pub fn flat(lib: &Library) -> bool {
-    fs::read(lib.0.join("dimension.txt")).is_ok_and(|s| s == b"2D")
+    fs::read(lib.0.join("dimension.txt")).is_ok_and(|s| s.trim_ascii() == b"2D")
 }
 pub fn dimension(lib: &Library) -> &'static str {
     if flat(lib) { "2D" } else { "3D" }

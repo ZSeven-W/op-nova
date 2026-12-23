@@ -415,16 +415,9 @@ impl Nova {
         self.activate(file)
     }
     pub fn choose(&mut self, folder: bool) -> Result<()> {
-        let cmd = if folder {
-            "POSIX path of (choose folder with prompt \"新建或选择 OP Nova 项目文件夹\")"
-        } else {
-            "POSIX path of (choose file with prompt \"导入 .op、GLB、内嵌 glTF、PNG、JPEG 或 WebP\")"
-        };
-        let result = Command::new("osascript").args(["-e", cmd]).output()?;
-        if !result.status.success() {
+        let Some(path) = crate::platform::choose(folder)? else {
             return Ok(());
-        }
-        let path = PathBuf::from(String::from_utf8(result.stdout)?.trim());
+        };
         if folder {
             ensure!(self.busy.is_none(), "请等待当前任务结束");
             self.switch_project(Library::open(&path, false)?)?;
@@ -437,14 +430,18 @@ impl Nova {
         let file = self.lib.path(&self.current)?;
         if self.spec().is_none() {
             if self.is_model() {
-                Command::new("open").arg("-R").arg(file).spawn()?;
+                crate::platform::reveal(file)?;
                 return Ok(());
             }
-            Command::new("open").arg(file).spawn()?;
+            crate::platform::open(file)?;
             return Ok(());
         }
         for path in [
             std::env::var_os("OP_STUDIO_BIN").map(PathBuf::from).unwrap_or_default(),
+            #[cfg(windows)]
+            tools::find_bin("openpencil-desktop.exe"),
+            #[cfg(windows)]
+            crate::library::home().join("AppData/Local/Programs/OP Studio/OP Studio.exe"),
             PathBuf::from("/Applications/OP Studio.app/Contents/MacOS/openpencil-desktop"),
             PathBuf::from("/Applications/OP Studio.app/Contents/MacOS/OP Studio"),
             PathBuf::from("/Applications/OpenPencil.app/Contents/MacOS/openpencil-desktop"),
@@ -459,7 +456,7 @@ impl Nova {
     }
     pub fn export(&mut self) -> Result<()> {
         let path = self.lib.export(&self.current)?;
-        Command::new("open").arg("-R").arg(path).spawn()?;
+        crate::platform::reveal(path)?;
         self.note("已保存到项目的 Exports 目录");
         Ok(())
     }
@@ -583,14 +580,14 @@ impl Nova {
                 self.lab.reset();
                 self.note("已载入战斗草稿，试玩后点「应用脚本」");
             } else if let Some(file) = v["review"].as_str() {
-                Command::new("open").arg(file).spawn()?;
+                crate::platform::open(file)?;
                 self.note(if v["solved"] == true {
                     "已通关 · 画面验收报告已生成"
                 } else {
                     "没有通关路线，请检查数值"
                 });
             } else if let Some(path) = v["path"].as_str() {
-                Command::new("open").arg("-R").arg(path).spawn()?;
+                crate::platform::reveal(path)?;
                 self.note(format!("打包完成 · {}", v["target"].as_str().unwrap_or("")))
             } else if let Some(file) = v["file"].as_str() {
                 self.activate(file.into())?;

@@ -434,6 +434,12 @@ fn portable_targets_package_without_accounts() -> Result<()> {
     assert_eq!(config["compileType"], "miniprogram");
     assert!(root.join("pages/play/play.wxml").is_file());
     assert_eq!(mini["dimension"], "2D");
+    fs::write(lib.0.join("dimension.txt"), b"2D\r\n")?;
+    assert!(crate::design::flat(&lib));
+    let mut archive = zip::ZipArchive::new(fs::File::open(mini["path"].as_str().unwrap())?)?;
+    assert!(archive.by_name("pages/play/play.wxml").is_ok());
+    assert!(archive.file_names().all(|n| !n.contains('\\') && !n.starts_with('/')));
+    drop(archive);
     assert_eq!(mini["assets"], 3);
     assert!(fs::metadata(mini["path"].as_str().unwrap())?.len() < 2 * 1024 * 1024);
     fs::remove_dir_all(lib.0)?;

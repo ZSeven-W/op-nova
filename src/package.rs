@@ -1,8 +1,5 @@
 //! Build a standalone native viewer, including only assets in the open folder.
-use crate::{
-    library::{Library, stamp},
-    tools::support,
-};
+use crate::library::{Library, stamp};
 use anyhow::{Context, Result, bail, ensure};
 use jian_ui::scene3d::Vec3;
 use serde_json::{Value, json};
@@ -13,13 +10,29 @@ use std::{
     process::Command,
 };
 
-pub const TARGETS: [&str; 7] = ["macos", "android", "ios-sim", "ios", "windows", "web", "wechat"];
+pub const TARGETS: &[&str] = &[
+    #[cfg(target_os = "macos")]
+    "macos",
+    "android",
+    #[cfg(target_os = "macos")]
+    "ios-sim",
+    #[cfg(target_os = "macos")]
+    "ios",
+    "windows",
+    "linux",
+    "web",
+    "wechat",
+];
 pub const LABELS: [&str; TARGETS.len()] = [
+    #[cfg(target_os = "macos")]
     "macOS   /   Apple 芯片  .app",
     "Android   /   测试签名  .apk",
+    #[cfg(target_os = "macos")]
     "iOS   /   模拟器  .app",
+    #[cfg(target_os = "macos")]
     "iOS   /   真机未签名  .ipa",
     "Windows   /   x64 单文件  .exe",
+    "Linux   /   x64 运行包  .zip",
     "Web   /   离线网页  .zip",
     "微信小程序   /   开发者工具工程  .zip",
 ];
@@ -106,7 +119,7 @@ pub fn build_with_appid(
     name: Option<&str>,
     appid: Option<&str>,
 ) -> Result<Value> {
-    ensure!(TARGETS.contains(&target), "未知平台");
+    ensure!(TARGETS.contains(&target), "当前编辑器不支持此目标，请选择 {}", TARGETS.join("、"));
     let entries = lib.list()?;
     let battle = crate::battle::read(lib, crate::battle::LIVE)?;
     ensure!(battle.is_some() || !entries.is_empty(), "请先添加素材");
@@ -126,7 +139,7 @@ pub fn build_with_appid(
     let work = dir.join("work");
     let assets = work.join("Assets");
     fs::create_dir_all(&assets)?;
-    if matches!(target, "windows" | "web" | "wechat") {
+    if matches!(target, "windows" | "linux" | "web" | "wechat") {
         let built = crate::portable::build(lib, &dir, target, title, &bundle, battle.as_ref(), appid)?;
         fs::remove_dir_all(&work)?;
         return Ok(built);
@@ -209,10 +222,7 @@ pub fn build_with_appid(
             include_str!("../native/Player.java")
                 .replace("// FORGE_COMBAT", include_str!("../native/Battle.java")),
         )?;
-        fs::write(work.join("android.sh"), include_str!("../native/android.sh"))?;
-        fs::write(work.join("icon.png"), include_bytes!("../assets/nova.png"))?;
-        fs::create_dir_all(support())?;
-        run(&work, "/bin/bash", &["android.sh", support().to_str().unwrap()])?;
+        crate::android::build(&work)?;
         dir.join("Preview.apk")
     } else {
         apple(&dir, &work, &assets, target, &bundle, title)?

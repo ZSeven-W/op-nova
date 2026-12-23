@@ -39,7 +39,10 @@ pub fn default_dir() -> PathBuf {
     data_dir(&home().join("Documents"), "设计实验室")
 }
 pub fn home() -> PathBuf {
-    std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."))
+    std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
+        .or_else(|| std::env::var_os("HOME"))
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("."))
 }
 pub fn doc(spec: &Model3d, name: &str) -> Result<Vec<u8>> {
     let raw = spec.encode().map_err(anyhow::Error::msg)?;
@@ -119,6 +122,9 @@ pub(crate) fn validate_image(data: &[u8]) -> Result<&'static str> {
 impl Library {
     pub fn open(dir: &Path, seed: bool) -> Result<Self> {
         fs::create_dir_all(dir)?;
+        #[cfg(windows)]
+        let lib = Self(dunce::canonicalize(dir)?);
+        #[cfg(not(windows))]
         let lib = Self(dir.canonicalize()?);
         let _lock = lib.lock()?;
         if !lib.0.join(".forge").exists() {

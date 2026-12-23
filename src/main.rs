@@ -1,4 +1,6 @@
+#![cfg_attr(windows, windows_subsystem = "windows")]
 mod acp;
+mod android;
 mod api;
 mod art;
 mod backdrop;
@@ -10,7 +12,9 @@ mod dispatch;
 mod dispatch_panel;
 mod imported;
 mod library;
+mod native_export;
 mod package;
+mod platform;
 mod portable;
 mod review;
 mod routing;
@@ -18,7 +22,6 @@ mod samples;
 mod studio;
 mod tools;
 mod ui;
-mod win_export;
 use anyhow::Result;
 use library::{Library, default_dir};
 fn main() -> Result<()> {
@@ -51,7 +54,7 @@ fn main() -> Result<()> {
             Ok(())
         }
         "mcp" => api::serve(&lib),
-        "gui" => desktop::run(lib),
+        "gui" => desktop::run(lib, args.iter().any(|a| a == "--smoke-test")),
         "capture" => desktop::capture(
             lib,
             args.get(1).map(String::as_str).unwrap_or("nova.png"),

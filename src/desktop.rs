@@ -2,10 +2,7 @@ use crate::{library::Library, studio::Nova};
 use anyhow::Result;
 use jian_gpu::{GpuConfig, PhysicalSize};
 use jian_ui::{Entity, Modifiers, MouseButton, Point2D, WgpuWindowHost};
-use std::{
-    process::Command,
-    time::{Duration, Instant},
-};
+use std::time::{Duration, Instant};
 use winit::{
     application::ApplicationHandler,
     dpi::{LogicalPosition, LogicalSize},
@@ -16,7 +13,7 @@ use winit::{
     window::{Window, WindowId},
 };
 
-pub fn run(lib: Library) -> Result<()> {
+pub fn run(lib: Library, smoke: bool) -> Result<()> {
     let mut desktop = Desktop {
         host: None,
         window: None,
@@ -25,8 +22,11 @@ pub fn run(lib: Library) -> Result<()> {
         cursor: Point2D::ZERO,
         keys: ModifiersState::empty(),
         ime: false,
+        smoke,
+        presented: false,
     };
     EventLoop::new()?.run_app(&mut desktop)?;
+    anyhow::ensure!(!smoke || desktop.presented, "编辑器首帧未显示");
     Ok(())
 }
 struct Desktop {
@@ -37,6 +37,8 @@ struct Desktop {
     cursor: Point2D,
     keys: ModifiersState,
     ime: bool,
+    smoke: bool,
+    presented: bool,
 }
 pub(crate) fn key(s: &mut Nova, key: &Key, text: Option<&str>, mods: ModifiersState) -> Result<()> {
     if *key == Key::Named(NamedKey::Escape) {
@@ -53,7 +55,7 @@ pub(crate) fn key(s: &mut Nova, key: &Key, text: Option<&str>, mods: ModifiersSt
         s.composing.clear();
         return Ok(());
     }
-    if mods.super_key() && matches!(key,Key::Character(c) if c==",") {
+    if (mods.super_key() || mods.control_key()) && matches!(key,Key::Character(c) if c==",") {
         s.show_dispatch(0);
         return Ok(());
     }
@@ -84,7 +86,7 @@ pub(crate) fn key(s: &mut Nova, key: &Key, text: Option<&str>, mods: ModifiersSt
                     s.design.replace(&s.lib, String::new(), true)?
                 }
                 "a" => s.select_all = true,
-                "v" => s.type_str(&String::from_utf8_lossy(&Command::new("pbpaste").output()?.stdout)),
+                "v" => s.type_str(&crate::platform::paste()?),
                 "z" => s.history(mods.shift_key())?,
                 _ => {}
             }
@@ -152,7 +154,7 @@ pub(crate) fn key(s: &mut Nova, key: &Key, text: Option<&str>, mods: ModifiersSt
                 "e" => s.export()?,
                 "v" => {
                     s.typing = true;
-                    s.type_str(&String::from_utf8_lossy(&Command::new("pbpaste").output()?.stdout));
+                    s.type_str(&crate::platform::paste()?);
                 }
                 "a" if s.typing => s.select_all = true,
                 "c" if s.typing => crate::tools::copy(&s.prompt)?,
@@ -204,6 +206,16 @@ impl ApplicationHandler for Desktop {
                 .with_fullsize_content_view(true)
                 .with_theme(Some(winit::window::Theme::Dark))
         };
+        #[cfg(windows)]
+        let attr = {
+            use winit::platform::windows::WindowAttributesExtWindows;
+            let image =
+                image::load_from_memory(include_bytes!("../assets/nova-mark-64.png")).unwrap().to_rgba8();
+            let icon = winit::window::Icon::from_rgba(image.into_raw(), 64, 64).ok();
+            attr.with_window_icon(icon.clone())
+                .with_taskbar_icon(icon)
+                .with_theme(Some(winit::window::Theme::Dark))
+        };
         let win = el.create_window(attr).expect("create window");
         let size = win.inner_size();
         let scale = win.scale_factor() as f32;
@@ -244,7 +256,12 @@ impl ApplicationHandler for Desktop {
             }
             WindowEvent::RedrawRequested => {
                 if let Err(e) = host.present_surface_frame(|| win.pre_present_notify()) {
-                    eprintln!("{e}")
+                    eprintln!("{e}");
+                } else if self.smoke {
+                    self.presented = true;
+                    host.detach_surface();
+                    el.exit();
+                    return;
                 }
                 let typing = host.read_entity(view, |s| s.typing);
                 if typing != self.ime {

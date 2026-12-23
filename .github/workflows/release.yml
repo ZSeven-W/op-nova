@@ -49,6 +49,12 @@ jobs:
           ' run.json
           revision=$(jq -r .head_sha run.json)
           branch=$(jq -r .head_branch run.json)
+          gh api "repos/$GH_REPO/actions/runs/$RUN_ID/jobs?per_page=100" > jobs.json
+          jq -e --arg rev "$revision" '
+            [.jobs[] | select(.conclusion=="success" and .head_sha==$rev) | .name] as $passed |
+            (["Build macOS editor on GitHub","Build Windows editor on GitHub","Build Linux editor on GitHub",
+              "Launch three real Windows players","Chrome offline replay and WeChat logic"] - $passed | length)==0
+          ' jobs.json
           tag_sha=$(gh api "repos/$GH_REPO/commits/$TAG" --jq .sha)
           if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
             [[ "$branch" = main && "$revision" = "$GITHUB_SHA" ]]
@@ -62,7 +68,21 @@ jobs:
       - name: Retrieve this run's verified artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: tested-builds
+          name: mac-editor
+          run-id: ${{ env.RUN_ID }}
+          github-token: ${{ github.token }}
+          path: build
+      - name: Retrieve Windows from the same successful run
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows-editor
+          run-id: ${{ env.RUN_ID }}
+          github-token: ${{ github.token }}
+          path: build
+      - name: Retrieve Linux from the same successful run
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: linux-editor
           run-id: ${{ env.RUN_ID }}
           github-token: ${{ github.token }}
           path: build
@@ -73,30 +93,24 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$(cat build/COMMIT)" = "$REVISION" ]]
+          [[ "$(cat build/WINDOWS_COMMIT)" = "$REVISION" ]]
+          [[ "$(cat build/LINUX_COMMIT)" = "$REVISION" ]]
           mkdir dist
-          for f in "OP-Nova-$TAG-macOS-arm64.zip" "OP-Nova-$TAG-source.tar.gz" Orbital-Defense-{2D,3D}-{Windows-x64.exe,Web.zip,WeChat.zip}; do
+          for f in "OP-Nova-$TAG-macOS-arm64.zip" "OP-Nova-$TAG-source.tar.gz" "OP-Nova-$TAG-Windows-x64.zip" "OP-Nova-$TAG-Linux-x64.tar.gz"; do
             [[ -s "build/$f" && ! -L "build/$f" ]]
             cp "build/$f" dist/
           done
           (cd dist && sha256sum -- * > SHA256SUMS)
-          cat > notes.md <<EOF
-          OP Nova · 星启 ${TAG#v} · AI 原生游戏引擎
+          gh api "repos/$GH_REPO/contents/docs/release-notes.md?ref=$REVISION" --jq .content | base64 -d > notes.md
+          test -s notes.md
+          cat >> notes.md <<EOF
 
-          本版支持用 2D 精灵和 3D 模型制作单人回合制战斗。你和 AI 可以通过编辑器、CLI 和 MCP 在同一项目中协作。
+          [构建源码](https://github.com/$GH_REPO/commit/$REVISION) · [CI 验证](https://github.com/$GH_REPO/actions/runs/$RUN_ID) · [中文说明](https://github.com/$GH_REPO/blob/$REVISION/README.md) · [English](https://github.com/$GH_REPO/blob/$REVISION/README.en.md)
 
-          **编辑器** 适用于 Apple 芯片 Mac，使用临时签名，未经 Apple 公证。内置 Windows x64 导出播放器。Windows、Web 和微信小程序均为游戏导出目标。
-
-          **示例** 《轨道防线》有 2D 和 3D 两种版本。Windows 下载 EXE，Web 解压后打开 index.html，微信小程序解压后用微信开发者工具导入，按需填写自己的 AppID。小程序未上传或提审。
-
-          **Build** [Source commit](https://github.com/$GH_REPO/commit/$REVISION) · [CI results](https://github.com/$GH_REPO/actions/runs/$RUN_ID) · [使用说明](https://github.com/$GH_REPO/blob/$REVISION/README.md) · [English](https://github.com/$GH_REPO/blob/$REVISION/README.en.md)
-
-          对应本次打包的源码请下载 **OP-Nova-$TAG-source.tar.gz**。GitHub 自动生成的 Source code 归档对应原始标签，重新打包时不会改动原标签。
-
-          OP Nova is an AI-native game engine for single-player, turn-based combat in 2D and 3D. The editor runs on Apple silicon macOS 14+. Windows downloads are unsigned game executables. Web builds run offline. WeChat Mini Program ZIPs contain source projects tested offline. Download the explicitly named source archive above for this build. Verify downloads with SHA256SUMS.
+          此次构建对应的源码为 **OP-Nova-$TAG-source.tar.gz**。重新打包会保留原始 Git 标签，GitHub 自动生成的 Source code 归档仍对应原标签。
           EOF
           if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
-            gh release upload "$TAG" --clobber dist/OP-Nova-*-source.tar.gz dist/Orbital-*
-            gh release upload "$TAG" --clobber dist/OP-Nova-*-macOS-arm64.zip dist/SHA256SUMS
+            gh release upload "$TAG" --clobber dist/*
             gh release edit "$TAG" --title "OP Nova · 星启 ${TAG#v}" --notes-file notes.md
           else
             gh release create "$TAG" --verify-tag --title "OP Nova · 星启 ${TAG#v}" --notes-file notes.md dist/*
@@ -106,3 +120,11 @@ jobs:
             digest="sha256:$(sha256sum "$f" | cut -d' ' -f1)"
             jq -e --arg name "$(basename "$f")" --arg digest "$digest" 'any(.assets[]; .name==$name and .digest==$digest)' assets.json
           done
+          # Retire only the six former v0.1.0 demo downloads, after checking both editors.
+          if [[ "$TAG" == v0.1.0 && "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            for name in Orbital-Defense-{2D,3D}-{Windows-x64.exe,Web.zip,WeChat.zip}; do
+              if jq -e --arg name "$name" 'any(.assets[]; .name==$name)' assets.json >/dev/null; then
+                gh release delete-asset "$TAG" "$name" --yes
+              fi
+            done
+          fi

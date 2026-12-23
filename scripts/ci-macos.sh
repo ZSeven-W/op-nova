@@ -1,29 +1,25 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-export OP_NOVA_HOME="$(mktemp -d)"
 export MACOSX_DEPLOYMENT_TARGET=14.0
 export RUSTFLAGS="--remap-path-prefix=$HOME=/home --remap-path-prefix=$PWD=/src"
+export OP_NOVA_HOME="$(mktemp -d)"
+test "$(uname -m)" = arm64
 mkdir -p out/ci
 version=$(awk -F'"' '/^version = /{print $2;exit}' Cargo.toml)
 scripts/prepare.sh
 cargo fmt --check
-cargo test --release --locked --no-run
-# GitHub's virtual Mac runners do not necessarily expose a Metal adapter.
-cargo test --release --locked -- --skip interactive_workspace --skip focus_and_project_menu --skip design_first_layout_and_harnesses
 scripts/bundle.sh
 app="out/OP Nova.app"
 bin="$app/Contents/MacOS/op-nova"
 test -s "$app/Contents/Resources/NovaPlayer.exe"
 test "$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")" = "$version"
-codesign --verify --strict --deep "$app"
+lipo "$bin" -verify_arch arm64
+test -s "$app/Contents/Resources/NovaPlayer-linux-x64"
 python3 scripts/integration.py "$bin"
 python3 scripts/check-dispatch.py "$bin"
 node scripts/check-runtime.cjs "$bin"
-python3 scripts/build-samples.py --binary "$bin" --output out/ci --gallery
+codesign --verify --strict --deep "$app"
 cp out/OP-Nova-macOS-arm64.zip "out/ci/OP-Nova-v$version-macOS-arm64.zip"
 git archive --format=tar.gz --prefix="op-nova-$version/" -o "out/ci/OP-Nova-v$version-source.tar.gz" HEAD
-clang -std=c11 -O2 -DTEST_PLAYER native/windows.c -o out/replay
-for exe in out/ci/*.exe;do out/replay "$exe";done
-for archive in out/ci/Orbital*.zip;do unzip -tq "$archive"; done
 git rev-parse HEAD >out/ci/COMMIT

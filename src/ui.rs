@@ -629,7 +629,7 @@ impl Nova {
         let external = if self.spec().is_some() {
             "在 OP Studio 中编辑"
         } else if self.is_model() {
-            "在 Finder 中显示"
+            "在文件夹中显示"
         } else {
             "打开原始图片"
         };

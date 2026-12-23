@@ -203,7 +203,7 @@ impl Nova {
                 if !s.lib.0.join(DRAFT).exists() {
                     battle::save(&s.lib, DRAFT, &s.lab.script, Some(&s.lab.script))?
                 }
-                Command::new("open").arg("-t").arg(s.lib.0.join(DRAFT)).spawn()?;
+                crate::platform::edit(s.lib.0.join(DRAFT))?;
                 s.note("保存 JSON 后会自动刷新试玩");
                 Ok(())
             },

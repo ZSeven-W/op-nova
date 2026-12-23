@@ -6,19 +6,16 @@ on:
   pull_request:
   workflow_dispatch:
     inputs:
-      asset_id:
-        description: Optional draft asset ID from a clean local Mac build
-        type: string
-        required: false
-      sha256:
-        description: Required SHA-256 when asset_id is specified
-        type: string
-        required: false
+      mac:
+        description: GitHub-hosted Apple silicon image
+        type: choice
+        default: macos-15
+        options: [macos-15, macos-26]
 permissions:
   contents: read
 concurrency:
   group: build-${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
-  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   templates:
     runs-on: ubuntu-latest
@@ -52,86 +49,191 @@ jobs:
           $p = Start-Process -FilePath "$PWD/Smoke.exe" -ArgumentList '--self-test' -PassThru
           if (-not $p.WaitForExit(60000)) { $p.Kill(); throw 'Timed out' }
           exit $p.ExitCode
-  ingest:
-    name: Check maintainer build and checksum
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.asset_id != ''
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    # GitHub requires push access to read a draft release. No contributed
-    # scripts or executables run in this job, and checkout discards credentials.
-    permissions:
-      contents: write
+  players:
+    name: Build native game players
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Verify optional maintainer-supplied Mac build
-        env:
-          ASSET: ${{ inputs.asset_id }}
-          EXPECTED: ${{ inputs.sha256 }}
-          GH_TOKEN: ${{ github.token }}
+      - name: Compile Linux and Windows templates
         run: |
-          set -euo pipefail
-          [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" == refs/heads/main ]]
-          [[ "$ASSET" =~ ^[0-9]+$ && "$EXPECTED" =~ ^[a-f0-9]{64}$ ]]
-          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/assets/$ASSET" --jq .name)" = "ci-input-$GITHUB_SHA.zip"
-          gh api "repos/$GITHUB_REPOSITORY/releases/assets/$ASSET" -H 'Accept: application/octet-stream' > "$RUNNER_TEMP/stage.zip"
-          echo "$EXPECTED  $RUNNER_TEMP/stage.zip" | sha256sum -c -
-          version=$(awk -F'"' '/^version = /{print $2;exit}' Cargo.toml)
-          mkdir -p out/ci
-          for f in COMMIT "OP-Nova-v$version-macOS-arm64.zip" Orbital-Defense-{2D,3D,Gallery}-{Windows-x64.exe,Web.zip,WeChat.zip}; do
-            unzip -p "$RUNNER_TEMP/stage.zip" "$f" >"out/ci/$f"
-            test -s "out/ci/$f"
-          done
-          [[ "$(cat out/ci/COMMIT)" = "$GITHUB_SHA" ]]
-          git archive --format=tar.gz --prefix="op-nova-$version/" -o "out/ci/OP-Nova-v$version-source.tar.gz" HEAD
-          for z in out/ci/*.zip; do unzip -tq "$z"; done
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libgtk-3-dev gcc-mingw-w64-x86-64-posix
+          scripts/build-players.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: tested-builds
-          path: out/ci/
+          name: native-players
+          path: out/players/
           if-no-files-found: error
-          compression-level: 1
-          retention-days: 14
-  package:
-    name: macOS editor and portable exports
-    if: inputs.asset_id == ''
-    runs-on: macos-26
-    timeout-minutes: 40
+          retention-days: 2
+  linux:
+    name: Build Linux editor on GitHub
+    needs: players
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    env:
+      WGPU_BACKEND: vulkan
+      OP_NOVA_HOME: ${{ github.workspace }}/out/test-settings
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Set up stable Rust and verified Zig 0.15.2
+      - name: Prepare Rust and a virtual display
+        env:
+          HOSTED: ${{ runner.environment }}
         run: |
           set -euo pipefail
-          test "$(uname -m)" = arm64
+          [[ "$HOSTED" == github-hosted ]]
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libfontconfig1-dev libxkbcommon-x11-0 libgtk-3-0t64 mesa-vulkan-drivers fonts-noto-cjk xvfb xauth
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+          scripts/prepare.sh
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          cache-on-failure: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: native-players
+          path: out/players
+      - name: Build, unpack and run the editor and Linux games
+        run: |
+          scripts/bundle-linux.sh
+          xvfb-run -a -s "-screen 0 1600x1000x24" python3 scripts/check-linux.py
+          printf %s "$GITHUB_SHA" > out/linux/LINUX_COMMIT
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux-editor
+          path: |
+            out/linux/OP-Nova-*-Linux-x64.tar.gz
+            out/linux/LINUX_COMMIT
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: linux-editor-screenshots
+          path: out/linux/editor-*.png
+          if-no-files-found: ignore
+          retention-days: 7
+  package:
+    needs: players
+    name: Build macOS editor on GitHub
+    runs-on: ${{ inputs.mac == 'macos-26' && 'macos-26' || 'macos-15' }}
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Require a GitHub-hosted Apple silicon Mac
+        env:
+          HOSTED: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          [[ "$HOSTED" == github-hosted && "$(uname -m)" == arm64 && "$(sysctl -n hw.optional.arm64)" == 1 ]]
           rustup toolchain install stable --profile minimal --component rustfmt --no-self-update
           rustup default stable
-          cd "$RUNNER_TEMP"
-          curl -fsSL --retry 3 -o zig.tar.xz https://ziglang.org/download/0.15.2/zig-aarch64-macos-0.15.2.tar.xz
-          echo '3cc2bab367e185cdfb27501c4b30b1b0653c28d9f73df8dc91488e66ece5fa6b  zig.tar.xz' | shasum -a 256 -c -
-          tar -xf zig.tar.xz
-          echo "OP_NOVA_ZIG=$RUNNER_TEMP/zig-aarch64-macos-0.15.2/zig" >> "$GITHUB_ENV"
-      - name: Compile, sign locally and test the app and exports
+          rustc -vV | grep '^host: aarch64-apple-darwin$'
+          scripts/prepare.sh
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          cache-on-failure: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: native-players
+          path: out/players
+      - name: Build and check the arm64 app and ad-hoc signature
         run: scripts/ci-macos.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: tested-builds
+          name: mac-editor
           path: out/ci/
           if-no-files-found: error
-          compression-level: 1
+          compression-level: 0
           retention-days: 14
+  editor:
+    needs: players
+    name: Build Windows editor on GitHub
+    runs-on: windows-latest
+    timeout-minutes: 55
+    env:
+      PYTHONUTF8: '1'
+      OP_NOVA_HOME: ${{ github.workspace }}\out\test-settings
+      CARGO_TERM_COLOR: never
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Prepare pinned dependencies
+        shell: bash
+        env:
+          HOSTED: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          [[ "$HOSTED" == github-hosted ]]
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+          scripts/prepare.sh
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          cache-on-failure: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: native-players
+          path: out/players
+      - name: Build native Windows editor and player
+        run: python scripts/bundle-windows.py
+      - name: Run Rust tests
+        run: cargo test --release --locked -- --skip interactive_workspace --skip focus_and_project_menu --skip design_first_layout_and_harnesses
+      - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
+        with:
+          packages: 'platforms;android-36 build-tools;36.1.0'
+          log-accepted-android-sdk-licenses: false
+      - name: Exercise the packaged GUI, MCP, CLI and five export formats
+        run: python scripts/check-windows-editor.py
+      - name: Create short-lived test fixtures and verify combat
+        shell: pwsh
+        run: |
+          $bin = "out/windows/OP Nova/OP Nova.exe"
+          node scripts/check-runtime.cjs "$bin"
+          if ($LASTEXITCODE -ne 0) {exit $LASTEXITCODE}
+          python scripts/build-samples.py --binary "$bin" --output out/fixtures --gallery
+          if ($LASTEXITCODE -ne 0) {exit $LASTEXITCODE}
+          Set-Content -Path out/windows/WINDOWS_COMMIT -Value $env:GITHUB_SHA -Encoding ascii -NoNewline
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-editor
+          path: |
+            out/windows/OP-Nova-*-Windows-x64.zip
+            out/windows/WINDOWS_COMMIT
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-fixtures
+          path: out/fixtures/
+          if-no-files-found: error
+          retention-days: 1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: windows-editor-screenshots
+          path: out/windows/editor-*.png
+          retention-days: 7
+          if-no-files-found: ignore
   windows:
     name: Launch three real Windows players
-    needs: [package, ingest]
-    if: "!cancelled() && (needs.package.result == 'success' || needs.ingest.result == 'success')"
+    needs: editor
     runs-on: windows-latest
     timeout-minutes: 10
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: tested-builds
+          name: test-fixtures
       - name: Run graphics startup and embedded replay
         shell: pwsh
         run: |
@@ -145,8 +247,7 @@ jobs:
           }
   browser:
     name: Chrome offline replay and WeChat logic
-    needs: [package, ingest]
-    if: "!cancelled() && (needs.package.result == 'success' || needs.ingest.result == 'success')"
+    needs: editor
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
@@ -155,7 +256,7 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: tested-builds
+          name: test-fixtures
           path: bundles
       - name: Validate mini program structure and run browser tests
         run: |

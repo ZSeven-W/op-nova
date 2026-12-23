@@ -1,4 +1,4 @@
-//! Single-file Win32 player. All appended resources are data, never executable code.
+//! Native Win32 and Linux offline players. All appended resources are data, never executable code.
 use crate::portable::{Content, Scene};
 use anyhow::{Context, Result, ensure};
 use std::{
@@ -17,25 +17,44 @@ fn string(out: &mut impl Write, s: &str) -> Result<()> {
     Ok(())
 }
 
+fn resources() -> Result<PathBuf> {
+    let exe = std::env::current_exe()?;
+    Ok(exe.parent().context("缺少播放器目录")?.join(if cfg!(target_os = "macos") {
+        "../Resources"
+    } else {
+        "Resources"
+    }))
+}
 fn player(dir: &Path) -> Result<Vec<u8>> {
-    if let Some(exe) = std::env::current_exe()?.parent().map(|p| p.join("../Resources/NovaPlayer.exe"))
-        && exe.is_file()
-    {
+    let exe = resources()?.join("NovaPlayer.exe");
+    if exe.is_file() {
         return Ok(fs::read(exe)?);
     }
+    fs::write(dir.join("player.h"), include_str!("../native/player.h"))?;
     let compiler = std::env::var_os("OP_NOVA_ZIG")
         .or_else(|| std::env::var_os("FORGE_ZIG"))
         .map(PathBuf::from)
         .unwrap_or_else(|| crate::tools::find_bin("zig"));
     fs::write(dir.join("windows.c"), include_str!("../native/windows.c"))?;
-    fs::write(dir.join("windows.sh"), include_str!("../native/windows.sh"))?;
-    let result = Command::new("/bin/bash")
+    let result = Command::new(compiler)
         .current_dir(dir)
-        .arg("windows.sh")
-        .arg(&compiler)
-        .arg("windows.c")
-        .arg("base.exe")
-        .output()?;
+        .args([
+            "cc",
+            "-target",
+            "x86_64-windows-gnu",
+            "-Os",
+            "-s",
+            "-municode",
+            "-Wl,--subsystem,windows",
+            "windows.c",
+            "-o",
+            "base.exe",
+            "-lgdi32",
+            "-luser32",
+            "-lmsimg32",
+        ])
+        .output()
+        .context("请使用含播放器的完整安装包，或安装 Zig 0.15.2")?;
     fs::write(dir.join("build.log"), result.stderr)?;
     ensure!(
         result.status.success(),
@@ -44,10 +63,21 @@ fn player(dir: &Path) -> Result<Vec<u8>> {
     );
     Ok(fs::read(dir.join("base.exe"))?)
 }
-pub fn build(scene: &Scene, dir: &Path) -> Result<PathBuf> {
-    let player = player(dir)?;
-    ensure!(player.starts_with(b"MZ"), "无效的 Win32 播放器");
-    let dest = dir.join("Game.exe");
+pub fn build(scene: &Scene, dir: &Path, linux: bool) -> Result<PathBuf> {
+    let player = if linux {
+        let base = resources()?.join("NovaPlayer-linux-x64");
+        let bytes = fs::read(&base).context("缺少 Linux 播放器，请使用包含 Resources 的完整编辑器包")?;
+        ensure!(
+            bytes.starts_with(b"\x7fELF") && bytes.get(4) == Some(&2) && bytes.get(18) == Some(&62),
+            "无效的 Linux x64 播放器"
+        );
+        bytes
+    } else {
+        let bytes = player(dir)?;
+        ensure!(bytes.starts_with(b"MZ"), "无效的 Win32 播放器");
+        bytes
+    };
+    let dest = dir.join(if linux { "Linux.zip" } else { "Game.exe" });
     let tmp = dir.join("work");
     fs::create_dir_all(&tmp)?;
     let mut out = std::io::BufWriter::new(fs::File::create_new(tmp.join("Game.exe"))?);
@@ -113,6 +143,14 @@ pub fn build(scene: &Scene, dir: &Path) -> Result<PathBuf> {
     out.write_all(b"OPFORGE1")?;
     out.flush()?;
     drop(out);
-    fs::rename(tmp.join("Game.exe"), &dest)?;
+    if linux {
+        let mut file = fs::File::open(tmp.join("Game.exe"))?;
+        let mut zip = zip::ZipWriter::new(fs::File::create_new(&dest)?);
+        zip.start_file("Game", zip::write::SimpleFileOptions::default().unix_permissions(0o755))?;
+        std::io::copy(&mut file, &mut zip)?;
+        zip.finish()?;
+    } else {
+        fs::rename(tmp.join("Game.exe"), &dest)?;
+    }
     Ok(dest)
 }

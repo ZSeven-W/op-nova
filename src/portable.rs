@@ -4,7 +4,7 @@ use crate::{
     library::Library,
     package,
 };
-use anyhow::{Context, Result, ensure};
+use anyhow::{Result, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use jian_ui::scene3d::{Object3d, Vec3};
 use serde_json::{Value, json};
@@ -93,7 +93,7 @@ pub fn build(
 ) -> Result<Value> {
     let scene = Scene::load(lib, title, script)?;
     let (result, folder) = match target {
-        "windows" => (crate::win_export::build(&scene, dir)?, None),
+        "windows" | "linux" => (crate::native_export::build(&scene, dir, target == "linux")?, None),
         "wechat" | "web" => {
             let (path, folder) = javascript(&scene, dir, target == "wechat", appid)?;
             (path, Some(folder))
@@ -281,13 +281,6 @@ fn javascript(scene: &Scene, dir: &Path, mini: bool, appid: Option<&str>) -> Res
         size as f64 / 1048576.
     );
     let zip = dir.join(format!("{base}.zip"));
-    let status = std::process::Command::new("/usr/bin/zip")
-        .current_dir(&folder)
-        .args(["-q", "-X", "-r"])
-        .arg(&zip)
-        .arg(".")
-        .status()
-        .context("找不到 zip")?;
-    ensure!(status.success(), "创建 ZIP 失败");
+    crate::platform::zip_tree(&folder, &zip)?;
     Ok((zip, folder))
 }

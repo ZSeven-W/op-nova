@@ -383,7 +383,11 @@ impl Nova {
                         .justify_between()
                         .child(txt(
                             if self.design.text.is_empty() {
-                                "Enter 换行      /      Cmd + Enter 拆分任务"
+                                if !cfg!(target_os = "macos") {
+                                    "Enter 换行      /      Ctrl + Enter 拆分任务"
+                                } else {
+                                    "Enter 换行      /      Cmd + Enter 拆分任务"
+                                }
                             } else {
                                 "已保存到项目  ·  game.md"
                             },

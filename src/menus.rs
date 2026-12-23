@@ -52,11 +52,9 @@ impl Nova {
                 self.spec().unwrap().parts.iter().map(|p| p.id.clone()).collect(),
                 Some(self.active),
             ),
-            Menu::Project => (
-                "项目",
-                labels(&["新建或打开项目文件夹…", "在 Finder 中打开当前项目", "回到设计实验室"]),
-                None,
-            ),
+            Menu::Project => {
+                ("项目", labels(&["新建或打开项目文件夹…", "打开当前项目目录", "回到设计实验室"]), None)
+            }
             Menu::Add => {
                 let mut items = labels(&["导入图片、.op、GLB 或 glTF…", "新建 3D 模型"]);
                 if self.spec().is_some() {
@@ -116,12 +114,8 @@ impl Nova {
     }
     fn choose_option(&mut self, m: Menu, i: usize) -> Result<()> {
         let exe = std::env::current_exe()?;
-        let show = |p: &std::path::Path| -> Result<()> {
-            Command::new("open").arg(p).spawn()?;
-            Ok(())
-        };
-        let quote = |p: &std::path::Path| format!("'{}'", p.to_string_lossy().replace('\'', "'\"'\"'"));
-        let cmd = format!("{} --project {}", quote(&exe), quote(&self.lib.0));
+        let show = |p: &std::path::Path| crate::platform::open(p);
+        let cmd = crate::platform::command(&exe, &self.lib.0);
         match m {
             Menu::Acp => {
                 if let Some(a) = crate::acp::scan().get(i) {
@@ -138,7 +132,7 @@ impl Nova {
                     if !file.exists() {
                         crate::library::atomic(&file, b"[]")?;
                     }
-                    Command::new("open").arg("-t").arg(file).spawn()?;
+                    crate::platform::edit(file)?;
                 }
             }
             Menu::Package => self.package(i)?,
@@ -209,11 +203,10 @@ impl Nova {
                 let model = if let Some(option) = options.get(i) {
                     option.clone()
                 } else {
-                    let output=Command::new("osascript").args(["-e","text returned of (display dialog \"输入工具支持的模型 ID\" default answer \"\")"]).output()?;
-                    if !output.status.success() {
+                    let Some(id) = crate::platform::model_id()? else {
                         return Ok(());
-                    }
-                    String::from_utf8(output.stdout)?.trim().to_owned()
+                    };
+                    id
                 };
                 self.panel.selected.model = model;
             }
@@ -240,7 +233,7 @@ impl Nova {
             }
             Menu::Settings | Menu::Mcp if (m == Menu::Settings && i == 3) || (m == Menu::Mcp && i == 2) => {
                 let _ = tools::extras();
-                Command::new("open").arg("-t").arg(tools::tools_path()).spawn()?;
+                crate::platform::edit(tools::tools_path())?;
             }
             Menu::Settings => match i {
                 0..=2 => self.show_dispatch(i),

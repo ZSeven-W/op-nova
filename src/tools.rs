@@ -31,7 +31,21 @@ pub fn support() -> PathBuf {
     std::env::var_os("OP_NOVA_HOME")
         .or_else(|| std::env::var_os("FORGE_HOME"))
         .map(PathBuf::from)
-        .unwrap_or_else(|| crate::library::data_dir(&home().join("Library/Application Support"), ""))
+        .unwrap_or_else(|| {
+            #[cfg(windows)]
+            let base = std::env::var_os("APPDATA")
+                .map(PathBuf::from)
+                .filter(|p| p.is_absolute())
+                .unwrap_or_else(|| home().join("AppData/Roaming"));
+            #[cfg(target_os = "linux")]
+            let base = std::env::var_os("XDG_CONFIG_HOME")
+                .map(PathBuf::from)
+                .filter(|p| p.is_absolute())
+                .unwrap_or_else(|| home().join(".config"));
+            #[cfg(target_os = "macos")]
+            let base = home().join("Library/Application Support");
+            crate::library::data_dir(&base, "")
+        })
 }
 pub fn tools_path() -> PathBuf {
     support().join("tools.json")
@@ -105,6 +119,15 @@ pub fn bin_dirs() -> Vec<PathBuf> {
         PathBuf::from("/opt/homebrew/bin"),
         PathBuf::from("/usr/local/bin"),
     ];
+    #[cfg(windows)]
+    {
+        dirs.retain(|p| p.is_absolute());
+        if let Some(appdata) = std::env::var_os("APPDATA") {
+            dirs.push(PathBuf::from(appdata).join("npm"));
+        }
+        dirs.push(h.join("AppData/Local/pnpm"));
+        dirs.push(h.join("AppData/Local/Microsoft/WinGet/Links"));
+    }
     dirs.extend(
         std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()).filter(|p| p.is_absolute()),
     );
@@ -115,12 +138,42 @@ pub fn search_path() -> std::ffi::OsString {
 }
 pub fn find_bin(name: &str) -> PathBuf {
     for dir in bin_dirs() {
+        #[cfg(windows)]
+        if Path::new(name).extension().is_none() {
+            for ext in ["exe", "com", "cmd", "bat"] {
+                let candidate = dir.join(name).with_extension(ext);
+                if candidate.is_file() {
+                    return candidate;
+                }
+            }
+            continue;
+        }
         if dir.join(name).is_file() {
             return dir.join(name);
         }
     }
     PathBuf::from(name)
 }
+#[cfg(windows)]
+pub fn copy(s: &str) -> Result<()> {
+    arboard::Clipboard::new()?.set_text(s)?;
+    Ok(())
+}
+#[cfg(target_os = "linux")]
+pub fn copy(s: &str) -> Result<()> {
+    let mut cmd = if std::env::var_os("WAYLAND_DISPLAY").is_some() {
+        Command::new("wl-copy")
+    } else {
+        let mut c = Command::new("xclip");
+        c.args(["-selection", "clipboard", "-i"]);
+        c
+    };
+    let mut child = cmd.stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn()?;
+    child.stdin.take().unwrap().write_all(s.as_bytes())?;
+    ensure!(child.wait()?.success(), "复制失败");
+    Ok(())
+}
+#[cfg(target_os = "macos")]
 pub fn copy(s: &str) -> Result<()> {
     let mut c = Command::new("/usr/bin/pbcopy").env("LC_CTYPE", "UTF-8").stdin(Stdio::piped()).spawn()?;
     c.stdin.take().unwrap().write_all(s.as_bytes())?;
@@ -129,7 +182,7 @@ pub fn copy(s: &str) -> Result<()> {
 }
 pub fn open_flow(prompt: &str) -> Result<()> {
     copy(prompt)?;
-    Command::new("/usr/bin/open").arg("https://flow.google.com/").spawn()?;
+    crate::platform::open("https://flow.google.com/")?;
     Ok(())
 }
 fn rpc<R: BufRead>(out: &mut R, id: u32) -> Result<Value> {
@@ -150,6 +203,11 @@ pub fn invoke(
     mcp: Option<String>,
     acp: Option<(String, bool)>,
 ) -> Result<String> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x08000000);
+    }
     let streaming = acp.is_some() || mcp.is_some();
     let probe = acp.as_ref().is_some_and(|p| p.1);
     let cwd = dir.to_owned();
