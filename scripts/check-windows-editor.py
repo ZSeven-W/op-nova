@@ -56,7 +56,12 @@ with tempfile.TemporaryDirectory() as tmp:
                 with zipfile.ZipFile(artifact) as z:
                     assert not z.testzip() and "classes.dex" in z.namelist()
                     assert "assets/battle.json" in z.namelist()
-                    assert ("assets/actor0.png" if mode == "2D" else "assets/actor0.mesh") in z.namelist()
+                    # Imported sprites keep the asset library's deduplicated file IDs.
+                    actors = json.loads(z.read("assets/battle.json"))["actors"]
+                    assert len(actors) == 4, actors
+                    for actor in actors:
+                        assert actor.endswith(".png" if mode == "2D" else ".mesh")
+                        assert z.getinfo("assets/" + actor).file_size > 0
             else:
                 with zipfile.ZipFile(artifact) as z:
                     assert not z.testzip() and "project.js" in z.namelist()
