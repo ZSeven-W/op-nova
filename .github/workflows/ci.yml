@@ -5,11 +5,20 @@ on:
     tags: ['v*']
   pull_request:
   workflow_dispatch:
+    inputs:
+      asset_id:
+        description: Optional draft asset ID from a clean local Mac build
+        type: string
+        required: false
+      sha256:
+        description: Required SHA-256 when asset_id is specified
+        type: string
+        required: false
 permissions:
   contents: read
 concurrency:
-  group: build-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: build-${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
 jobs:
   templates:
     runs-on: ubuntu-latest
@@ -45,13 +54,37 @@ jobs:
           exit $p.ExitCode
   package:
     name: macOS editor and portable exports
-    runs-on: macos-26
+    runs-on: ${{ inputs.asset_id && 'ubuntu-latest' || 'macos-26' }}
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Verify optional maintainer-supplied Mac build
+        if: inputs.asset_id != ''
+        env:
+          ASSET: ${{ inputs.asset_id }}
+          EXPECTED: ${{ inputs.sha256 }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" == refs/heads/main ]]
+          [[ "$ASSET" =~ ^[0-9]+$ && "$EXPECTED" =~ ^[a-f0-9]{64}$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/releases/assets/$ASSET" -H 'Accept: application/octet-stream' > "$RUNNER_TEMP/stage.zip"
+          echo "$EXPECTED  $RUNNER_TEMP/stage.zip" | sha256sum -c -
+          version=$(awk -F'"' '/^version = /{print $2;exit}' Cargo.toml)
+          mkdir -p out/ci
+          for f in COMMIT "OP-Forge-v$version-macOS-arm64.zip" Orbital-Defense-{2D,3D,Gallery}-{Windows-x64.exe,Web.zip,WeChat.zip}; do
+            unzip -p "$RUNNER_TEMP/stage.zip" "$f" >"out/ci/$f"
+            test -s "out/ci/$f"
+          done
+          [[ "$(cat out/ci/COMMIT)" = "$GITHUB_SHA" ]]
+          git archive --format=tar.gz --prefix="op-forge-$version/" -o "out/ci/OP-Forge-v$version-source.tar.gz" HEAD
+          for z in out/ci/*.zip; do unzip -tq "$z"; done
+          clang -std=c11 -O2 -DTEST_PLAYER native/windows.c -o "$RUNNER_TEMP/replay" -lm
+          for exe in out/ci/*.exe; do "$RUNNER_TEMP/replay" "$exe"; done
       - name: Set up stable Rust and verified Zig 0.15.2
+        if: inputs.asset_id == ''
         run: |
           set -euo pipefail
           test "$(uname -m)" = arm64
@@ -63,6 +96,7 @@ jobs:
           tar -xf zig.tar.xz
           echo "FORGE_ZIG=$RUNNER_TEMP/zig-aarch64-macos-0.15.2/zig" >> "$GITHUB_ENV"
       - name: Compile, sign locally and test the app and exports
+        if: inputs.asset_id == ''
         run: scripts/ci-macos.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -107,6 +141,7 @@ jobs:
       - name: Validate mini program structure and run browser tests
         run: |
           set -euo pipefail
+          mkdir -p expanded
           for z in bundles/Orbital*.zip; do unzip -q "$z" -d "expanded/$(basename "$z" .zip)"; done
           node scripts/check-portable.cjs expanded
           npm install --ignore-scripts --no-audit --no-fund --prefix "$RUNNER_TEMP/qa" playwright-core@1.65.2

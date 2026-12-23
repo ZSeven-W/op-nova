@@ -47,3 +47,5 @@ python3 scripts/check-wechat.py out/expanded
 [CI](../.github/workflows/ci.yml) 在 main 推送、PR、版本标签和手动运行时检查代码和模板，用 Mac 构建编辑器、两种战斗关卡和素材浏览器。在 Windows 上启动各个 EXE 执行内置回放，在 Linux 上使用 Chrome 离线试玩并检查微信工程结构及页面逻辑。虚拟 Mac 缺少图形适配器时不运行依赖 Metal 的三项截图测试，请在本机运行完整的 `cargo test --release --locked`。
 
 [发布工作流](../.github/workflows/release.yml) 只接收同一仓库已通过 CI 的构建。发布新版本时更新 Cargo.toml 和锁文件，在对应提交创建 vX.Y.Z 标签。需要重新打包已发布版本时，从 main 手动运行 Publish tested release，输入当前 main 的成功 CI 运行编号和版本标签。发布工作流会核对提交、包版本及 SHA-256，只上传编辑器、2D 和 3D 游戏样例、匹配构建的源码和校验文件。它不修改 Git 标签，不上传微信后台或应用商店。
+
+若 GitHub 托管 Mac 长时间排队，维护者可从干净的 main 检出运行 `scripts/ci-macos.sh`，然后运行 `scripts/stage-tested-builds.sh`。脚本把测试包暂存为未发布的 GitHub 草稿，再启动校验流程。该流程比对提交和 SHA-256，使用 Linux 复核归档、场景及回放，在 Windows 启动全部 EXE，在 Chrome 测试 Web 版。只有这些步骤全部通过，才可在当前 main 选择对应运行编号重新打包。完成后可删除临时的 CI 输入草稿。
