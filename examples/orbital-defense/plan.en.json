@@ -1,0 +1,30 @@
+{
+  "source": "Orbital Defense is a turn-based space defense game. Pilot the Explorer to protect an orbital station. Read the enemy’s next move, then fire, block or spend energy on a powerful attack. Defeat three waves in 18 turns.\n",
+  "dimension": "3D",
+  "plan": {
+    "title": "Orbital Defense",
+    "pitch": "Read the next attack, build energy and defend the station for three waves in 18 turns.",
+    "tasks": [
+      {
+        "kind": "image",
+        "name": "Orbital station",
+        "brief": "Draw a space station deck above a blue planet. Light the left platform in cyan and the right in magenta. Leave the middle open. No text or characters."
+      },
+      {
+        "kind": "model",
+        "name": "Explorer",
+        "brief": "Build a spherical probe with white and orange armor, a cyan optical lens at its center and one thruster on each side."
+      },
+      {
+        "kind": "model",
+        "name": "Crimson Guard",
+        "brief": "Build an orbital guard with red armor and a magenta lens. Give it a silhouette distinct from the Explorer."
+      },
+      {
+        "kind": "battle",
+        "name": "Three waves",
+        "brief": "Defeat the Sentinel, Jammer and Crimson Flagship in 18 turns. Build energy with Pulse Shot and Shield, then finish enemies with Overload."
+      }
+    ]
+  }
+}

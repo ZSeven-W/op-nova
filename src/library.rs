@@ -1,3 +1,4 @@
+use crate::i18n::tr;
 use crate::samples;
 use anyhow::{Context, Result, bail, ensure};
 use op_editor_core::model3d::{Model3d, PREFIX, Part};
@@ -58,14 +59,15 @@ pub fn read_op(bytes: &[u8]) -> Result<Model3d> {
         })
     }
     let root: Value = serde_json::from_slice(bytes)?;
-    Model3d::parse(find(&root).context("没有 OP Studio 3D 图层")?).map_err(anyhow::Error::msg)
+    Model3d::parse(find(&root).context(tr("没有 OP Studio 3D 图层", "No OP Studio 3D layer"))?)
+        .map_err(anyhow::Error::msg)
 }
 pub fn change_part(m: &mut Model3d, part: &str, patch: &Value) -> Result<()> {
-    let index = m.parts.iter().position(|p| p.id == part).context("找不到部件")?;
+    let index = m.parts.iter().position(|p| p.id == part).context(tr("找不到部件", "Part not found"))?;
     let old = &m.parts[index];
-    ensure!(!old.locked, "部件已锁定");
+    ensure!(!old.locked, tr("部件已锁定", "Part locked"));
     let mut v = serde_json::to_value(old)?;
-    for (k, x) in patch.as_object().context("需要 JSON 对象")? {
+    for (k, x) in patch.as_object().context(tr("需要 JSON 对象", "Expected a JSON object"))? {
         ensure!(
             matches!(
                 k.as_str(),
@@ -79,7 +81,7 @@ pub fn change_part(m: &mut Model3d, part: &str, patch: &Value) -> Result<()> {
                     | "clearcoat"
                     | "opacity"
             ),
-            "未知属性 {k}"
+            tr_format!("未知属性 {k}", "Unknown property: {k}")
         );
         v[k] = x.clone()
     }
@@ -87,7 +89,10 @@ pub fn change_part(m: &mut Model3d, part: &str, patch: &Value) -> Result<()> {
     test.parts[index] = serde_json::from_value::<Part>(v)?;
     test.active = index;
     test.validate().map_err(anyhow::Error::msg)?;
-    ensure!(test.parts.iter().any(|p| !p.hidden && p.opacity > 0.), "请保留可见部件");
+    ensure!(
+        test.parts.iter().any(|p| !p.hidden && p.opacity > 0.),
+        tr("请保留可见部件", "Keep at least one part visible")
+    );
     *m = test;
     Ok(())
 }
@@ -97,7 +102,7 @@ pub fn check(file: &str) -> Result<()> {
             && !file.contains(['/', '\\', '\0'])
             && !file.trim().is_empty()
             && file.len() < 215,
-        "无效文件名"
+        tr("无效文件名", "Invalid filename")
     );
     Ok(())
 }
@@ -114,7 +119,7 @@ pub(crate) fn validate_image(data: &[u8]) -> Result<&'static str> {
         image::ImageFormat::Png => "png",
         image::ImageFormat::Jpeg => "jpg",
         image::ImageFormat::WebP => "webp",
-        _ => bail!("仅支持 PNG / JPEG / WebP"),
+        _ => bail!(tr("仅支持 PNG / JPEG / WebP", "Use PNG, JPEG or WebP")),
     };
     jian_ui::scene3d::decode_texture(data).map_err(anyhow::Error::msg)?;
     Ok(ext)
@@ -130,15 +135,21 @@ impl Library {
         if !lib.0.join(".forge").exists() {
             if seed && lib.list()?.is_empty() {
                 for (name, model) in [
-                    ("01-探索者 EX-07", samples::probe()),
-                    ("03-光学相机", samples::camera()),
-                    ("04-量子能芯", samples::reactor()),
-                    ("06-轨道中继站", samples::satellite()),
+                    (tr("01-探索者 EX-07", "01-Explorer EX-07"), samples::probe()),
+                    (tr("03-光学相机", "03-Camera"), samples::camera()),
+                    (tr("04-量子能芯", "04-Quantum Core"), samples::reactor()),
+                    (tr("06-轨道中继站", "06-Orbital Relay"), samples::satellite()),
                 ] {
                     atomic(&lib.0.join(format!("{name}.op")), &doc(&model, name)?)?;
                 }
-                atomic(&lib.0.join("02-高山观测站.png"), include_bytes!("../assets/alpine.png"))?;
-                atomic(&lib.0.join("05-云海晨光.png"), include_bytes!("../assets/clouds.png"))?;
+                atomic(
+                    &lib.0.join(tr("02-高山观测站.png", "02-Alpine Station.png")),
+                    include_bytes!("../assets/alpine.png"),
+                )?;
+                atomic(
+                    &lib.0.join(tr("05-云海晨光.png", "05-Cloud Sunrise.png")),
+                    include_bytes!("../assets/clouds.png"),
+                )?;
             }
             fs::create_dir_all(lib.0.join(".forge"))?;
         }
@@ -158,7 +169,7 @@ impl Library {
         let path = self.0.join(file);
         ensure!(
             path.is_file() && !path.is_symlink() && path.metadata()?.len() <= 64 * 1024 * 1024,
-            "文件不存在或超过 64 MiB"
+            tr("文件不存在或超过 64 MiB", "File missing or larger than 64 MiB")
         );
         Ok(path)
     }
@@ -208,9 +219,13 @@ impl Library {
         self.add(name, "op", &doc(m, name)?)
     }
     pub fn import(&self, path: &Path, name: Option<&str>) -> Result<String> {
-        ensure!(path.is_file() && path.metadata()?.len() <= 64 * 1024 * 1024, "请选择 64 MiB 以内的文件");
+        ensure!(
+            path.is_file() && path.metadata()?.len() <= 64 * 1024 * 1024,
+            tr("请选择 64 MiB 以内的文件", "Choose a file up to 64 MiB")
+        );
         let bytes = fs::read(path)?;
-        let n = name.or_else(|| path.file_stem()?.to_str()).context("没有素材名")?;
+        let n =
+            name.or_else(|| path.file_stem()?.to_str()).context(tr("没有素材名", "Missing asset name"))?;
         match path.extension().and_then(|v| v.to_str()).unwrap_or("").to_lowercase().as_str() {
             "op" => self.add_model(n, &read_op(&bytes)?),
             ext @ ("glb" | "gltf") => {
@@ -227,7 +242,10 @@ impl Library {
         let _lock = self.lock()?;
         let path = self.path(file)?;
         let bytes = fs::read(&path)?;
-        ensure!(&read_op(&bytes)? == old, "外部已更新，请重新选择素材");
+        ensure!(
+            &read_op(&bytes)? == old,
+            tr("外部已更新，请重新选择素材", "Asset changed on disk. Select it again.")
+        );
         let mut root: Value = serde_json::from_slice(&bytes)?;
         fn update(v: &mut Value, raw: &str) -> bool {
             if v.get("explain").and_then(Value::as_str).is_some_and(|s| s.starts_with(PREFIX)) {
@@ -244,7 +262,10 @@ impl Library {
             }
             false
         }
-        ensure!(update(&mut root, &m.encode().map_err(anyhow::Error::msg)?), "无模型节点");
+        ensure!(
+            update(&mut root, &m.encode().map_err(anyhow::Error::msg)?),
+            tr("无模型节点", "No model node")
+        );
         atomic(&self.0.join(".forge").join(format!("{}-{file}", stamp())), &bytes)?;
         atomic(&path, &serde_json::to_vec_pretty(&root)?)
     }

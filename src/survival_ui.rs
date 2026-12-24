@@ -1,6 +1,6 @@
 //! Native Jian UI playfield and HUD. Only the star field and spacecraft use images.
 use super::*;
-use crate::survival::{Arena, EXPLAIN, FIELD, NAMES, TINT, unit};
+use crate::survival::{Arena, FIELD, TINT, perk_description, perk_name, unit};
 use jian_ui::Point2D as V;
 use jian_ui::{LayoutId, Painter};
 use std::f32::consts::{PI, TAU};
@@ -289,12 +289,22 @@ impl Element for CardArt {
 
 fn metric(id: usize, n: u32) -> String {
     match id {
-        0 => format!("每轮弹数    {}   →   {}", 1 + 2 * n, 3 + 2 * n),
-        1 => format!("环绕飞刃    {}   →   {}", 2 * n, 2 + 2 * n),
-        2 => format!("最大目标    {}   →   {}", if n == 0 { 0 } else { 2 + n * 2 }, 4 + 2 * n),
-        3 => format!("吸附半径    {}   →   {}", 193 + 100 * n, 293 + 100 * n),
-        4 => format!("单发伤害    {}   →   {}", 11 + 4 * n, 15 + 4 * n),
-        _ => format!("单次减伤    {}   →   {}", 2 * n, 2 * n + 2),
+        0 => tr_format!("每轮弹数    {}   →   {}", "Shots per volley    {}   →   {}", 1 + 2 * n, 3 + 2 * n),
+        1 => tr_format!("环绕飞刃    {}   →   {}", "Blades    {}   →   {}", 2 * n, 2 + 2 * n),
+        2 => tr_format!(
+            "最大目标    {}   →   {}",
+            "Targets    {}   →   {}",
+            if n == 0 { 0 } else { 2 + n * 2 },
+            4 + 2 * n
+        ),
+        3 => tr_format!(
+            "吸附半径    {}   →   {}",
+            "Pickup radius    {}   →   {}",
+            193 + 100 * n,
+            293 + 100 * n
+        ),
+        4 => tr_format!("单发伤害    {}   →   {}", "Damage    {}   →   {}", 11 + 4 * n, 15 + 4 * n),
+        _ => tr_format!("单次减伤    {}   →   {}", "Armor    {}   →   {}", 2 * n, 2 * n + 2),
     }
 }
 fn strip(width: f32, ratio: f32, col: u32) -> Div {
@@ -326,12 +336,13 @@ impl Nova {
             .flex_col()
             .w(256.)
             .gap(6.)
-            .child(row().w(256.).justify_between().child(txt("星潮突围", 20., INK, 770)).child(txt(
-                format!("{}   /   100", g.hp),
-                15.,
-                INK,
-                660,
-            )))
+            .child(
+                row()
+                    .w(256.)
+                    .justify_between()
+                    .child(txt(tr("星潮突围", "Star Surge"), 20., INK, 770))
+                    .child(txt(format!("{}   /   100", g.hp), 15., INK, 660)),
+            )
             .child(strip(256., g.hp as f32 * 0.01, if g.hp < 36 { RED } else { LIME }))
             .child(row().gap(10.).child(txt(format!("LV. {:02}", g.level), 13., AQUA, 740)).child(strip(
                 202.,
@@ -345,12 +356,11 @@ impl Nova {
                 .w(342.)
                 .gap(9.)
                 .child(
-                    row().w(342.).justify_between().child(txt("赤曜母舰", 19., 0xff9172, 740)).child(txt(
-                        format!("{:.0}%", boss.hp / 8.1),
-                        15.,
-                        INK,
-                        620,
-                    )),
+                    row()
+                        .w(342.)
+                        .justify_between()
+                        .child(txt(tr("赤曜母舰", "Crimson Flagship"), 19., 0xff9172, 740))
+                        .child(txt(format!("{:.0}%", boss.hp / 8.1), 15., INK, 620)),
                 )
                 .child(strip(342., boss.hp / 810., RED))
         } else {
@@ -361,14 +371,27 @@ impl Nova {
                 .w(342.)
                 .gap(2.)
                 .child(txt(format!("{:02}:{:02}", secs / 60, secs % 60), 30., INK, 760))
-                .child(txt(if g.ended == 1 { "航道已清空" } else { "首领抵达" }, 13., 0xbfc9e2, 560))
+                .child(txt(
+                    if g.ended == 1 {
+                        tr("航道已清空", "Route clear")
+                    } else {
+                        tr("首领抵达", "Boss arrival")
+                    },
+                    13.,
+                    0xbfc9e2,
+                    560,
+                ))
         };
         d = d.child(pos(w * 0.5 - 171., 18., 342., 73.).child(timer));
         let toolbar = row()
             .gap(8.)
             .child(action(
                 chip(104., 34., 0x182838).child(ico("M8 5l11 7L8 19z", 16., AQUA)).child(txt(
-                    if g.auto && g.ended == 0 { "手动接管" } else { "演示 F8" },
+                    if g.auto && g.ended == 0 {
+                        tr("手动接管", "Take over")
+                    } else {
+                        tr("演示 F8", "Demo F8")
+                    },
                     13.,
                     AQUA,
                     620,
@@ -397,7 +420,7 @@ impl Nova {
             d = d.child(pos(w - 217., 22., 201., 38.).child(toolbar));
         }
         d = d.child(pos(w - 222., 70., 193., 31.).justify_end().child(txt(
-            format!("击破   {:03}", g.kills),
+            tr_format!("击破   {:03}", "Kills   {:03}", g.kills),
             15.,
             INK,
             640,
@@ -409,7 +432,7 @@ impl Nova {
                     .items_center()
                     .gap(10.)
                     .child(txt(format!("×{}", g.combo), 36., GOLD, 830))
-                    .child(txt("连击", 16., GOLD, 720)),
+                    .child(txt(tr("连击", "Combo"), 16., GOLD, 720)),
             );
         }
         let mut loadout = row().h(58.).gap(8.);
@@ -432,12 +455,18 @@ impl Nova {
             .gap(7.)
             .flex_col()
             .justify_center()
-            .child(row().justify_between().w(169.).child(txt("相位冲刺", 15., INK, 660)).child(txt(
-                if g.recharge > 0. { format!("{:.1}s", g.recharge) } else { "SPACE".into() },
-                13.,
-                AQUA,
-                710,
-            )))
+            .child(
+                row()
+                    .justify_between()
+                    .w(169.)
+                    .child(txt(tr("相位冲刺", "Phase dash"), 15., INK, 660))
+                    .child(txt(
+                        if g.recharge > 0. { format!("{:.1}s", g.recharge) } else { "SPACE".into() },
+                        13.,
+                        AQUA,
+                        710,
+                    )),
+            )
             .child(strip(169., 1. - g.recharge / 2.25, AQUA));
         d = d.child(pos(w - 196., h - 73., 169., 46.).child(action(boost, v, "boost", |s| {
             let g = s.arena.as_mut().unwrap();
@@ -449,13 +478,16 @@ impl Nova {
             d = d.child(pos(w * 0.5 - 158., 100., 316., 40.).child(pill(
                 316.,
                 &g.message,
-                if g.message.starts_with("警报") { RED } else { AQUA },
+                if g.message.starts_with(tr("警报", "Alert")) { RED } else { AQUA },
             )));
         }
         if g.now < 4. && !g.auto {
             d = d.child(pos(w * 0.5 - 205., h - 114., 410., 38.).child(pill(
                 410.,
-                "WASD / 方向键 移动    ·    自动开火    ·    P 暂停",
+                tr(
+                    "WASD / 方向键 移动    ·    自动开火    ·    P 暂停",
+                    "WASD / Arrows to move    ·    Auto-fire    ·    P to pause",
+                ),
                 INK,
             )));
         }
@@ -464,12 +496,20 @@ impl Nova {
         }
         if g.editing {
             let mut panel = glass(div().flex_col().w(430.).p(26.).gap(18.), 0.98)
-                .child(txt("OP Nova     /     星潮突围", 21., INK, 710))
-                .child(txt("保存参数后可重开，或导出本机独立游戏。", 13., MUTED, 500));
+                .child(txt(tr("OP Nova     /     星潮突围", "OP Nova     /     Star Surge"), 21., INK, 710))
+                .child(txt(
+                    tr(
+                        "保存参数后可重开，或导出本机独立游戏。",
+                        "Save to restart or export a standalone desktop game.",
+                    ),
+                    13.,
+                    MUTED,
+                    500,
+                ));
             for (i, title, value) in [
-                (0, "飞行速度", format!("{:.0}", g.cfg.speed)),
-                (1, "敌群密度", format!("{:.1} ×", g.cfg.density)),
-                (2, "首领出现", format!("{:.0} 秒", g.cfg.boss_after)),
+                (0, tr("飞行速度", "Flight speed"), format!("{:.0}", g.cfg.speed)),
+                (1, tr("敌群密度", "Enemy density"), format!("{:.1} ×", g.cfg.density)),
+                (2, tr("首领出现", "Boss arrival"), tr_format!("{:.0} 秒", "{:.0} s", g.cfg.boss_after)),
             ] {
                 let mut line = row().w(378.).justify_between().child(txt(title, 15., INK, 580));
                 let mut opts = row();
@@ -498,7 +538,12 @@ impl Nova {
                 panel = panel.child(line);
             }
             panel = panel.child(action(
-                chip(378., 44., PRIMARY).child(txt("保存并重新开始", 15., INK, 650)),
+                chip(378., 44., PRIMARY).child(txt(
+                    tr("保存并重新开始", "Save and restart"),
+                    15.,
+                    INK,
+                    650,
+                )),
                 v,
                 "survival-apply",
                 |s| {
@@ -513,7 +558,7 @@ impl Nova {
             ));
             panel = panel.child(action(
                 chip(378., 40., ACTIVE).child(ico(EXPORT, 16., AQUA)).child(txt(
-                    "打包本机游戏",
+                    tr("打包本机游戏", "Build desktop game"),
                     14.,
                     INK,
                     620,
@@ -525,8 +570,10 @@ impl Nova {
                         .and_then(crate::platform::reveal);
                     let g = s.arena.as_mut().unwrap();
                     g.message = match result {
-                        Ok(()) => "打包完成，已打开所在目录".into(),
-                        Err(e) => format!("打包失败 · {e}"),
+                        Ok(()) => {
+                            tr("打包完成，已打开所在目录", "Build complete. Output folder opened.").into()
+                        }
+                        Err(e) => tr_format!("打包失败 · {e}", "Build failed · {e}"),
                     };
                     g.flash = 3.;
                     g.editing = false;
@@ -537,22 +584,32 @@ impl Nova {
         }
         if g.paused || g.ended != 0 {
             let title = match g.ended {
-                1 => "突围成功",
-                -1 => "舰体损毁",
-                _ => "已暂停",
+                1 => tr("突围成功", "Breakthrough"),
+                -1 => tr("舰体损毁", "Ship destroyed"),
+                _ => tr("已暂停", "Paused"),
             };
             let panel =
                 glass(div().w(370.).h(204.).flex_col().items_center().justify_center().gap(19.), 0.98)
                     .child(txt(title, 30., if g.ended < 0 { RED } else { AQUA }, 750))
                     .child(txt(
-                        format!("生存 {:.1} 秒   /   击破 {}   /   LV. {}", g.now, g.kills, g.level),
+                        tr_format!(
+                            "生存 {:.1} 秒   /   击破 {}   /   LV. {}",
+                            "{:.1} s survived   /   {} kills   /   LV. {}",
+                            g.now,
+                            g.kills,
+                            g.level
+                        ),
                         15.,
                         INK,
                         600,
                     ))
                     .child(action(
                         chip(180., 42., PRIMARY).child(txt(
-                            if g.ended == 0 { "继续" } else { "再来一局    R" },
+                            if g.ended == 0 {
+                                tr("继续", "Resume")
+                            } else {
+                                tr("再来一局    R", "Retry    R")
+                            },
                             15.,
                             INK,
                             640,
@@ -583,7 +640,7 @@ impl Nova {
                     .justify_center()
                     .items_center()
                     .gap(14.)
-                    .child(txt("战机升级", 32., INK, 800))
+                    .child(txt(tr("战机升级", "Upgrade your ship"), 32., INK, 800))
                     .child(chip(85., 30., 0x163e57).rounded(15.).child(txt(
                         format!("LV. {:02}", g.level),
                         15.,
@@ -618,10 +675,10 @@ impl Nova {
                         pos(21., art_h - 14., width - 42., 39.)
                             .items_center()
                             .justify_between()
-                            .child(txt(NAMES[id], 23., INK, 770))
+                            .child(txt(perk_name(id), 23., INK, 770))
                             .child(txt(
                                 if level == 0 {
-                                    "新技能".to_string()
+                                    tr("新技能", "New skill").to_string()
                                 } else {
                                     format!("Lv. {} → {}", level, level + 1)
                                 },
@@ -631,7 +688,7 @@ impl Nova {
                             )),
                     )
                     .child(pos(21., art_h + 33., width - 42., 28.).child(txt(
-                        EXPLAIN[id],
+                        perk_description(id),
                         15.,
                         0xbcc7df,
                         530,
@@ -664,7 +721,10 @@ impl Nova {
                 );
             }
             d = d.child(pos(w * 0.5 - 226., y + card_h + 69., 452., 35.).justify_center().child(txt(
-                "选择一项强化    ·    点击卡片或按 1 / 2 / 3",
+                tr(
+                    "选择一项强化    ·    点击卡片或按 1 / 2 / 3",
+                    "Choose an upgrade    ·    Click a card or press 1 / 2 / 3",
+                ),
                 15.,
                 0xd1ddf5,
                 550,

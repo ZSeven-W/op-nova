@@ -1,4 +1,5 @@
 //! Native Win32 and Linux offline players. All appended resources are data, never executable code.
+use crate::i18n::tr;
 use crate::portable::{Content, Scene};
 use anyhow::{Context, Result, ensure};
 use std::{
@@ -19,11 +20,10 @@ fn string(out: &mut impl Write, s: &str) -> Result<()> {
 
 fn resources() -> Result<PathBuf> {
     let exe = std::env::current_exe()?;
-    Ok(exe.parent().context("缺少播放器目录")?.join(if cfg!(target_os = "macos") {
-        "../Resources"
-    } else {
-        "Resources"
-    }))
+    Ok(exe
+        .parent()
+        .context(tr("缺少播放器目录", "Player directory missing"))?
+        .join(if cfg!(target_os = "macos") { "../Resources" } else { "Resources" }))
 }
 fn player(dir: &Path) -> Result<Vec<u8>> {
     let exe = resources()?.join("NovaPlayer.exe");
@@ -54,27 +54,36 @@ fn player(dir: &Path) -> Result<Vec<u8>> {
             "-lmsimg32",
         ])
         .output()
-        .context("请使用含播放器的完整安装包，或安装 Zig 0.15.2")?;
+        .context(tr(
+            "请使用含播放器的完整安装包，或安装 Zig 0.15.2",
+            "Use the full bundle with players or install Zig 0.15.2",
+        ))?;
     fs::write(dir.join("build.log"), result.stderr)?;
     ensure!(
         result.status.success(),
-        "Windows 导出需要 Zig 0.15.2，查看 {}",
-        dir.join("build.log").display()
+        tr_format!(
+            "Windows 导出需要 Zig 0.15.2，查看 {}",
+            "Windows export needs Zig 0.15.2. See {}",
+            dir.join("build.log").display()
+        )
     );
     Ok(fs::read(dir.join("base.exe"))?)
 }
 pub fn build(scene: &Scene, dir: &Path, linux: bool) -> Result<PathBuf> {
     let player = if linux {
         let base = resources()?.join("NovaPlayer-linux-x64");
-        let bytes = fs::read(&base).context("缺少 Linux 播放器，请使用包含 Resources 的完整编辑器包")?;
+        let bytes = fs::read(&base).context(tr(
+            "缺少 Linux 播放器，请使用包含 Resources 的完整编辑器包",
+            "Linux player missing. Use the full bundle with Resources.",
+        ))?;
         ensure!(
             bytes.starts_with(b"\x7fELF") && bytes.get(4) == Some(&2) && bytes.get(18) == Some(&62),
-            "无效的 Linux x64 播放器"
+            tr("无效的 Linux x64 播放器", "Invalid Linux x64 player")
         );
         bytes
     } else {
         let bytes = player(dir)?;
-        ensure!(bytes.starts_with(b"MZ"), "无效的 Win32 播放器");
+        ensure!(bytes.starts_with(b"MZ"), tr("无效的 Win32 播放器", "Invalid Win32 player"));
         bytes
     };
     let dest = dir.join(if linux { "Linux.zip" } else { "Game.exe" });
@@ -120,7 +129,9 @@ pub fn build(scene: &Scene, dir: &Path, linux: bool) -> Result<PathBuf> {
         match item {
             Content::Picture(bytes) => {
                 put(&mut out, 0)?;
-                let image = image::load_from_memory(bytes).context("解码 Windows 图片")?.into_rgba8();
+                let image = image::load_from_memory(bytes)
+                    .context(tr("解码 Windows 图片", "Decoding image for Windows"))?
+                    .into_rgba8();
                 put(&mut out, image.width() as i32)?;
                 put(&mut out, image.height() as i32)?;
                 let mut pixels = image.into_raw();

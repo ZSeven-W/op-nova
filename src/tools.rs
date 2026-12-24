@@ -1,3 +1,4 @@
+use crate::i18n::tr;
 use crate::library::{Library, atomic, home, stamp};
 use anyhow::{Context, Result, bail, ensure};
 use op_editor_core::model3d::Model3d;
@@ -56,7 +57,7 @@ pub fn extras() -> Result<Vec<Tool>> {
     if !path.exists() {
         atomic(&path, b"[]\n")?
     }
-    Ok(serde_json::from_slice(&fs::read(path)?).context("tools.json 格式无效")?)
+    Ok(serde_json::from_slice(&fs::read(path)?).context(tr("tools.json 格式无效", "Invalid tools.json"))?)
 }
 pub fn providers(k: usize) -> Vec<String> {
     let mut names = if k == 1 {
@@ -170,14 +171,14 @@ pub fn copy(s: &str) -> Result<()> {
     };
     let mut child = cmd.stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn()?;
     child.stdin.take().unwrap().write_all(s.as_bytes())?;
-    ensure!(child.wait()?.success(), "复制失败");
+    ensure!(child.wait()?.success(), tr("复制失败", "Copy failed"));
     Ok(())
 }
 #[cfg(target_os = "macos")]
 pub fn copy(s: &str) -> Result<()> {
     let mut c = Command::new("/usr/bin/pbcopy").env("LC_CTYPE", "UTF-8").stdin(Stdio::piped()).spawn()?;
     c.stdin.take().unwrap().write_all(s.as_bytes())?;
-    ensure!(c.wait()?.success(), "复制失败");
+    ensure!(c.wait()?.success(), tr("复制失败", "Copy failed"));
     Ok(())
 }
 pub fn open_flow(prompt: &str) -> Result<()> {
@@ -188,7 +189,7 @@ pub fn open_flow(prompt: &str) -> Result<()> {
 fn rpc<R: BufRead>(out: &mut R, id: u32) -> Result<Value> {
     loop {
         let mut s = String::new();
-        ensure!(out.read_line(&mut s)? > 0, "MCP 意外断开");
+        ensure!(out.read_line(&mut s)? > 0, tr("MCP 意外断开", "MCP disconnected unexpectedly"));
         let msg: Value = serde_json::from_str(&s)?;
         if msg["id"] == id {
             ensure!(msg.get("error").is_none(), "MCP {}", msg["error"]);
@@ -221,11 +222,14 @@ pub fn invoke(
         use std::os::unix::process::CommandExt;
         cmd.process_group(0);
     }
-    let mut child = cmd.spawn().context("无法启动工具，请检查安装位置")?;
+    let mut child = cmd.spawn().context(tr(
+        "无法启动工具，请检查安装位置",
+        "Could not start tool. Check the installation path.",
+    ))?;
     let mut stdin = child.stdin.take().unwrap();
     let mut stdout = BufReader::new(child.stdout.take().unwrap());
     let (tx, rx) = mpsc::channel();
-    thread::spawn(move || {
+    thread::spawn(crate::i18n::inherit(move || {
         let work = move || -> Result<String> {
             if let Some((model, probe)) = acp {
                 return crate::acp::exchange(stdin, stdout, &cwd, &model, &input, probe);
@@ -248,7 +252,10 @@ pub fn invoke(
                 if let Some(data) = result.get("structuredContent") {
                     return Ok(data.to_string());
                 }
-                return Ok(result["content"][0]["text"].as_str().context("没有返回文本")?.into());
+                return Ok(result["content"][0]["text"]
+                    .as_str()
+                    .context(tr("没有返回文本", "No text returned"))?
+                    .into());
             }
             stdin.write_all(input.as_bytes())?;
             drop(stdin);
@@ -257,7 +264,7 @@ pub fn invoke(
             Ok(content)
         };
         let _ = tx.send(work());
-    });
+    }));
     let response = rx.recv_timeout(Duration::from_secs(if probe { 24 } else { 300 }));
     let mut ok = false;
     if response.is_ok() {
@@ -277,18 +284,17 @@ pub fn invoke(
         let _ = child.kill();
         let _ = child.wait();
     }
-    let reply = response.context("生成超时")??;
+    let reply = response.context(tr("生成超时", "Generation timed out"))??;
     ensure!(
         ok || (streaming && !reply.trim().is_empty()),
-        "工具执行失败，查看 {}",
-        dir.join("run.log").display()
+        tr_format!("工具执行失败，查看 {}", "Tool failed. See {}", dir.join("run.log").display())
     );
     Ok(reply)
 }
 pub fn parse_json(s: &str) -> Result<Value> {
-    let a = s.find('{').context("没有收到 JSON")?;
-    let b = s.rfind('}').context("JSON 不完整")?;
-    ensure!(a <= b, "JSON 无效");
+    let a = s.find('{').context(tr("没有收到 JSON", "No JSON received"))?;
+    let b = s.rfind('}').context(tr("JSON 不完整", "Incomplete JSON"))?;
+    ensure!(a <= b, tr("JSON 无效", "Invalid JSON"));
     Ok(serde_json::from_str(&s[a..=b])?)
 }
 pub enum Product {
@@ -313,29 +319,40 @@ pub fn execute(
     let provider = &target.provider;
     let model = &target.model;
     if provider == "Google Flow" {
-        bail!("Google Flow 使用网页工作流，请在桌面打开并拖回图片")
+        bail!(tr(
+            "Google Flow 使用网页工作流，请在桌面打开并拖回图片",
+            "Open Google Flow on the web and drag the image back into the editor"
+        ))
     }
     let folder = support().join("Runs").join(stamp().to_string());
     fs::create_dir_all(&folder)?;
     let mut brief = match k {
-        0 if planning => crate::design::prompt(&format!(
+        0 if planning => crate::design::prompt(&tr_format!(
             "{}。{prompt}",
+            "{}. {prompt}",
             if crate::design::flat(lib) {
-                "2D 游戏。角色使用透明背景精灵，全部美术任务用 image 类型，不要生成 model 类型"
+                tr(
+                    "2D 游戏。角色使用透明背景精灵，全部美术任务用 image 类型，不要生成 model 类型",
+                    "2D game. Use transparent sprites for characters. Use image for all artwork and never request model tasks",
+                )
             } else {
-                "3D 游戏"
+                tr("3D 游戏", "3D game")
             }
         )),
-        3 => crate::battle::brief(before.context("缺少战斗脚本")?, prompt, lib)?,
+        3 => {
+            crate::battle::brief(before.context(tr("缺少战斗脚本", "Missing battle script"))?, prompt, lib)?
+        }
 
-        0 => format!(
-            "将创意润色成简洁、具体、可执行的中文视觉设计提示词。只返回提示词，最多 180 字，不要运行工具。\n{prompt}"
+        0 => tr_format!(
+            "将创意润色成简洁、具体、可执行的中文视觉设计提示词。只返回提示词，最多 180 字，不要运行工具。\n{prompt}",
+            "Rewrite the idea as a concrete visual design prompt in English. Return only the prompt, up to 180 characters. Do not run tools.\n{prompt}"
         ),
         1 => format!(
             "Use the built-in image generation tool to produce ONE new image. Copy the generated image into the current working directory as result.png. Do not edit other files. No code drawing or substitute graphics. Creative brief: {prompt}"
         ),
         _ => format!(
-            r##"Design a 3D asset. Reply only with one JSON object, no tools, no code or Markdown. Format {{"name":"中文名称","parts":[{{"id":"body","kind":"sphere","at":[0,0,0],"size":[110,90,80],"rotate":[0,0,0],"color":"#ff9900"}}]}}. Use 1-48 uniquely named parts. Allowed kinds box, sphere, cylinder, torus, cone, capsule. +Y up, +Z toward viewer, rotation XYZ degrees, size 1..230, center model around origin with overall size 200 units. Brief: {prompt}"##
+            r##"Design a 3D asset. Reply only with one JSON object, no tools, no code or Markdown. Format {{"name":"{}","parts":[{{"id":"body","kind":"sphere","at":[0,0,0],"size":[110,90,80],"rotate":[0,0,0],"color":"#ff9900"}}]}}. Use 1-48 uniquely named parts. Allowed kinds box, sphere, cylinder, torus, cone, capsule. +Y up, +Z toward viewer, rotation XYZ degrees, size 1..230, center model around origin with overall size 200 units. Brief: {prompt}"##,
+            tr("中文名称", "English name")
         ),
     };
     let mut reference = None;
@@ -376,7 +393,10 @@ pub fn execute(
             c
         }
         "Claude Code" => {
-            ensure!(reference.is_none(), "此通道只接受文字或 OP 部件");
+            ensure!(
+                reference.is_none(),
+                tr("此通道只接受文字或 OP 部件", "This tool accepts only text or OP parts")
+            );
             let mut c = Command::new(find_bin("claude"));
             c.args(["-p", "--tools", "", "--no-session-persistence", "--output-format", "text"]);
             if !model.is_empty() {
@@ -385,7 +405,10 @@ pub fn execute(
             c
         }
         "Antigravity" => {
-            ensure!(reference.is_none(), "此通道只接受文字或 OP 部件");
+            ensure!(
+                reference.is_none(),
+                tr("此通道只接受文字或 OP 部件", "This tool accepts only text or OP parts")
+            );
             let mut c = Command::new(find_bin("agy"));
             c.args(["--mode", "plan", "--sandbox", "--print-timeout", "285s"]);
             if !model.is_empty() {
@@ -436,7 +459,7 @@ pub fn execute(
             let tool = extras()?
                 .into_iter()
                 .find(|t| t.name == *provider && t.kind == KINDS[k])
-                .context("未配置工具")?;
+                .context(tr("未配置工具", "No tool configured"))?;
             let mut c = Command::new(find_bin(&tool.command));
             c.args(tool.args);
             mcp = tool.tool;
@@ -453,8 +476,10 @@ pub fn execute(
         };
         crate::acp::call(&spec, model, &brief, false)?
     } else if provider.ends_with(" · ACP") {
-        let spec =
-            crate::acp::enabled().into_iter().find(|a| a.name == *provider).context("ACP 尚未启用")?;
+        let spec = crate::acp::enabled()
+            .into_iter()
+            .find(|a| a.name == *provider)
+            .context(tr("ACP 尚未启用", "ACP is disabled"))?;
         crate::acp::call(&spec, model, &brief, false)?
     } else {
         invoke(cmd, &folder, stdin, mcp, None)?
@@ -464,18 +489,28 @@ pub fn execute(
         for line in answer.lines() {
             if let Ok(e) = serde_json::from_str::<Value>(line) {
                 if e["type"] == "error" {
-                    bail!("OpenCode 生成失败，查看 {}", folder.display())
+                    bail!(tr_format!(
+                        "OpenCode 生成失败，查看 {}",
+                        "OpenCode failed. See {}",
+                        folder.display()
+                    ))
                 }
                 if e["type"] == "text" {
                     parts.push_str(e["part"]["text"].as_str().unwrap_or(""));
                 }
             }
         }
-        ensure!(!parts.is_empty(), "OpenCode 未返回文本，查看 {}", folder.display());
+        ensure!(
+            !parts.is_empty(),
+            tr_format!("OpenCode 未返回文本，查看 {}", "No text from OpenCode. See {}", folder.display())
+        );
         answer = parts;
     }
     if provider == "Grok Build" && answer.contains("not authenticated") {
-        bail!("Grok Build 未登录，请先在终端运行 grok 登录")
+        bail!(tr(
+            "Grok Build 未登录，请先在终端运行 grok 登录",
+            "Grok Build is not signed in. Run grok in a terminal first."
+        ))
     }
     fs::write(folder.join("reply.txt"), &answer)?;
     let trace = folder.join("run.log");
@@ -492,7 +527,10 @@ pub fn execute(
     if k == 0 {
         let s =
             parse_json(&answer).ok().and_then(|v| v["text"].as_str().map(String::from)).unwrap_or(answer);
-        ensure!(!s.trim().is_empty(), "未收到文字，请查看 {}", trace.display());
+        ensure!(
+            !s.trim().is_empty(),
+            tr_format!("未收到文字，请查看 {}", "No text received. See {}", trace.display())
+        );
         return Ok(Product::Text(s.trim().to_owned()));
     }
     if k == 1 {
@@ -500,31 +538,34 @@ pub fn execute(
             folder.join("result.png")
         } else {
             let result = parse_json(&answer)?;
-            folder.join(result["file"].as_str().context("缺少 file")?)
+            folder.join(result["file"].as_str().context(tr("缺少 file", "Missing file field"))?)
         };
         ensure!(
             path.is_file() && path.canonicalize()?.starts_with(folder.canonicalize()?),
-            "未收到图片，请查看 {}",
-            trace.display()
+            tr_format!("未收到图片，请查看 {}", "No image received. See {}", trace.display())
         );
         let data = fs::read(&path)?;
         crate::library::validate_image(&data)?;
-        Ok(Product::File(path, Some(format!("生成图-{}", stamp()))))
+        Ok(Product::File(path, Some(tr_format!("生成图-{}", "Image-{}", stamp()))))
     } else {
-        let mut v =
-            parse_json(&answer).with_context(|| format!("没有收到模型，查看 {}", trace.display()))?;
+        let mut v = parse_json(&answer).with_context(|| {
+            tr_format!("没有收到模型，查看 {}", "No model received. See {}", trace.display())
+        })?;
         if let Some(file) = v["file"].as_str() {
             let path = folder.join(file).canonicalize()?;
             ensure!(
                 path.starts_with(folder.canonicalize()?) && crate::imported::external(file),
-                "请将生成的 GLB / glTF 写入本次 output_dir"
+                tr(
+                    "请将生成的 GLB / glTF 写入本次 output_dir",
+                    "Save the GLB or glTF in the current output_dir"
+                )
             );
             crate::imported::load(&fs::read(&path)?)?;
             return Ok(Product::File(path, v["name"].as_str().map(str::to_owned)));
         }
-        let name = v["name"].as_str().unwrap_or("新模型").to_owned();
+        let name = v["name"].as_str().unwrap_or(tr("新模型", "New Model")).to_owned();
         crate::library::check(&name)?;
-        v.as_object_mut().context("模型回复应是对象")?.remove("name");
+        v.as_object_mut().context(tr("模型回复应是对象", "Expected a model object"))?.remove("name");
         let mut spec: Model3d = serde_json::from_value(v)?;
         spec.softbox = true;
         spec.validate().map_err(anyhow::Error::msg)?;

@@ -1,3 +1,4 @@
+use crate::i18n::tr;
 use crate::{
     art::{Art, Camera, c},
     studio::{Menu, Nova},
@@ -23,6 +24,7 @@ mod stage;
 #[path = "survival_ui.rs"]
 mod survival_ui;
 const SWORD: &str = "M3 3l5 1 11 11-4 4L4 8zM14 20l6-6M17 17l4 4M14 7l4-4h3v3l-4 4M8 14l-5 5M4 14l6 6";
+const GLOBE: &str = "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M2 12h20M12 2c6 6 6 14 0 20-6-6-6-14 0-20";
 const BOOK: &str = "M5 4h14v17H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM7 4v17M11 9h5M11 13h4";
 
 const BG: u32 = 0x12131d;
@@ -180,35 +182,36 @@ fn short(s: &str, n: usize) -> String {
 }
 impl Nova {
     fn bar(&self, v: &Entity<Self>, w: f32) -> Div {
-        let folder = self.lib.0.file_name().unwrap_or_default().to_string_lossy();
+        let folder = if self.default_project {
+            tr("设计实验室", "Design Lab").into()
+        } else {
+            self.lib.0.file_name().unwrap_or_default().to_string_lossy()
+        };
+        let compact = w < 1190. && self.title_inset > 0.;
         let heading = row()
-            .gap(10.)
+            .gap(if compact { 6. } else { 10. })
             .child(crate::art::Brand)
             .child(txt("OP Nova", 20., INK, 720))
-            .child(ico("M16 3L8 21", 16., 0x595d74))
+            .when(!compact, |d| d.child(ico("M16 3L8 21", 16., 0x595d74)))
             .child(menu(
                 subtle(
                     row()
                         .h(34.)
-                        .px(10.)
+                        .px(if compact { 5. } else { 10. })
                         .gap(8.)
                         .when(self.menu == Some(Menu::Project), |d| d.bg(c(FIELD)))
                         .child(ico(FOLDER, 16., 0xc2c6da))
-                        .child(txt(
-                            short(
-                                &folder,
-                                if w < 1190. {
-                                    5
+                        .child(
+                            div()
+                                .max_w(if compact {
+                                    85.
                                 } else if w < 1320. {
-                                    8
+                                    112.
                                 } else {
-                                    12
-                                },
-                            ),
-                            13.,
-                            0xd7daeb,
-                            550,
-                        ))
+                                    156.
+                                })
+                                .child(txt(&*folder, 13., 0xd7daeb, 550)),
+                        )
                         .child(ico(DOWN, 12., MUTED)),
                 ),
                 v,
@@ -216,8 +219,12 @@ impl Nova {
                 Menu::Project,
             ));
         let mut mode = row().gap(3.).h(39.).p(3.).border_1().border_color(c(LINE)).bg(c(BG)).rounded(11.);
-        for (i, d, n) in [(0, BOOK, "游戏设计"), (1, PHOTO, "图片"), (2, CUBE, "3D"), (3, SWORD, "战斗")]
-        {
+        for (i, d, n) in [
+            (0, BOOK, tr("游戏设计", "Design")),
+            (1, PHOTO, tr("图片", "Art")),
+            (2, CUBE, "3D"),
+            (3, SWORD, tr("战斗", "Battle")),
+        ] {
             mode = mode.child(action(
                 row()
                     .w(if i == 0 { 100. } else { 72. })
@@ -248,7 +255,12 @@ impl Nova {
                 |s| s.history(true),
             ))
             .child(action(
-                chip(81., 34., FIELD).child(ico(EXPORT, 16., INK)).child(txt("导出", 14., INK, 650)),
+                chip(81., 34., FIELD).child(ico(EXPORT, 16., INK)).child(txt(
+                    tr("导出", "Export"),
+                    14.,
+                    INK,
+                    650,
+                )),
                 v,
                 "export",
                 |s| s.export(),
@@ -260,7 +272,7 @@ impl Nova {
                         17.,
                         INK,
                     ))
-                    .child(txt("打包应用", 13., INK, 600)),
+                    .child(txt(tr("打包应用", "Build app"), 13., INK, 600)),
                 v,
                 "package",
                 Menu::Package,
@@ -273,10 +285,21 @@ impl Nova {
                     .absolute()
                     .right(20.)
                     .gap(12.)
+                    .child(menu(
+                        subtle(row().h(34.).px(8.)).child(ico(GLOBE, 16., MUTED)).child(txt(
+                            tr("语言", "Language"),
+                            13.,
+                            INK,
+                            500,
+                        )),
+                        v,
+                        "language",
+                        Menu::Language,
+                    ))
                     .child(settings_button(v, true))
                     .child(menu(
                         subtle(row().h(34.).px(9.)).child(ico(CLI, 17., MUTED)).child(txt(
-                            "开发者工具",
+                            tr("开发者工具", "Developer tools"),
                             13.,
                             INK,
                             500,
@@ -287,7 +310,7 @@ impl Nova {
                     ))
                     .child(action(
                         chip(128., 35., PRIMARY).child(ico("M7 4l12 8-12 8z", 16., LILAC)).child(txt(
-                            "星潮突围",
+                            tr("星潮突围", "Star Surge"),
                             13.,
                             INK,
                             600,
@@ -297,7 +320,12 @@ impl Nova {
                         |s| s.start_survival(false),
                     ))
                     .child(action(
-                        chip(136., 35., FIELD).child(txt("打开现有工作台", 13., INK, 550)),
+                        chip(136., 35., FIELD).child(txt(
+                            tr("打开现有工作台", "Open workspace"),
+                            13.,
+                            INK,
+                            550,
+                        )),
                         v,
                         "workspace",
                         |s| s.mode(2),
@@ -315,7 +343,7 @@ impl Nova {
                     .child(action(ico_btn(NEXT), v, "redo", |s| s.history(true)))
                     .child(menu(
                         chip(114., 35., PRIMARY).child(ico(EXPORT, 15., INK)).child(txt(
-                            "打包应用",
+                            tr("打包应用", "Build app"),
                             13.,
                             INK,
                             600,
@@ -334,11 +362,12 @@ impl Nova {
                 .flex_row()
                 .justify_between()
                 .items_center()
-                .child(title("素材库"))
+                .child(title(tr("素材库", "Assets")))
                 .child(menu(ico_btn(PLUS), v, "add", Menu::Add)),
         );
         let mut tabs = row().absolute().left(17.).top(58.).gap(6.);
-        for (i, label) in ["全部", "图片", "模型"].iter().enumerate() {
+        for (i, label) in [tr("全部", "All"), tr("图片", "Art"), tr("模型", "Models")].iter().enumerate()
+        {
             let on = i == self.filter;
             tabs = tabs.child(action(
                 chip((w - 46.) / 3., 29., if on { ACTIVE } else { PANEL }).child(txt(
@@ -400,8 +429,12 @@ impl Nova {
             );
         }
         if files.is_empty() {
-            panel =
-                panel.child(pos(17., 124., w - 34., 48.).child(txt("点击 + 或拖入素材", 13., MUTED, 400)));
+            panel = panel.child(pos(17., 124., w - 34., 48.).child(txt(
+                tr("点击 + 或拖入素材", "Click + or drop files here"),
+                13.,
+                MUTED,
+                400,
+            )));
         }
         if pages > 1 {
             panel = panel.child(
@@ -428,7 +461,7 @@ impl Nova {
             .justify_center()
             .child(ico(CLI, 20., 0xc2afff));
         let developer = row().gap(10.).child(terminal).child(
-            v_flex().gap(3.).child(txt("开发者工具", 13., INK, 600)).child(txt(
+            v_flex().gap(3.).child(txt(tr("开发者工具", "Developer tools"), 13., INK, 600)).child(txt(
                 "CLI   /   MCP",
                 11.,
                 MUTED,
@@ -453,7 +486,7 @@ impl Nova {
                     .flex_row()
                     .items_center()
                     .justify_between()
-                    .child(title("素材属性"))
+                    .child(title(tr("素材属性", "Inspector")))
                     .child(menu(ico_btn(SLIDERS), v, "settings", Menu::Settings)),
             )
             .child(
@@ -469,14 +502,25 @@ impl Nova {
                         v_flex()
                             .w(width - 62.)
                             .gap(5.)
-                            .child(txt(entry.map_or("未选择素材", |e| e.name.as_str()), 14., INK, 600))
+                            .child(txt(
+                                entry.map_or(tr("未选择素材", "No asset selected"), |e| {
+                                    e.name.as_str()
+                                }),
+                                14.,
+                                INK,
+                                600,
+                            ))
                             .child(txt(
                                 if let Some(m) = self.spec() {
-                                    format!("OP Studio   ·   {} 个部件", m.parts.len())
+                                    tr_format!(
+                                        "OP Studio   ·   {} 个部件",
+                                        "OP Studio   ·   {} parts",
+                                        m.parts.len()
+                                    )
                                 } else if self.is_model() {
-                                    "导入模型".into()
+                                    tr("导入模型", "Imported model").into()
                                 } else {
-                                    "图像".into()
+                                    tr("图像", "Image").into()
                                 },
                                 12.,
                                 MUTED,
@@ -491,22 +535,31 @@ impl Nova {
             let mut section = pos(18., y + 13., width, if tight { 273. } else { 309. })
                 .flex_col()
                 .gap(if tight { 7. } else { 10. });
-            let transform = ["位置", "旋转", "尺寸"][self.transform];
+            let transform =
+                [tr("位置", "Position"), tr("旋转", "Rotation"), tr("尺寸", "Size")][self.transform];
             section = section
                 .child(
-                    row().w(width).justify_between().child(txt("部件属性", 15., INK, 650)).child(action(
-                        row()
-                            .h(22.)
-                            .child(ico("M5 6h14M8 6V4h8v2M7 6l1 14h8l1-14M10 9v8M14 9v8", 15., MUTED))
-                            .child(txt("移除", 11., MUTED, 500)),
-                        v,
-                        "remove",
-                        |s| s.remove_part(),
-                    )),
+                    row()
+                        .w(width)
+                        .justify_between()
+                        .child(txt(tr("部件属性", "Part"), 15., INK, 650))
+                        .child(action(
+                            row()
+                                .h(22.)
+                                .child(ico("M5 6h14M8 6V4h8v2M7 6l1 14h8l1-14M10 9v8M14 9v8", 15., MUTED))
+                                .child(txt(tr("移除", "Remove"), 11., MUTED, 500)),
+                            v,
+                            "remove",
+                            |s| s.remove_part(),
+                        )),
                 )
                 .child(menu(pick(width, &part.id, LAYERS), v, "part", Menu::Part))
                 .child(row().w(width).justify_between().child(txt(transform, 12., MUTED, 500)).child(txt(
-                    if self.transform == 1 { "角度 °" } else { "OP 单位" },
+                    if self.transform == 1 {
+                        tr("角度 °", "Degrees °")
+                    } else {
+                        tr("OP 单位", "OP units")
+                    },
                     11.,
                     MUTED,
                     450,
@@ -548,12 +601,11 @@ impl Nova {
                 );
             }
             section = section.child(line(width)).child(
-                row().w(width).justify_between().child(txt("颜色", 12., MUTED, 500)).child(txt(
-                    part.color.to_uppercase(),
-                    12.,
-                    MUTED,
-                    500,
-                )),
+                row()
+                    .w(width)
+                    .justify_between()
+                    .child(txt(tr("颜色", "Color"), 12., MUTED, 500))
+                    .child(txt(part.color.to_uppercase(), 12., MUTED, 500)),
             );
             let mut palette = row().w(width).justify_between().gap(2.);
             for (i, col) in PALETTE.into_iter().enumerate() {
@@ -575,18 +627,32 @@ impl Nova {
                 pos(18., y + 15., width, 240.)
                     .flex_col()
                     .gap(14.)
-                    .child(title("导入模型"))
+                    .child(title(tr("导入模型", "Imported model")))
                     .child(txt(&self.current, 14., INK, 550))
                     .child(txt(
-                        format!("{} 个网格   ·   {} 个三角面", mesh.pieces.len(), mesh.triangles),
+                        tr_format!(
+                            "{} 个网格   ·   {} 个三角面",
+                            "{} meshes   ·   {} triangles",
+                            mesh.pieces.len(),
+                            mesh.triangles
+                        ),
                         13.,
                         MUTED,
                         500,
                     ))
-                    .child(txt(format!("{} 个动画片段   ·   静态预览", mesh.clips), 13., MUTED, 500))
+                    .child(txt(
+                        tr_format!(
+                            "{} 个动画片段   ·   静态预览",
+                            "{} clips   ·   Static preview",
+                            mesh.clips
+                        ),
+                        13.,
+                        MUTED,
+                        500,
+                    ))
                     .child(action(
                         chip(width, 38., FIELD).child(ico(SWORD, 16., LILAC)).child(txt(
-                            "用作 3D 玩家角色",
+                            tr("用作 3D 玩家角色", "Use as 3D player"),
                             13.,
                             INK,
                             550,
@@ -595,17 +661,24 @@ impl Nova {
                         "bind-import",
                         |s| {
                             let file = s.current.clone();
-                            anyhow::ensure!(!s.design.flat, "请在游戏设计里切换到 3D");
+                            anyhow::ensure!(
+                                !s.design.flat,
+                                tr("请在游戏设计里切换到 3D", "Switch to 3D in Design first")
+                            );
                             s.mode(3)?;
                             s.lab.edit(&s.lib, |r| r.model = file)?;
                             s.load_actors()?;
-                            s.note("已绑定为玩家模型，试玩后可应用脚本");
+                            s.note(tr(
+                                "已绑定为玩家模型，试玩后可应用脚本",
+                                "Player model set. Playtest before applying the script.",
+                            ));
                             Ok(())
                         },
                     )),
             );
         } else {
-            let mut settings = pos(18., y + 18., width, 170.).flex_col().gap(16.).child(title("图片素材"));
+            let mut settings =
+                pos(18., y + 18., width, 170.).flex_col().gap(16.).child(title(tr("图片素材", "Image")));
             if let Some(crate::art::Media::Photo(bytes, _, _)) = self.cache.get(&self.current) {
                 let meta = image::ImageReader::new(std::io::Cursor::new(&**bytes))
                     .with_guessed_format()
@@ -622,7 +695,7 @@ impl Nova {
                     ))
                     .child(action(
                         chip(width, 35., FIELD).child(ico(CUBE, 15., LILAC)).child(txt(
-                            "用作建模参考",
+                            tr("用作建模参考", "Use as model reference"),
                             13.,
                             INK,
                             500,
@@ -640,11 +713,11 @@ impl Nova {
             panel = panel.child(settings);
         }
         let external = if self.spec().is_some() {
-            "在 OP Studio 中编辑"
+            tr("在 OP Studio 中编辑", "Edit in OP Studio")
         } else if self.is_model() {
-            "在文件夹中显示"
+            tr("在文件夹中显示", "Show in folder")
         } else {
-            "打开原始图片"
+            tr("打开原始图片", "Open original image")
         };
         panel.child(
             pos(18., h - 58., width, 40.).child(action(
@@ -704,9 +777,17 @@ impl Render for Nova {
         }
         let message = if let Some((_, since)) = &self.busy {
             if self.batch_running {
-                format!("制作清单运行中   ·   {} s", since.elapsed().as_secs())
+                tr_format!(
+                    "制作清单运行中   ·   {} s",
+                    "Running queue   ·   {} s",
+                    since.elapsed().as_secs()
+                )
             } else {
-                format!("正在处理    {} s   ·   可以继续编辑其他素材", since.elapsed().as_secs())
+                tr_format!(
+                    "正在处理    {} s   ·   可以继续编辑其他素材",
+                    "Working   ·   {} s   ·   You can edit other assets",
+                    since.elapsed().as_secs()
+                )
             }
         } else {
             self.status.clone()

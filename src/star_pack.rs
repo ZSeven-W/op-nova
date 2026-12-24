@@ -1,4 +1,5 @@
 //! Package the real-time runtime on its host desktop, with no project or account data.
+use crate::i18n::tr;
 use crate::{
     library::{Library, stamp},
     survival::Config,
@@ -17,7 +18,7 @@ pub fn game_resources(exe: &Path) -> Option<PathBuf> {
 pub fn pack(lib: &Library, config: &Config) -> Result<PathBuf> {
     let dir = lib.0.join("Builds").join(format!("survival-{}", stamp()));
     let exe = std::env::current_exe()?;
-    let app = dir.join("星潮突围.app");
+    let app = dir.join(tr("星潮突围.app", "Star Surge.app"));
     let game = if cfg!(target_os = "macos") {
         app.join("Contents/MacOS/NovaSurvivor")
     } else {
@@ -43,22 +44,25 @@ pub fn pack(lib: &Library, config: &Config) -> Result<PathBuf> {
     if cfg!(target_os = "macos") {
         fs::write(
             app.join("Contents/Info.plist"),
-            r#"<?xml version="1.0" encoding="UTF-8"?>
+            format!(
+                r#"<?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>
 <key>CFBundleIdentifier</key><string>studio.opnova.starsurge</string>
 <key>CFBundleExecutable</key><string>NovaSurvivor</string>
 <key>CFBundleIconFile</key><string>Nova.icns</string>
-<key>CFBundleName</key><string>星潮突围</string>
+<key>CFBundleName</key><string>{}</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>NSHighResolutionCapable</key><true/>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 </dict></plist>"#,
+                tr("星潮突围", "Star Surge")
+            ),
         )?;
         let result = std::process::Command::new("/usr/bin/codesign")
             .args(["--force", "--sign", "-"])
             .arg(&app)
             .status()?;
-        ensure!(result.success(), "游戏临时签名失败");
+        ensure!(result.success(), tr("游戏临时签名失败", "Ad hoc signing failed"));
         return Ok(app);
     }
     let archive = dir.join("NovaSurvivor.zip");
@@ -68,7 +72,11 @@ pub fn pack(lib: &Library, config: &Config) -> Result<PathBuf> {
             .map(|entry| entry.map(|e| e.path()))
             .collect::<std::io::Result<Vec<_>>>()?,
     ) {
-        let name = file.strip_prefix(&dir)?.to_str().context("无效文件名")?.replace('\\', "/");
+        let name = file
+            .strip_prefix(&dir)?
+            .to_str()
+            .context(tr("无效文件名", "Invalid filename"))?
+            .replace('\\', "/");
         zip.start_file(
             name,
             zip::write::SimpleFileOptions::default().unix_permissions(if file == game {

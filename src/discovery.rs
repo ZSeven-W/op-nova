@@ -1,4 +1,5 @@
 //! Keep the model identifier sent to a CLI distinct from the display name.
+use crate::i18n::tr;
 use crate::{
     library::atomic,
     tools::{find_bin, support},
@@ -75,7 +76,7 @@ fn query(name: &str) -> Result<Choices> {
         "Claude Code" => "claude",
         "OpenCode" => "opencode",
         "DSH" => "dsh",
-        _ => anyhow::bail!("未知工具"),
+        _ => anyhow::bail!(tr("未知工具", "Unknown tool")),
     };
     if name == "DSH" {
         let a = crate::acp::Adapter {
@@ -112,7 +113,7 @@ fn query(name: &str) -> Result<Choices> {
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
-        .with_context(|| format!("未找到 {exe}"))?;
+        .with_context(|| tr_format!("未找到 {exe}", "Could not find {exe}"))?;
     let mut input = proc.stdin.take().unwrap();
     if name == "Claude Code" {
         writeln!(
@@ -131,13 +132,13 @@ fn query(name: &str) -> Result<Choices> {
     let start = Instant::now();
     loop {
         if let Some(status) = proc.try_wait()? {
-            ensure!(status.success(), "请检查 {exe} 登录状态");
+            ensure!(status.success(), tr_format!("请检查 {exe} 登录状态", "Check sign-in for {exe}"));
             break;
         }
         if start.elapsed().as_secs() >= 25 {
             let _ = proc.kill();
             let _ = proc.wait();
-            anyhow::bail!("读取 {exe} 模型超时")
+            anyhow::bail!(tr_format!("读取 {exe} 模型超时", "Reading models from {exe} timed out"))
         }
         thread::sleep(Duration::from_millis(60))
     }
@@ -166,7 +167,10 @@ pub fn refresh(name: &str) -> Result<Choices> {
             }
         }
     }
-    ensure!(!list.is_empty(), "{name} 未返回可选模型，请检查登录状态");
+    ensure!(
+        !list.is_empty(),
+        tr_format!("{name} 未返回可选模型，请检查登录状态", "No models from {name}. Check sign-in.")
+    );
     atomic(&cache_path(name), &serde_json::to_vec(&list)?)?;
     Ok(list)
 }
@@ -175,17 +179,24 @@ pub fn display(name: &str, id: &str) -> String {
         && id.is_empty()
         && fs::read(support().join("grok-login-required")).is_ok_and(|s| s == b"yes")
     {
-        return "未登录 · 本地模型列表".into();
+        return tr("未登录 · 本地模型列表", "Signed out · Local models").into();
     }
     let list = cached(name);
     if id.is_empty() {
         return if list.is_empty() {
-            "默认模型".into()
+            tr("默认模型", "Default model").into()
         } else {
-            format!("自动选择  ·  {} 个模型", list.len())
+            tr_format!("自动选择  ·  {} 个模型", "Auto  ·  {} models", list.len())
         };
     }
-    list.into_iter().find(|v| v.0 == id).map(|v| v.1).unwrap_or_else(|| id.into())
+    let label = list.into_iter().find(|v| v.0 == id).map(|v| v.1).unwrap_or_else(|| id.into());
+    if name == "DSH"
+        && crate::i18n::english()
+        && let Some(base) = label.strip_suffix(" · 账号")
+    {
+        return format!("{base} · Account");
+    }
+    label
 }
 #[derive(Default)]
 pub struct Discovery(Vec<(String, mpsc::Receiver<Result<usize>>)>);
@@ -197,9 +208,9 @@ impl Discovery {
         let (tx, rx) = mpsc::channel();
         let name = name.to_owned();
         self.0.push((name.clone(), rx));
-        thread::spawn(move || {
+        thread::spawn(crate::i18n::inherit(move || {
             let _ = tx.send(refresh(&name).map(|r| r.len()));
-        });
+        }));
     }
     pub fn poll(&mut self) -> Option<Result<usize>> {
         for i in 0..self.0.len() {

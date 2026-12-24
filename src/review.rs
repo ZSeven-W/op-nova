@@ -1,4 +1,5 @@
 //! Re-play commands through the same lab as manual play, then capture real Jian frames.
+use crate::i18n::tr;
 use crate::{
     design,
     library::{Library, atomic, stamp},
@@ -24,14 +25,17 @@ pub fn review(lib: &Library) -> Result<Value> {
     }
     let win = studio.lab.script.result(studio.lab.state) == 1;
     let mut shots = vec![];
-    let mut body = String::from(
-        r#"<!doctype html><html lang="zh"><meta charset="utf-8"><title>OP Nova · 战斗验收</title>
-<style>body{max-width:1060px;margin:40px auto;background:#0f1020;color:#e9e7ff;font:16px system-ui}img{max-width:100%;border-radius:16px}section{margin:32px 0}button,textarea,select{font:inherit;color:inherit;background:#292841;border:1px solid #57577a;padding:10px;border-radius:8px}textarea{width:74%;vertical-align:middle}button{cursor:pointer;background:#7149c9}p{color:#b5b2d6}</style><h1>战斗验收</h1>"#,
+    let title = tr("战斗验收", "Battle review");
+    let lang = tr("zh-CN", "en");
+    let css = r#"<style>body{max-width:1060px;margin:40px auto;background:#0f1020;color:#e9e7ff;font:16px system-ui}img{max-width:100%;border-radius:16px}section{margin:32px 0}button,textarea,select{font:inherit;color:inherit;background:#292841;border:1px solid #57577a;padding:10px;border-radius:8px}textarea{width:74%;vertical-align:middle}button{cursor:pointer;background:#7149c9}p{color:#b5b2d6}</style>"#;
+    let mut body = format!(
+        r#"<!doctype html><html lang="{lang}"><meta charset="utf-8"><title>OP Nova · {title}</title>{css}<h1>{title}</h1>"#
     );
-    body.push_str(&format!(
+    body.push_str(&tr_format!(
         "<p>{} · {} · 检查 {} 个状态 · 技能序列 {:?}</p>",
+        "<p>{} · {} · {} states checked · Skill sequence {:?}</p>",
         design::dimension(lib),
-        if win { "已通关" } else { "未找到通关路线" },
+        if win { tr("已通关", "Won") } else { tr("未找到通关路线", "No winning path") },
         graph.rows.len(),
         graph.path
     ));
@@ -60,21 +64,28 @@ pub fn review(lib: &Library) -> Result<Value> {
             let (_, rgba) = host.render_offscreen_rgba8()?;
             image::save_buffer(dir.join(&name), &rgba, w, h, image::ColorType::Rgba8)?;
             let tag = if i == 0 {
-                "开局"
+                tr("开局", "Start")
             } else if i + 1 == trace.len() {
-                "胜利"
+                tr("胜利", "Victory")
             } else {
-                "换波"
+                tr("换波", "Next wave")
             };
-            body.push_str(&format!(r#"<section><h3>{tag} · 第 {} 波 · {w} × {h}</h3><a href="{name}"><img src="{name}"></a><p><select><option>待检查</option><option>通过</option><option>返工</option></select> <textarea placeholder="记录需要调整的位置和原因"></textarea></p></section>"#,step.wave+1));
+            let wave = tr_format!("第 {} 波", "Wave {}", step.wave + 1);
+            let pending = tr("待检查", "Pending");
+            let pass = tr("通过", "Pass");
+            let revise = tr("返工", "Revise");
+            let hint = tr("记录需要调整的位置和原因", "Describe what needs changing and why");
+            body.push_str(&format!(r#"<section><h3>{tag} · {wave} · {w} × {h}</h3><a href="{name}"><img src="{name}"></a><p><select><option>{pending}</option><option>{pass}</option><option>{revise}</option></select> <textarea placeholder="{hint}"></textarea></p></section>"#));
             shots.push(name)
         }
     }
-    body.push_str(r##"<button onclick="save()">导出验收意见</button><script>
-function save(){const report=Array.from(document.querySelectorAll("section")).map(s=>[s.querySelector("h3").innerText,s.querySelector("select").value,s.querySelector("textarea").value,s.querySelector("img").getAttribute("src")].join(" · ")).join("\n\n");const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([report],{type:"text/plain"}));a.download="战斗验收.md";a.click();}</script></html>"##);
+    let export = tr("导出验收意见", "Export review notes");
+    body.push_str(&format!(r#"<button onclick="save()">{export}</button>"#));
+    body.push_str(r##"<script>
+function save(){const report=Array.from(document.querySelectorAll("section")).map(s=>[s.querySelector("h3").innerText,s.querySelector("select").value,s.querySelector("textarea").value,s.querySelector("img").getAttribute("src")].join(" · ")).join("\n\n");const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([report],{type:"text/plain"}));a.download=document.querySelector("h1").textContent+".md";a.click();}</script></html>"##);
     ensure!(
         design::flat(lib) == studio.design.flat && crate::battle::current(lib)? == studio.lab.script,
-        "验收期间项目发生变化，请重试"
+        tr("验收期间项目发生变化，请重试", "Project changed during review. Try again.")
     );
     let summary = json!({"review":dir.join("index.html"),"solved":win,"dimension":design::dimension(lib),"moves":graph.path,"frames":shots,"trace":trace,"source":if studio.lab.applied{"applied"}else{"draft"}});
     atomic(&dir.join("index.html"), body.as_bytes())?;

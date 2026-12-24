@@ -1,4 +1,5 @@
 //! Invoke the SDK tools directly on all three desktop platforms, including paths with spaces.
+use crate::i18n::tr;
 use crate::{library::home, tools::support};
 use anyhow::{Context, Result, ensure};
 use std::{
@@ -33,7 +34,7 @@ pub(crate) fn build(work: &Path) -> Result<()> {
         }
         for entry in fs::read_dir(work.join("Assets"))? {
             let f = entry?;
-            ensure!(f.file_type()?.is_file(), "无效的安卓素材");
+            ensure!(f.file_type()?.is_file(), tr("无效的安卓素材", "Invalid Android asset"));
             fs::copy(f.path(), temp.join("Assets").join(f.file_name()))?;
         }
         compile(&temp)?;
@@ -44,7 +45,9 @@ pub(crate) fn build(work: &Path) -> Result<()> {
         let _ = fs::copy(stage.join("build/build.log"), work.join("build.log"));
     }
     let _ = fs::remove_dir_all(&stage);
-    result.with_context(|| format!("Android 打包失败 · {}", work.join("build.log").display()))
+    result.with_context(|| {
+        tr_format!("Android 打包失败 · {}", "Android build failed · {}", work.join("build.log").display())
+    })
 }
 fn compile(work: &Path) -> Result<()> {
     let sdk = configured(&["ANDROID_HOME", "ANDROID_SDK_ROOT"]).unwrap_or_else(|| {
@@ -64,7 +67,10 @@ fn compile(work: &Path) -> Result<()> {
     let jar = sdk.join("platforms").join("android-36").join("android.jar");
     ensure!(
         jar.is_file() && executable(&bt, "aapt2").is_file(),
-        "请安装 Android SDK 36、Build Tools 36.1.0，或设置 ANDROID_HOME"
+        tr(
+            "请安装 Android SDK 36、Build Tools 36.1.0，或设置 ANDROID_HOME",
+            "Install Android SDK 36 and Build Tools 36.1.0 or set ANDROID_HOME"
+        )
     );
     let jdk = configured(&["OP_NOVA_JAVA_HOME", "FORGE_JAVA_HOME", "JAVA_HOME"]).unwrap_or_else(|| {
         if cfg!(windows) {
@@ -80,7 +86,10 @@ fn compile(work: &Path) -> Result<()> {
         }
     });
     let bin = jdk.join("bin");
-    ensure!(executable(&bin, "javac").is_file(), "请选择 JDK 17 或以上版本，设置 OP_NOVA_JAVA_HOME");
+    ensure!(
+        executable(&bin, "javac").is_file(),
+        tr("请选择 JDK 17 或以上版本，设置 OP_NOVA_JAVA_HOME", "Set OP_NOVA_JAVA_HOME to JDK 17 or later")
+    );
     let run = |c: &mut Command| -> Result<()> {
         #[cfg(windows)]
         {
@@ -88,18 +97,22 @@ fn compile(work: &Path) -> Result<()> {
             c.creation_flags(0x08000000);
         }
         let tool = c.get_program().to_string_lossy().into_owned();
-        let result = c.current_dir(work).output().with_context(|| format!("无法运行 {tool}"))?;
+        let result = c
+            .current_dir(work)
+            .output()
+            .with_context(|| tr_format!("无法运行 {tool}", "Could not run {tool}"))?;
         if !result.status.success() {
             let log = work.join("build.log");
             let output = [result.stdout, result.stderr].concat();
             let reason = String::from_utf8_lossy(&output);
             let stage = c.get_args().next().unwrap_or_default().to_string_lossy();
             fs::write(&log, &output)?;
-            anyhow::bail!(
+            anyhow::bail!(tr_format!(
                 "{tool} {stage} 失败 ({}) · {}",
+                "{tool} {stage} failed ({}) · {}",
                 result.status,
                 reason.lines().take(3).collect::<Vec<_>>().join(" / ")
-            );
+            ));
         }
         Ok(())
     };

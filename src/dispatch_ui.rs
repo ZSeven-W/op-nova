@@ -1,5 +1,5 @@
 use super::*;
-use crate::routing::{self, FLOW, LABELS, ORDER};
+use crate::routing::{self, FLOW, ORDER};
 pub(super) const ROUTE: &str =
     "M3 6h5c5 0 3 12 9 12h4M18 15l3 3-3 3M3 18h4c2 0 3-1 4-3M13 9c1-2 2-3 4-3h4M18 3l3 3-3 3";
 const DEVICE: &str = "M4 4h16v12H4zM8 20h8M12 16v4M7 8l3 2-3 2M13 12h3";
@@ -8,7 +8,6 @@ const LIST: &str = "M9 6h12M9 12h12M9 18h12M3 5l1 1 2-2M3 11l1 1 2-2M3 17l1 1 2-
 const GREEN: u32 = 0x79e8c5;
 const AMBER: u32 = 0xf5bc77;
 const DIM: u32 = 0x858aa8;
-const LABEL: [&str; 4] = ["分配规则", "本机工具", "执行记录", "制作队列"];
 const SYMBOL: [&str; 4] = [ROUTE, DEVICE, LOG, LIST];
 fn glyph(k: usize) -> &'static str {
     [SPARK, PHOTO, CUBE, SWORD, BOOK][k]
@@ -18,7 +17,12 @@ fn paint(k: usize) -> u32 {
 }
 pub(super) fn settings_button(v: &Entity<Nova>, wide: bool) -> Div {
     let d = if wide {
-        subtle(row().px(10.).h(34.)).child(ico(ROUTE, 17., LILAC)).child(txt("模型调度", 13., INK, 550))
+        subtle(row().px(10.).h(34.)).child(ico(ROUTE, 17., LILAC)).child(txt(
+            tr("模型调度", "Model routing"),
+            13.,
+            INK,
+            550,
+        ))
     } else {
         ico_btn(ROUTE)
     };
@@ -78,13 +82,21 @@ impl Nova {
             .flex_col()
             .gap(6.)
             .child(row().h(50.).gap(10.).child(ico(ROUTE, 22., LILAC)).child(txt(
-                "模型调度",
+                tr("模型调度", "Model routing"),
                 18.,
                 INK,
                 680,
             )))
             .child(div().h(12.));
-        for (i, name) in LABEL.iter().enumerate() {
+        for (i, name) in [
+            tr("分配规则", "Routing rules"),
+            tr("本机工具", "Local tools"),
+            tr("执行记录", "Run history"),
+            tr("制作队列", "Task queue"),
+        ]
+        .iter()
+        .enumerate()
+        {
             let color = if tab == i { LILAC } else { MUTED };
             let item = subtle(row().h(43.).px(13.).gap(11.))
                 .when(tab == i, |d| d.bg(c(0x2e2848)))
@@ -109,11 +121,16 @@ impl Nova {
                     .h(32.)
                     .pl(8.)
                     .child(div().size(7.).rounded_full().bg(c(if found > 0 { GREEN } else { AMBER })))
-                    .child(txt(format!("已发现 {found} 个执行工具"), 12., MUTED, 500)),
+                    .child(txt(
+                        tr_format!("已发现 {found} 个执行工具", "Tools found: {found}"),
+                        12.,
+                        MUTED,
+                        500,
+                    )),
             )
             .child(menu(
                 subtle(row().h(33.).px(7.)).child(ico(CLI, 16., MUTED)).child(txt(
-                    "开发者工具",
+                    tr("开发者工具", "Developer tools"),
                     12.,
                     MUTED,
                     500,
@@ -161,25 +178,28 @@ impl Nova {
         let mut d = v_flex()
             .w(w)
             .gap(10.)
-            .child(heading("分配规则", "按任务匹配工具和模型。点击一行可设置优先顺序，修改会自动保存。"))
+            .child(heading(tr("分配规则", "Routing rules"), tr("按任务匹配工具和模型。点击一行可设置优先顺序，修改会自动保存。", "Choose a row to prioritize tools and models for each task. Changes save automatically.")))
             .child(div().h(3.));
         let line_h = ((h - 262.) / 5.).min(79.);
         for k in ORDER {
             let route = &self.panel.routes[k];
             let rule = &self.settings.rules[k];
             let first = route.candidates.first();
-            let hint =
-                if first.is_none() { "暂无可用工具".into() } else { first.unwrap().description() };
-            let kind = if first.is_none() {
-                "待配置"
-            } else if first.unwrap().provider == FLOW {
-                "网页"
-            } else if !rule.auto {
-                "仅指定"
-            } else if route.preferred == 0 {
-                if rule.priority.is_empty() { "自动" } else { "已补位" }
+            let hint = if first.is_none() {
+                tr("暂无可用工具", "No tools available").into()
             } else {
-                "优先"
+                first.unwrap().description()
+            };
+            let kind = if first.is_none() {
+                tr("待配置", "Set up")
+            } else if first.unwrap().provider == FLOW {
+                tr("网页", "Web")
+            } else if !rule.auto {
+                tr("仅指定", "Pinned")
+            } else if route.preferred == 0 {
+                if rule.priority.is_empty() { tr("自动", "Auto") } else { tr("已补位", "Fallback") }
+            } else {
+                tr("优先", "Preferred")
             };
             let rest = route.candidates.len().saturating_sub(1);
             let box_ = slim(w, line_h)
@@ -196,7 +216,7 @@ impl Nova {
                                 .bg(Color { a: 0.115, ..c(paint(k)) })
                                 .child(ico(glyph(k), 18., paint(k))),
                         )
-                        .child(txt(LABELS[k], 14., INK, 620)),
+                        .child(txt(routing::label(k), 14., INK, 620)),
                 )
                 .child(
                     v_flex()
@@ -205,8 +225,9 @@ impl Nova {
                         .child(txt(hint, 14., if first.is_none() { AMBER } else { INK }, 500))
                         .child(txt(
                             if rest > 0 {
-                                format!(
+                                tr_format!(
                                     "备选  ·  {}",
+                                    "Fallback  ·  {}",
                                     route
                                         .candidates
                                         .iter()
@@ -214,12 +235,16 @@ impl Nova {
                                         .take(3)
                                         .map(|t| t.provider.clone())
                                         .collect::<Vec<_>>()
-                                        .join("、")
+                                        .join(tr("、", ", "))
                                 )
                             } else if !route.skipped.is_empty() {
-                                format!("已跳过 {} 个不可用选项", route.skipped.len())
+                                tr_format!(
+                                    "已跳过 {} 个不可用选项",
+                                    "Unavailable options skipped: {}",
+                                    route.skipped.len()
+                                )
                             } else {
-                                "无备选".into()
+                                tr("无备选", "No fallback").into()
                             },
                             11.,
                             DIM,
@@ -254,7 +279,7 @@ impl Nova {
             .child(switch(
                 v,
                 "fallback",
-                "调用失败后尝试下一个模型",
+                tr("调用失败后尝试下一个模型", "Try the next model on failure"),
                 self.settings.retry,
                 |s| {
                     s.update_settings(|c| {
@@ -265,7 +290,7 @@ impl Nova {
             ))
             .child(
                 row()
-                    .child(txt("最大并行任务", 13., MUTED, 500))
+                    .child(txt(tr("最大并行任务", "Concurrent tasks"), 13., MUTED, 500))
                     .child(action(ico_btn("M5 12h14"), v, "fewer", |s| {
                         s.update_settings(|c| {
                             c.workers = c.workers.saturating_sub(1).max(1);
@@ -281,7 +306,7 @@ impl Nova {
                     })),
             );
         d.child(div().h(2.)).child(line(w)).child(policy).child(txt(
-            "自动补位可能将任务和参考素材交给其他已启用的服务，并使用对应账号的额度。",
+            tr("自动补位可能将任务和参考素材交给其他已启用的服务，并使用对应账号的额度。", "Fallbacks may send tasks and references to other enabled services and use their account credits."),
             12.,
             MUTED,
             450,
@@ -295,7 +320,7 @@ impl Nova {
             .gap(10.)
             .child(action(
                 subtle(row().h(26.)).child(ico("M14 6l-6 6 6 6", 16., LILAC)).child(txt(
-                    "全部规则",
+                    tr("全部规则", "All rules"),
                     13.,
                     LILAC,
                     500,
@@ -307,7 +332,13 @@ impl Nova {
                     Ok(())
                 },
             ))
-            .child(heading(LABELS[k], "从上到下依次尝试。选择不同模型，可以把同一工具加入多次。"))
+            .child(heading(
+                routing::label(k),
+                tr(
+                    "从上到下依次尝试。选择不同模型，可以把同一工具加入多次。",
+                    "Tried in order. Add the same tool more than once by choosing different models.",
+                ),
+            ))
             .child(div().h(3.));
         let model = crate::discovery::display(&t.provider, &t.model);
         let mut options =
@@ -316,14 +347,19 @@ impl Nova {
             options = options.child(menu(pick(w - 333., &model, ""), v, "choice-model", Menu::Model(k)));
         } else {
             options = options.child(div().w(w - 333.).child(txt(
-                "仅支持手动导入，不能自动批量生成",
+                tr("仅支持手动导入，不能自动批量生成", "Manual import only. No batch generation."),
                 12.,
                 AMBER,
                 500,
             )));
         }
         d = d.child(options.child(action(
-            chip(124., 36., PRIMARY).child(ico(PLUS, 16., INK)).child(txt("加入顺序", 13., INK, 620)),
+            chip(124., 36., PRIMARY).child(ico(PLUS, 16., INK)).child(txt(
+                tr("加入顺序", "Add to list"),
+                13.,
+                INK,
+                620,
+            )),
             v,
             "priority-add",
             move |s| {
@@ -339,10 +375,10 @@ impl Nova {
                 .w(w)
                 .h(34.)
                 .justify_between()
-                .child(txt(format!("优先顺序  ·  {count}"), 13., MUTED, 560))
+                .child(txt(tr_format!("优先顺序  ·  {count}", "Priority  ·  {count}"), 13., MUTED, 560))
                 .child(action(
                     subtle(row().px(8.).h(30.)).child(ico(ROTATE, 14., LILAC)).child(txt(
-                        "恢复自动",
+                        tr("恢复自动", "Reset to auto"),
                         12.,
                         LILAC,
                         500,
@@ -364,9 +400,9 @@ impl Nova {
                     .rounded(12.)
                     .child(txt(
                         if rule.auto {
-                            "工坊将按本机能力分配"
+                            tr("工坊将按本机能力分配", "OP Nova will choose from your available tools")
                         } else {
-                            "请添加至少一个工具"
+                            tr("请添加至少一个工具", "Add at least one tool")
                         },
                         15.,
                         INK,
@@ -384,20 +420,28 @@ impl Nova {
                         LILAC,
                         500,
                     ))
-                    .child(txt("图像参考只分配给能读取图片的工具。", 12., MUTED, 450)),
+                    .child(txt(
+                        tr(
+                            "图像参考只分配给能读取图片的工具。",
+                            "Only tools that accept images receive image references.",
+                        ),
+                        12.,
+                        MUTED,
+                        450,
+                    )),
             );
         }
         for (i, choice) in rule.priority.iter().enumerate().skip(page * 4).take(4) {
             let info = routing::inspect(&choice.provider, k);
             let disabled = self.settings.disabled.contains(&choice.provider);
             let label = if disabled {
-                "已停用"
+                tr("已停用", "Disabled")
             } else if !info.usable || choice.provider == FLOW {
-                info.status
+                crate::i18n::status(info.status)
             } else if i == 0 {
-                "首选"
+                tr("首选", "Primary")
             } else {
-                "备选"
+                tr("备选", "Fallback")
             };
             let mut buttons = row().gap(5.);
             for (op, path) in ["M6 14l6-6 6 6", DOWN, CLOSE].into_iter().enumerate() {
@@ -408,7 +452,7 @@ impl Nova {
                     move |s| {
                         s.update_settings(|cfg| {
                             let items = &mut cfg.rules[k].priority;
-                            anyhow::ensure!(i < items.len(), "顺序已改变");
+                            anyhow::ensure!(i < items.len(), tr("顺序已改变", "The order changed"));
                             match op {
                                 0 if i > 0 => items.swap(i, i - 1),
                                 1 if i + 1 < items.len() => items.swap(i, i + 1),
@@ -444,13 +488,27 @@ impl Nova {
                 .flex_col()
                 .gap(9.)
                 .child(line(w))
-                .child(switch(v, "auto", "允许其他已启用工具自动补位", rule.auto, move |s| {
-                    s.update_settings(|c| {
-                        c.rules[k].auto = !c.rules[k].auto;
-                        Ok(())
-                    })
-                }))
-                .child(txt("关闭后，只使用上面列出的工具和模型。没有可用候选时会停止。", 12., MUTED, 450)),
+                .child(switch(
+                    v,
+                    "auto",
+                    tr("允许其他已启用工具自动补位", "Allow other enabled tools as fallbacks"),
+                    rule.auto,
+                    move |s| {
+                        s.update_settings(|c| {
+                            c.rules[k].auto = !c.rules[k].auto;
+                            Ok(())
+                        })
+                    },
+                ))
+                .child(txt(
+                    tr(
+                        "关闭后，只使用上面列出的工具和模型。没有可用候选时会停止。",
+                        "When off, tasks stop if none of the tools and models above are available.",
+                    ),
+                    12.,
+                    MUTED,
+                    450,
+                )),
         )
     }
     fn pages(&self, v: &Entity<Self>, w: f32, n: usize, size: usize) -> Div {
@@ -473,13 +531,26 @@ impl Nova {
         let mut d = v_flex()
             .w(w)
             .gap(9.)
-            .child(heading("本机工具", "停用后不再分配新任务。发现模型不代表账号有剩余额度。"))
+            .child(heading(
+                tr("本机工具", "Local tools"),
+                tr(
+                    "停用后不再分配新任务。发现模型不代表账号有剩余额度。",
+                    "Disabled tools receive no new tasks. Listed models may still require account credits.",
+                ),
+            ))
             .child(
                 row()
                     .h(40.)
                     .gap(9.)
                     .child(action(
-                        dock_button(if self.discovery.scanning() { "正在检测…" } else { "重新检测" }, 110.),
+                        dock_button(
+                            if self.discovery.scanning() {
+                                tr("正在检测…", "Scanning…")
+                            } else {
+                                tr("重新检测", "Rescan")
+                            },
+                            110.,
+                        ),
                         v,
                         "rescan",
                         |s| {
@@ -487,20 +558,33 @@ impl Nova {
                             Ok(())
                         },
                     ))
-                    .child(menu(dock_button("接入 ACP", 110.), v, "connect-acp", Menu::Acp))
-                    .child(menu(dock_button("工具设置", 110.), v, "settings", Menu::Settings)),
+                    .child(menu(dock_button(tr("接入 ACP", "Add ACP"), 110.), v, "connect-acp", Menu::Acp))
+                    .child(menu(
+                        dock_button(tr("工具设置", "Tool settings"), 110.),
+                        v,
+                        "settings",
+                        Menu::Settings,
+                    )),
             );
         let list = &self.panel.devices;
         let size = if h > 648. { 8 } else { 7 };
         for (i, dev) in list.iter().enumerate().skip(self.panel.page * size).take(size) {
             let name = dev.name.clone();
             let on = !self.settings.disabled.contains(&name);
-            let label = if self.discovery.pending(&name) { "检测中" } else { dev.status };
+            let label = if self.discovery.pending(&name) {
+                tr("检测中", "Scanning")
+            } else {
+                crate::i18n::status(dev.status)
+            };
             let item = slim(w, 48.)
                 .child(row().w(w - 350.).child(ico(DEVICE, 17., LILAC)).child(txt(&name, 14., INK, 560)))
-                .child(div().w(55.).child(txt(dev.backend, 12., MUTED, 500)))
+                .child(div().w(55.).child(txt(crate::i18n::status(dev.backend), 12., MUTED, 500)))
                 .child(div().w(88.).child(txt(
-                    if dev.count > 0 { format!("{} 个模型", dev.count) } else { "默认".into() },
+                    if dev.count > 0 {
+                        tr_format!("{} 个模型", "{} models", dev.count)
+                    } else {
+                        tr("默认", "Default").into()
+                    },
                     12.,
                     MUTED,
                     500,
@@ -526,15 +610,21 @@ impl Nova {
             .w(w)
             .gap(9.)
             .child(heading(
-                "执行记录",
-                "当前项目最近的调度记录，按时间倒序排列。记录中不保存提示词和凭据。",
+                tr("执行记录", "Run history"),
+                tr(
+                    "当前项目最近的调度记录，按时间倒序排列。记录中不保存提示词和凭据。",
+                    "Recent runs for this project, newest first. Prompts and credentials are excluded.",
+                ),
             ))
             .child(div().h(2.));
         let n = self.panel.history.len();
         let size = if h > 650. { 7 } else { 6 };
         if n == 0 {
             d = d.child(slim(w, 88.).child(txt(
-                "还没有任务。生成素材或拆分游戏后，这里会显示实际调用顺序。",
+                tr(
+                    "还没有任务。生成素材或拆分游戏后，这里会显示实际调用顺序。",
+                    "No runs yet. Plan a game or generate an asset to see which tools were used.",
+                ),
                 13.,
                 MUTED,
                 500,
@@ -544,7 +634,7 @@ impl Nova {
             let chain = r
                 .attempts
                 .iter()
-                .map(|a| format!("{} · {}", a.target.description(), a.status))
+                .map(|a| format!("{} · {}", a.target.description(), crate::i18n::status(&a.status)))
                 .collect::<Vec<_>>()
                 .join("   →   ");
             let elapsed = r.attempts.iter().map(|a| a.ms).sum::<u64>() as f64 / 1000.;
@@ -553,13 +643,21 @@ impl Nova {
                 slim(w, 64.)
                     .child(ico(glyph(r.kind), 18., paint(r.kind)))
                     .child(v_flex().w(w - 260.).gap(5.).child(txt(&r.name, 13., INK, 580)).child(txt(
-                        if chain.is_empty() { "未自动执行".into() } else { chain },
+                        if chain.is_empty() { tr("未自动执行", "Manual").into() } else { chain },
                         12.,
                         MUTED,
                         460,
                     )))
-                    .child(txt(format!("{elapsed:.1}s  ·  {} 分钟前", ago / 60), 11., MUTED, 450))
-                    .child(tag(&r.status, if r.status == "完成" { GREEN } else { AMBER })),
+                    .child(txt(
+                        tr_format!("{elapsed:.1}s  ·  {} 分钟前", "{elapsed:.1}s  ·  {} min ago", ago / 60),
+                        11.,
+                        MUTED,
+                        450,
+                    ))
+                    .child(tag(
+                        crate::i18n::status(&r.status),
+                        if r.status == "完成" { GREEN } else { AMBER },
+                    )),
             );
         }
         if n > size {
@@ -572,12 +670,17 @@ impl Nova {
             .w(w)
             .gap(8.)
             .child(heading(
-                "制作队列",
-                "先并行制作素材，再合并生成一份战斗草稿。开始后将使用对应服务的额度。",
+                tr("制作队列", "Task queue"),
+                tr("先并行制作素材，再合并生成一份战斗草稿。开始后将使用对应服务的额度。", "Assets run in parallel, then combat tasks merge into one draft. Runs use service credits."),
             ))
             .child(div().h(3.));
         let Some(plan) = &self.panel.queue_plan else {
-            return d.child(slim(w, 85.).child(txt("请先在游戏设计中拆分制作任务。", 14., MUTED, 550)));
+            return d.child(slim(w, 85.).child(txt(
+                tr("请先在游戏设计中拆分制作任务。", "Create tasks in Design first."),
+                14.,
+                MUTED,
+                550,
+            )));
         };
         let ids = self.queue_ids();
         let jobs = &self.panel.assignments;
@@ -631,10 +734,10 @@ impl Nova {
                         .when(selected, |d| d.child(ico("M5 12l5 5L19 7", 15., INK))),
                 )
                 .child(ico(glyph(k), 17., paint(k)))
-                .child(div().w(w * 0.34).child(txt(short(&t.name, 16), 14., INK, 550)))
+                .child(div().w(w * 0.34).child(txt(&t.name, 14., INK, 550)))
                 .child(div().w(w * 0.34).child(txt(desc, 12., MUTED, 450)))
                 .child(tag(
-                    status,
+                    crate::i18n::status(status),
                     match status {
                         "已完成" | "运行中" => GREEN,
                         "未配置" | "失败" => AMBER,
@@ -662,7 +765,12 @@ impl Nova {
                 .items_center()
                 .justify_between()
                 .child(txt(
-                    format!("已选 {} 项   ·   最多 {} 项并行", ids.len(), self.settings.workers),
+                    tr_format!(
+                        "已选 {} 项   ·   最多 {} 项并行",
+                        "{} selected   ·   Up to {} at once",
+                        ids.len(),
+                        self.settings.workers
+                    ),
                     13.,
                     MUTED,
                     500,
@@ -671,11 +779,11 @@ impl Nova {
                     chip(149., 39., if ready { PRIMARY } else { FIELD }).child(ico(ROUTE, 16., INK)).child(
                         txt(
                             if running {
-                                "正在制作…"
+                                tr("正在制作…", "Running…")
                             } else if !self.panel.results.is_empty() {
-                                "执行所选项"
+                                tr("执行所选项", "Run selected")
                             } else {
-                                "开始制作"
+                                tr("开始制作", "Start")
                             },
                             14.,
                             INK,
@@ -685,7 +793,10 @@ impl Nova {
                     v,
                     "start-batch",
                     move |s| {
-                        anyhow::ensure!(ready, "没有可自动执行的任务");
+                        anyhow::ensure!(
+                            ready,
+                            tr("没有可自动执行的任务", "No tasks can run automatically")
+                        );
                         s.start_batch()
                     },
                 )),

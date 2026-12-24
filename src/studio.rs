@@ -1,3 +1,4 @@
+use crate::i18n::tr;
 use crate::{
     art::{Camera, Media, scene},
     library::{Entry, Library, change_part},
@@ -25,6 +26,7 @@ pub enum Menu {
     Part,
     Add,
     Settings,
+    Language,
     View,
     Project,
     CLI,
@@ -34,6 +36,7 @@ pub enum Menu {
 }
 pub struct Nova {
     pub lib: Library,
+    pub default_project: bool,
     pub design: crate::design::Design,
     pub lab: crate::battle::Lab,
     pub replay: Option<crate::demo::Replay>,
@@ -87,6 +90,7 @@ impl Nova {
             arena: None,
             player_only,
             design_ready: false,
+            default_project: lib.0 == crate::library::default_dir(),
             lib,
             entries: vec![],
             cache: HashMap::new(),
@@ -190,7 +194,8 @@ impl Nova {
     }
     pub fn ensure_loaded(&mut self, file: &str) -> Result<()> {
         if !self.cache.contains_key(file) {
-            let e = self.entries.iter().find(|e| e.file == file).context("没有素材")?;
+            let e =
+                self.entries.iter().find(|e| e.file == file).context(tr("没有素材", "No asset found"))?;
             self.cache.insert(file.into(), Media::load(&self.lib, e)?);
         }
         Ok(())
@@ -349,7 +354,7 @@ impl Nova {
         }
     }
     pub fn commit(&mut self, next: Model3d, record: bool) -> Result<()> {
-        let old = self.spec().context("请选择模型")?.clone();
+        let old = self.spec().context(tr("请选择模型", "Choose a model"))?.clone();
         self.lib.replace(&self.current, &old, &next)?;
         if record {
             if self.history.len() >= 40 {
@@ -364,8 +369,11 @@ impl Nova {
         Ok(())
     }
     pub fn undo(&mut self, redo: bool) -> Result<()> {
-        let old = self.spec().context("请选择模型")?.clone();
-        let next = if redo { &self.redo } else { &self.history }.last().cloned().context("暂无记录")?;
+        let old = self.spec().context(tr("请选择模型", "Choose a model"))?.clone();
+        let next = if redo { &self.redo } else { &self.history }
+            .last()
+            .cloned()
+            .context(tr("暂无记录", "No history yet"))?;
         self.commit(next, false)?;
         if redo {
             self.redo.pop();
@@ -377,13 +385,13 @@ impl Nova {
         Ok(())
     }
     pub fn patch(&mut self, patch: Value) -> Result<()> {
-        let mut m = self.spec().context("请选择模型")?.clone();
+        let mut m = self.spec().context(tr("请选择模型", "Choose a model"))?.clone();
         let name = m.parts[self.active].id.clone();
         change_part(&mut m, &name, &patch)?;
         self.commit(m, true)
     }
     pub fn nudge(&mut self, i: usize, sign: f32) -> Result<()> {
-        let p = &self.spec().context("请选择模型")?.parts[self.active];
+        let p = &self.spec().context(tr("请选择模型", "Choose a model"))?.parts[self.active];
         let (key, mut values, step) = match self.transform {
             0 => ("at", p.at, 2.),
             1 => ("rotate", p.rotate, 5.),
@@ -394,7 +402,7 @@ impl Nova {
     }
     pub fn add(&mut self, n: usize) -> Result<()> {
         let kind = Solid::ALL[n];
-        let mut m = self.spec().context("请选择一个 3D 模型")?.clone();
+        let mut m = self.spec().context(tr("请选择一个 3D 模型", "Choose a 3D model"))?.clone();
         let id = (1..)
             .map(|i| format!("{} {i}", kind.name()))
             .find(|id| !m.parts.iter().any(|p| p.id == *id))
@@ -407,8 +415,11 @@ impl Nova {
         self.commit(m, true)
     }
     pub fn remove_part(&mut self) -> Result<()> {
-        let mut m = self.spec().context("请选择模型")?.clone();
-        ensure!(m.parts.len() > 1 && !m.parts[self.active].locked, "不可移除唯一部件或锁定的部件");
+        let mut m = self.spec().context(tr("请选择模型", "Choose a model"))?.clone();
+        ensure!(
+            m.parts.len() > 1 && !m.parts[self.active].locked,
+            tr("不可移除唯一部件或锁定的部件", "Cannot remove a locked part or the last part")
+        );
         m.parts.remove(self.active);
         m.active = self.active.min(m.parts.len() - 1);
         self.commit(m, true)
@@ -421,11 +432,13 @@ impl Nova {
     pub fn import(&mut self, path: &Path) -> Result<()> {
         let file = self.lib.import(path, None)?;
         self.activate(file)?;
-        self.note("已导入项目");
+        self.note(tr("已导入项目", "Imported into project"));
         Ok(())
     }
     pub fn blank(&mut self) -> Result<()> {
-        let file = self.lib.add_model("新建模型", &Model3d { softbox: true, ..Default::default() })?;
+        let file = self
+            .lib
+            .add_model(tr("新建模型", "New Model"), &Model3d { softbox: true, ..Default::default() })?;
         self.activate(file)
     }
     pub fn choose(&mut self, folder: bool) -> Result<()> {
@@ -433,7 +446,7 @@ impl Nova {
             return Ok(());
         };
         if folder {
-            ensure!(self.busy.is_none(), "请等待当前任务结束");
+            ensure!(self.busy.is_none(), tr("请等待当前任务结束", "Wait for the current task to finish"));
             self.switch_project(Library::open(&path, false)?)?;
             Ok(())
         } else {
@@ -462,16 +475,16 @@ impl Nova {
         ] {
             if path.is_file() {
                 Command::new(path).arg(file).spawn()?;
-                self.note("OP Studio 保存后自动刷新");
+                self.note(tr("OP Studio 保存后自动刷新", "Changes refresh when you save in OP Studio"));
                 return Ok(());
             }
         }
-        anyhow::bail!("请安装 OP Studio 或设置 OP_STUDIO_BIN")
+        anyhow::bail!(tr("请安装 OP Studio 或设置 OP_STUDIO_BIN", "Install OP Studio or set OP_STUDIO_BIN"))
     }
     pub fn export(&mut self) -> Result<()> {
         let path = self.lib.export(&self.current)?;
         crate::platform::reveal(path)?;
-        self.note("已保存到项目的 Exports 目录");
+        self.note(tr("已保存到项目的 Exports 目录", "Saved in the project's Exports folder"));
         Ok(())
     }
     pub fn type_str(&mut self, input: &str) {
@@ -496,22 +509,25 @@ impl Nova {
     }
     pub fn package(&mut self, i: usize) -> Result<()> {
         if self.mode == 3 {
-            ensure!(self.lab.applied, "先应用战斗脚本，再打包试玩版");
+            ensure!(
+                self.lab.applied,
+                tr("先应用战斗脚本，再打包试玩版", "Apply the battle script before building")
+            );
         }
-        ensure!(self.busy.is_none(), "请等待当前任务结束");
+        ensure!(self.busy.is_none(), tr("请等待当前任务结束", "Wait for the current task to finish"));
         let lib = self.lib.clone();
         let (tx, rx) = mpsc::channel();
         self.busy = Some((rx, Instant::now()));
         self.status.clear();
-        std::thread::spawn(move || {
+        std::thread::spawn(crate::i18n::inherit(move || {
             let _ = tx.send(crate::package::build(&lib, crate::package::TARGETS[i], None));
-        });
+        }));
         Ok(())
     }
     pub fn run(&mut self, k: usize) -> Result<()> {
-        ensure!(self.busy.is_none(), "已有任务运行中");
+        ensure!(self.busy.is_none(), tr("已有任务运行中", "A task is already running"));
         let text = if k == 4 { self.design.text.clone() } else { self.prompt.clone() };
-        ensure!(!text.trim().is_empty(), "请先填写创作描述");
+        ensure!(!text.trim().is_empty(), tr("请先填写创作描述", "Enter a prompt first"));
         let settings = self.settings.clone();
 
         let lib = self.lib.clone();
@@ -521,7 +537,7 @@ impl Nova {
         self.busy = Some((rx, Instant::now()));
         self.typing = false;
         self.status.clear();
-        std::thread::spawn(move || {
+        std::thread::spawn(crate::i18n::inherit(move || {
             let result =
                 crate::dispatch::generate(&lib, &settings, k, &text, src.as_deref()).and_then(|v| {
                     if v["manual"] == true {
@@ -530,7 +546,7 @@ impl Nova {
                     Ok(v)
                 });
             let _ = tx.send(result);
-        });
+        }));
         Ok(())
     }
     pub fn tick(&mut self) -> Result<bool> {
@@ -557,7 +573,10 @@ impl Nova {
             }
             dirty = true;
             if let Err(e) = result {
-                self.note(format!("{e} · 可重新刷新或手动输入模型 ID"));
+                self.note(tr_format!(
+                    "{e} · 可重新刷新或手动输入模型 ID",
+                    "{e} · Refresh or enter a model ID"
+                ));
             }
         }
         if self.immersive
@@ -572,7 +591,9 @@ impl Nova {
             && let Some(result) = match rx.try_recv() {
                 Ok(v) => Some(v),
                 Err(mpsc::TryRecvError::Empty) => None,
-                Err(mpsc::TryRecvError::Disconnected) => Some(Err(anyhow::anyhow!("任务进程已退出"))),
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    Some(Err(anyhow::anyhow!(tr("任务进程已退出", "The task process exited"))))
+                }
             }
         {
             self.busy = None;
@@ -583,41 +604,54 @@ impl Nova {
             let v = result?;
             self.menu = None;
             if v["manual"] == true {
-                self.note("提示词已复制，完成 Flow 生图后可拖回工坊")
+                self.note(tr(
+                    "提示词已复制，完成 Flow 生图后可拖回工坊",
+                    "Prompt copied. Drag the finished image back from Flow.",
+                ))
             } else if v.get("batch").is_some() {
                 self.finish_batch(&v)?;
             } else if let Some(flag) = v["enabled"].as_bool() {
                 self.note(format!(
                     "{}  ·  {}",
                     v["name"].as_str().unwrap_or("ACP"),
-                    if flag { "已启用" } else { "已停用" }
+                    if flag { tr("已启用", "Enabled") } else { tr("已停用", "Disabled") }
                 ));
             } else if v.get("plan").is_some() {
                 self.design = crate::design::Design::load(&self.lib)?;
                 self.design_ready = true;
                 self.mode(0)?;
-                self.note("已按整体设定拆分任务，选择一项继续制作");
+                self.note(tr(
+                    "已按整体设定拆分任务，选择一项继续制作",
+                    "Plan ready. Choose a task to continue.",
+                ));
             } else if v.get("battle").is_some() {
                 self.mode(3)?;
                 self.lab.reset();
-                self.note("已载入战斗草稿，试玩后点「应用脚本」");
+                self.note(tr(
+                    "已载入战斗草稿，试玩后点「应用脚本」",
+                    "Draft loaded. Playtest, then click Apply script.",
+                ));
             } else if let Some(file) = v["review"].as_str() {
                 crate::platform::open(file)?;
                 self.note(if v["solved"] == true {
-                    "已通关 · 画面验收报告已生成"
+                    tr("已通关 · 画面验收报告已生成", "Battle won. Visual review ready.")
                 } else {
-                    "没有通关路线，请检查数值"
+                    tr("没有通关路线，请检查数值", "No winning path. Check the balance.")
                 });
             } else if let Some(path) = v["path"].as_str() {
                 crate::platform::reveal(path)?;
-                self.note(format!("打包完成 · {}", v["target"].as_str().unwrap_or("")))
+                self.note(tr_format!(
+                    "打包完成 · {}",
+                    "Build complete · {}",
+                    v["target"].as_str().unwrap_or("")
+                ))
             } else if let Some(file) = v["file"].as_str() {
                 self.activate(file.into())?;
-                self.note("已生成新素材 · 原文件保留")
+                self.note(tr("已生成新素材 · 原文件保留", "New asset created. The original is unchanged."))
             } else if let Some(text) = v["text"].as_str() {
                 self.select_all = false;
                 self.prompt = text.replace('\n', " ");
-                self.note("已润色，可继续修改")
+                self.note(tr("已润色，可继续修改", "Prompt refined. You can keep editing."))
             }
             dirty = true;
         }

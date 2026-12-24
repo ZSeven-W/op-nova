@@ -1,4 +1,5 @@
 //! Settings and queue state. A running job always owns an immutable settings snapshot.
+use crate::i18n::tr;
 use crate::{
     dispatch::{self, Record},
     routing::{self, Rule, Settings, Target},
@@ -81,14 +82,15 @@ impl Nova {
             .collect()
     }
     pub fn start_batch(&mut self) -> Result<()> {
-        ensure!(self.busy.is_none(), "有任务正在运行");
-        let plan = self.panel.queue_plan.clone().context("还没有制作清单")?;
+        ensure!(self.busy.is_none(), tr("有任务正在运行", "A task is already running"));
+        let plan =
+            self.panel.queue_plan.clone().context(tr("还没有制作清单", "Create a task list first"))?;
         let ids = self.queue_ids();
-        ensure!(!ids.is_empty(), "请先选择任务");
+        ensure!(!ids.is_empty(), tr("请先选择任务", "Choose a task first"));
         let lib = self.lib.clone();
         let cfg = self.settings.clone();
         let jobs = self.panel.assignments.clone();
-        ensure!(!jobs.is_empty(), "没有选中任务");
+        ensure!(!jobs.is_empty(), tr("没有选中任务", "No tasks selected"));
         let (tx, rx) = mpsc::channel();
         self.busy = Some((rx, Instant::now()));
         self.batch_running = true;
@@ -97,9 +99,9 @@ impl Nova {
                 && !ids.iter().any(|i| r["ids"].as_array().is_some_and(|ns| ns.iter().any(|n| n == *i)))
         });
         self.status.clear();
-        std::thread::spawn(move || {
+        std::thread::spawn(crate::i18n::inherit(move || {
             let _ = tx.send(dispatch::batch_jobs(&lib, &cfg, &plan, jobs));
-        });
+        }));
         Ok(())
     }
     pub fn dispatch_key(&mut self) {
@@ -127,7 +129,12 @@ impl Nova {
             self.load_actors()?;
         }
         self.refresh_dispatch();
-        self.note(format!("已完成 {} / {} 项 · 已完成的任务自动取消勾选", v["completed"], v["total"]));
+        self.note(tr_format!(
+            "已完成 {} / {} 项 · 已完成的任务自动取消勾选",
+            "Completed {} / {} · Finished tasks are now unchecked",
+            v["completed"],
+            v["total"]
+        ));
         Ok(())
     }
     pub fn add_target(&mut self, k: usize) -> Result<()> {
@@ -146,6 +153,6 @@ impl Nova {
             self.discovery.start(&name.name)
         }
         self.refresh_dispatch();
-        self.note("正在检测本机工具和模型");
+        self.note(tr("正在检测本机工具和模型", "Scanning local tools and models"));
     }
 }

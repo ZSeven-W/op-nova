@@ -1,19 +1,31 @@
 //! Real-time top-down survival. Fixed steps are shared by human input and the director.
+use crate::i18n::tr;
 use jian_ui::Point2D as V;
 use serde::{Deserialize, Serialize};
 use std::{f32::consts::TAU, time::Instant};
 
 pub const FIELD: V = V::new(1440., 810.);
 pub const STEP: f32 = 1. / 60.;
-pub const NAMES: [&str; 6] = ["扇形弹幕", "轨道刃", "连锁电弧", "引力场", "超频核心", "修复装甲"];
-pub const EXPLAIN: [&str; 6] = [
-    "每次齐射多两枚弹丸",
-    "增加两枚环绕飞刃",
-    "雷击连续弹跳至敌群",
-    "扩大晶体吸附范围",
-    "射速与伤害同时提升",
-    "恢复 40 生命并强化护盾",
-];
+pub fn perk_name(i: usize) -> &'static str {
+    [
+        tr("扇形弹幕", "Spread Shot"),
+        tr("轨道刃", "Orbit Blades"),
+        tr("连锁电弧", "Chain Lightning"),
+        tr("引力场", "Gravity Field"),
+        tr("超频核心", "Overclock"),
+        tr("修复装甲", "Armor Repair"),
+    ][i]
+}
+pub fn perk_description(i: usize) -> &'static str {
+    [
+        tr("每次齐射多两枚弹丸", "Fire two more shots per volley"),
+        tr("增加两枚环绕飞刃", "Add two orbiting blades"),
+        tr("雷击连续弹跳至敌群", "Lightning jumps between foes"),
+        tr("扩大晶体吸附范围", "Collect crystals from farther away"),
+        tr("射速与伤害同时提升", "Boost fire rate and damage"),
+        tr("恢复 40 生命并强化护盾", "Restore 40 HP and boost shields"),
+    ][i]
+}
 pub const TINT: [u32; 6] = [0x63dfff, 0xffc059, 0xc5a0ff, 0x68fbd0, 0xff83a6, 0x8ceba3];
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(default)]
@@ -247,7 +259,7 @@ impl Arena {
         self.invuln = 0.7;
         self.fire = 0.;
         self.flash = 0.86;
-        self.message = format!("{}   Lv.{}", NAMES[id], self.perks[id]);
+        self.message = format!("{}   Lv.{}", perk_name(id), self.perks[id]);
         self.spray(self.hero, TINT[id], 36, 340.);
         self.prev = Instant::now();
     }
@@ -452,7 +464,7 @@ impl Arena {
                 );
             }
             self.flash = 1.45;
-            self.message = "警报   /   赤曜母舰进入战区".into();
+            self.message = tr("警报   /   赤曜母舰进入战区", "Alert   /   Crimson Flagship inbound").into();
         }
         self.spawn -= STEP;
         if self.spawn <= 0. && self.enemies.len() < 106 {
@@ -687,7 +699,10 @@ mod tests {
 
 impl crate::studio::Nova {
     pub fn start_survival(&mut self, auto: bool) -> anyhow::Result<()> {
-        anyhow::ensure!(self.busy.is_none(), "请等待当前任务结束");
+        anyhow::ensure!(
+            self.busy.is_none(),
+            tr("请等待当前任务结束", "Wait for the current task to finish")
+        );
         self.replay = None;
         self.typing = false;
         self.menu = None;

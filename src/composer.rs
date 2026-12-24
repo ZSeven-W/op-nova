@@ -3,13 +3,16 @@ impl Nova {
     pub(super) fn composer(&self, v: &Entity<Self>, x: f32, y: f32, w: f32) -> Div {
         let k = self.mode;
         let hint = if k == 3 {
-            "描述这一关的敌人、技能、触发条件和胜负规则…"
+            tr(
+                "描述这一关的敌人、技能、触发条件和胜负规则…",
+                "Describe enemies, skills, triggers and win conditions…",
+            )
         } else if k == 1 {
-            "描述想生成的图片…"
+            tr("描述想生成的图片…", "Describe the image you want to create…")
         } else if self.reference {
-            "描述希望对参考素材做的修改…"
+            tr("描述希望对参考素材做的修改…", "Describe how to change the reference…")
         } else {
-            "描述你想创建的 3D 模型…"
+            tr("描述你想创建的 3D 模型…", "Describe the 3D model you want to create…")
         };
         let raw = format!("{}{}{}", self.prompt, self.composing, if self.typing { "│" } else { "" });
         let limit = ((w - 86.) / 14.) as usize;
@@ -61,7 +64,7 @@ impl Nova {
             buttons = buttons.child(action(
                 chip(102., 33., if self.reference { ACTIVE } else { FIELD })
                     .child(ico(LAYERS, 14., LILAC))
-                    .child(txt("参考当前", 12., INK, 500)),
+                    .child(txt(tr("参考当前", "Reference"), 12., INK, 500)),
                 v,
                 "ref",
                 |s| {
@@ -73,7 +76,7 @@ impl Nova {
         if !self.design.text.is_empty() {
             buttons = buttons.child(action(
                 subtle(row().h(32.).px(7.)).child(ico(BOOK, 15., LILAC)).child(txt(
-                    "引用游戏设定",
+                    tr("引用游戏设定", "Game brief"),
                     12.,
                     MUTED,
                     500,
@@ -92,13 +95,13 @@ impl Nova {
                 .child(ico(if self.busy.is_some() { ROTATE } else { SEND }, 16., INK))
                 .child(txt(
                     if self.busy.is_some() {
-                        "处理中"
+                        tr("处理中", "Working…")
                     } else if k == 3 {
-                        "生成脚本"
+                        tr("生成脚本", "Write script")
                     } else if k == 1 {
-                        "生成图片"
+                        tr("生成图片", "Create image")
                     } else {
-                        "生成模型"
+                        tr("生成模型", "Build model")
                     },
                     13.,
                     INK,
@@ -109,7 +112,12 @@ impl Nova {
             move |s| s.run(k),
         );
         let enhance = action(
-            chip(69., 33., FIELD).child(ico(SPARK, 14., LILAC)).child(txt("润色", 12., INK, 500)),
+            chip(69., 33., FIELD).child(ico(SPARK, 14., LILAC)).child(txt(
+                tr("润色", "Refine"),
+                12.,
+                INK,
+                500,
+            )),
             v,
             "enhance",
             |s| s.run(0),

@@ -1,3 +1,4 @@
+use crate::i18n::tr;
 use crate::{library::Library, studio::Nova};
 use anyhow::Result;
 use jian_gpu::{GpuConfig, PhysicalSize};
@@ -43,7 +44,10 @@ fn run_state(state: Nova, smoke: bool) -> Result<()> {
         retry_frame: None,
     };
     EventLoop::new()?.run_app(&mut desktop)?;
-    anyhow::ensure!(!smoke || desktop.presented, "编辑器首帧未显示");
+    anyhow::ensure!(
+        !smoke || desktop.presented,
+        tr("编辑器首帧未显示", "Editor failed to draw the first frame")
+    );
     Ok(())
 }
 struct Desktop {
@@ -217,7 +221,11 @@ impl ApplicationHandler for Desktop {
             return;
         }
         let attr = Window::default_attributes()
-            .with_title(if self.studio.as_ref().unwrap().player_only { "星潮突围" } else { "OP Nova" })
+            .with_title(if self.studio.as_ref().unwrap().player_only {
+                tr("星潮突围", "Star Surge")
+            } else {
+                "OP Nova"
+            })
             .with_min_inner_size(LogicalSize::new(1100., 704.))
             .with_inner_size(LogicalSize::new(1376., 850.));
         #[cfg(target_os = "macos")]
@@ -513,7 +521,7 @@ pub fn capture(lib: Library, out: &str, small: bool, mode: Option<usize>) -> Res
     let mut host = WgpuWindowHost::new_offscreen(w, h, 1.)?;
     let mut studio = Nova::new(lib)?;
     if let Some(k) = mode {
-        anyhow::ensure!(k <= 7, "无效工作区");
+        anyhow::ensure!(k <= 7, tr("无效工作区", "Invalid workspace"));
         if k >= 4 {
             studio.show_dispatch(k - 4);
         } else {

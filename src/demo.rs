@@ -1,4 +1,5 @@
 //! The demo is a real, editable project. Live replay and video use the same solver and renderer.
+use crate::i18n::tr;
 use crate::{
     battle::{self, Rules},
     design,
@@ -14,9 +15,9 @@ pub fn create(parent: &Path, flat: bool) -> Result<Library> {
     let mut index = 1;
     let dir = loop {
         let dir = parent.join(if index == 1 {
-            "轨道防线".to_owned()
+            tr("轨道防线", "Orbital Defense").to_owned()
         } else {
-            format!("轨道防线 {index}")
+            tr_format!("轨道防线 {index}", "Orbital Defense {index}")
         });
         match fs::create_dir(&dir) {
             Ok(()) => break dir,
@@ -25,16 +26,31 @@ pub fn create(parent: &Path, flat: bool) -> Result<Library> {
         }
     };
     let lib = Library::open(&dir, false)?;
-    let brief = include_str!("../examples/orbital-defense/game.md");
+    let data: serde_json::Value = serde_json::from_str(tr(
+        include_str!("../examples/orbital-defense/plan.json"),
+        include_str!("../examples/orbital-defense/plan.en.json"),
+    ))?;
+    let brief = data["source"].as_str().expect("bundled example brief");
     library::atomic(&dir.join("game.md"), brief.as_bytes())?;
     design::change_dimension(&lib, if flat { "2D" } else { "3D" })?;
-    let data: serde_json::Value =
-        serde_json::from_str(include_str!("../examples/orbital-defense/plan.json"))?;
     design::publish(&lib, brief, &serde_json::from_value(data["plan"].clone())?)?;
     let mut script: Rules = serde_json::from_str(include_str!("../examples/orbital-defense/battle.json"))?;
-    script.model = lib.add_model("01-探索者", &samples::probe())?;
-    script.sprite = lib.add("02-橘翼", "png", battle::sprite(false))?;
-    script.background = lib.add("03-日蚀轨道", "png", include_bytes!("../assets/orbit.png"))?;
+    if crate::i18n::english() {
+        // Share the example's balance and move order in both languages.
+        let names = Rules::default();
+        script.title = names.title;
+        script.hero = names.hero;
+        for (skill, source) in script.skills.iter_mut().zip(names.skills) {
+            skill.name = source.name;
+        }
+        for (wave, name) in script.waves.iter_mut().zip(["Sentinel", "Jammer", "Crimson Flagship"]) {
+            wave.name = name.into();
+        }
+    }
+    script.model = lib.add_model(tr("01-探索者", "01-Explorer"), &samples::probe())?;
+    script.sprite = lib.add(tr("02-橘翼", "02-Amber Wing"), "png", battle::sprite(false))?;
+    script.background =
+        lib.add(tr("03-日蚀轨道", "03-Eclipse Orbit"), "png", include_bytes!("../assets/orbit.png"))?;
     let sprites: [&[u8]; 3] = [
         battle::sprite(true),
         include_bytes!("../assets/interceptor.png"),
@@ -64,12 +80,15 @@ impl Replay {
 }
 impl Nova {
     pub fn open_demo(&mut self) -> Result<()> {
-        ensure!(self.busy.is_none(), "请等待当前任务结束");
-        let parent = library::default_dir().parent().unwrap().join("示例");
+        ensure!(self.busy.is_none(), tr("请等待当前任务结束", "Wait for the current task to finish"));
+        let parent = library::default_dir().parent().unwrap().join(tr("示例", "Examples"));
         let lib = create(&parent, self.design.flat)?;
         self.switch_project(lib)?;
         self.mode(3)?;
-        self.note("已打开独立示例  ·  按 F8 播放，或用 1、2、3 亲自试玩");
+        self.note(tr(
+            "已打开独立示例  ·  按 F8 播放，或用 1、2、3 亲自试玩",
+            "Example opened  ·  F8 for a demo or 1–3 to play",
+        ));
         Ok(())
     }
     pub fn play_solution(&mut self) -> Result<()> {
@@ -77,7 +96,10 @@ impl Nova {
             return Ok(());
         }
         let moves = self.lab.script.compile()?.path;
-        ensure!(!moves.is_empty(), "当前关卡没有通关路线，请调整脚本");
+        ensure!(
+            !moves.is_empty(),
+            tr("当前关卡没有通关路线，请调整脚本", "No winning path. Adjust the script.")
+        );
         self.lab.reset();
         if !self.immersive {
             self.toggle_focus();
@@ -111,7 +133,7 @@ pub fn frames(lib: Library) -> Result<()> {
     let mut s = Nova::new(lib)?;
     s.mode(3)?;
     let n = s.lab.script.compile()?.path.len();
-    ensure!(n > 0, "关卡没有通关路线");
+    ensure!(n > 0, tr("关卡没有通关路线", "No winning path"));
     let flat = s.design.flat;
     let mut host = WgpuWindowHost::new_offscreen(1920, 1080, 1.3333334)?;
     let view = host.new_entity(|_| s);

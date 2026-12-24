@@ -1,4 +1,5 @@
 //! Minimal stdio ACP client. Discovery does not execute a candidate until it is enabled.
+use crate::i18n::tr;
 use crate::{
     library::{atomic, stamp},
     tools::{find_bin, invoke, support},
@@ -84,7 +85,10 @@ pub fn configure(name: &str, on: bool) -> Result<Value> {
     let mut list = enabled();
     list.retain(|a| a.name != name);
     if on {
-        let mut entry = scan().into_iter().find(|a| a.name == name).context("找不到这个 ACP 程序")?;
+        let mut entry = scan()
+            .into_iter()
+            .find(|a| a.name == name)
+            .context(tr("找不到这个 ACP 程序", "ACP program not found"))?;
         let output = call(&entry, "", "", true)?;
         entry.models = serde_json::from_str(&output)?;
         list.push(entry)
@@ -115,7 +119,13 @@ pub fn exchange<R: BufRead, W: Write>(
         input.flush()?;
         loop {
             let mut line = String::new();
-            ensure!(output.read_line(&mut line)? > 0, "ACP 连接中断，请检查命令和登录状态");
+            ensure!(
+                output.read_line(&mut line)? > 0,
+                tr(
+                    "ACP 连接中断，请检查命令和登录状态",
+                    "ACP disconnected. Check the command and sign-in status."
+                )
+            );
             let Ok(msg) = serde_json::from_str::<Value>(&line) else { continue };
             if let Some(kind) = msg["method"].as_str() {
                 if kind == "session/update" && msg["params"]["sessionId"] == expected {
@@ -124,7 +134,7 @@ pub fn exchange<R: BufRead, W: Write>(
                         && update["content"]["type"] == "text"
                     {
                         content.push_str(update["content"]["text"].as_str().unwrap_or(""));
-                        ensure!(content.len() < 2_000_000, "ACP 回复过长");
+                        ensure!(content.len() < 2_000_000, tr("ACP 回复过长", "ACP response too long"));
                     }
                 }
                 if let Some(rid) = msg.get("id") {
@@ -152,9 +162,9 @@ pub fn exchange<R: BufRead, W: Write>(
         json!({"protocolVersion":1,"clientCapabilities":{},"clientInfo":{"name":"op-nova","version":env!("CARGO_PKG_VERSION")}}),
         "",
     )?;
-    ensure!(init["protocolVersion"] == 1, "需要 ACP v1");
+    ensure!(init["protocolVersion"] == 1, tr("需要 ACP v1", "ACP v1 required"));
     let new = rpc(2, "session/new", json!({"cwd":folder,"mcpServers":[]}), "")?;
-    session.push_str(new["sessionId"].as_str().context("未取得 ACP 会话")?);
+    session.push_str(new["sessionId"].as_str().context(tr("未取得 ACP 会话", "No ACP session received"))?);
     let opt = new["configOptions"]
         .as_array()
         .and_then(|a| a.iter().find(|v| v["category"] == "model" || v["id"] == "model"));
@@ -199,8 +209,7 @@ pub fn exchange<R: BufRead, W: Write>(
     )?;
     ensure!(
         end["stopReason"] == "end_turn" && !content.trim().is_empty(),
-        "ACP 未完成回复 · {}",
-        end["stopReason"]
+        tr_format!("ACP 未完成回复 · {}", "Incomplete ACP reply · {}", end["stopReason"])
     );
     Ok(content)
 }

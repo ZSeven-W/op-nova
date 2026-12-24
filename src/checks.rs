@@ -627,3 +627,93 @@ fn metal_mirrored_rig_and_instance_match_baked_normals() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn language_picker() -> Result<()> {
+    // Exercise the actual click handlers in an isolated process so neither this
+    // test nor a concurrent test can write to the user's language preferences.
+    use crate::i18n::{self, Language};
+    if std::env::var_os("OP_NOVA_TEST_LANGUAGE_HOME").is_none() {
+        let root = std::env::temp_dir().join(format!("nova-picker-{}", stamp()));
+        fs::create_dir_all(&root)?;
+        let result = std::process::Command::new(std::env::current_exe()?)
+            .args(["--exact", "checks::language_picker", "--nocapture"])
+            .env("OP_NOVA_HOME", &root)
+            .env("OP_NOVA_TEST_LANGUAGE_HOME", &root)
+            .env("HOME", &root)
+            .env("USERPROFILE", &root)
+            .output()?;
+        fs::remove_dir_all(&root)?;
+        assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+        return Ok(());
+    }
+    assert_eq!(std::env::var_os("OP_NOVA_HOME"), std::env::var_os("OP_NOVA_TEST_LANGUAGE_HOME"));
+    i18n::select(Language::English)?;
+    let lib = Library::open(&crate::tools::support().join("My project"), true)?;
+    let mut app = Nova::new(lib.clone())?;
+    app.title_inset = 78.;
+    let mut host = WgpuWindowHost::new_offscreen(1100, 704, 1.)?;
+    let view = host.new_entity(|_| app);
+    host.mount_root_view(&view);
+    let click = |host: &mut WgpuWindowHost, id: ElementId| -> Result<()> {
+        let _ = host.render_offscreen_rgba8()?;
+        let r = host.window().element_bounds(&id).unwrap_or_else(|| panic!("missing {id:?}"));
+        assert!(host.click(r.origin + r.size * 0.5), "{id:?}");
+        Ok(())
+    };
+    let snap = |host: &mut WgpuWindowHost, name: &str| -> Result<()> {
+        if let Ok(dir) = std::env::var("OP_NOVA_QA") {
+            fs::create_dir_all(&dir)?;
+            let (_, pixels) = host.render_offscreen_rgba8()?;
+            image::save_buffer(format!("{dir}/{name}.png"), &pixels, 1100, 704, image::ColorType::Rgba8)?;
+        }
+        Ok(())
+    };
+    snap(&mut host, "en-home")?;
+    click(&mut host, "open-demo".into())?;
+    snap(&mut host, "en-survival")?;
+    click(&mut host, "survival-edit".into())?;
+    snap(&mut host, "en-survival-settings")?;
+    click(&mut host, "survival-apply".into())?;
+    click(&mut host, "survival-exit".into())?;
+    click(&mut host, "language".into())?;
+    snap(&mut host, "en-language")?;
+    click(&mut host, ("option", 1).into())?;
+    assert_eq!(i18n::current(), Language::Chinese);
+    snap(&mut host, "zh-home")?;
+    click(&mut host, "example".into())?;
+    let original = crate::design::brief(&lib)?;
+    assert!(original.contains("飞船"));
+    click(&mut host, "project".into())?;
+    click(&mut host, ("option", 5).into())?;
+    click(&mut host, ("option", 2).into())?;
+    assert_eq!(i18n::current(), Language::English);
+    assert_eq!(crate::design::brief(&lib)?, original);
+    click(&mut host, "manual".into())?;
+    assert_eq!(host.read_entity(&view, |s| s.design.plan.as_ref().unwrap().title.clone()), "My Game");
+    snap(&mut host, "en-plan")?;
+    click(&mut host, "queue".into())?;
+    snap(&mut host, "en-queue")?;
+    click(&mut host, "routing-close".into())?;
+    click(&mut host, ("mode", 3).into())?;
+    click(&mut host, "package".into())?;
+    snap(&mut host, "en-package")?;
+    click(&mut host, "close".into())?;
+    click(&mut host, ("attack", 0).into())?;
+    click(&mut host, "project".into())?;
+    click(&mut host, ("option", 5).into())?;
+    click(&mut host, ("option", 0).into())?;
+    assert_eq!(i18n::current(), Language::System);
+    assert_eq!(host.read_entity(&view, |s| s.lab.state.turn), 2);
+    assert_eq!(fs::read_to_string(crate::tools::support().join("language.txt"))?, "system");
+    click(&mut host, "project".into())?;
+    click(&mut host, ("option", 5).into())?;
+    click(&mut host, ("option", 2).into())?;
+    click(&mut host, "project".into())?;
+    click(&mut host, ("option", 3).into())?;
+    assert_eq!(host.read_entity(&view, |s| s.lab.script.title.clone()), "Orbital Defense");
+    snap(&mut host, "en-orbital")?;
+    click(&mut host, "package".into())?;
+    snap(&mut host, "en-game-package")?;
+    Ok(())
+}

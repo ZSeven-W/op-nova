@@ -55,12 +55,13 @@ fn hp_bar(x: f32, y: f32, w: f32, name: &str, value: i32, total: i32, color: u32
     pos(x, y, w, 57.)
         .flex_col()
         .gap(8.)
-        .child(row().w(w).justify_between().child(txt(short(name, 10), 15., INK, 650)).child(txt(
-            format!("{value} / {total}"),
-            13.,
-            color,
-            600,
-        )))
+        .child(
+            row()
+                .w(w)
+                .justify_between()
+                .child(div().max_w(w - 90.).child(txt(name, 15., INK, 650)))
+                .child(txt(format!("{value} / {total}"), 13., color, 600)),
+        )
         .child(
             div()
                 .w(w)
@@ -81,21 +82,32 @@ impl Nova {
             .p(16.)
             .flex_col()
             .gap(if h < 695. { 8. } else { 12. })
-            .child(row().w(inner).justify_between().child(title("关卡脚本")).child(txt(
-                if b.applied { "已应用" } else { "草稿" },
-                12.,
-                if b.applied { ICE } else { LILAC },
-                500,
-            )))
+            .child(row().w(inner).justify_between().child(title(tr("关卡脚本", "Battle script"))).child(
+                txt(
+                    if b.applied { tr("已应用", "Applied") } else { tr("草稿", "Draft") },
+                    12.,
+                    if b.applied { ICE } else { LILAC },
+                    500,
+                ),
+            ))
             .child(line(inner))
-            .child(txt(if self.design.flat { "玩家精灵" } else { "玩家模型" }, 12., MUTED, 500))
+            .child(txt(
+                if self.design.flat {
+                    tr("玩家精灵", "Player sprite")
+                } else {
+                    tr("玩家模型", "Player model")
+                },
+                12.,
+                MUTED,
+                500,
+            ))
             .child(menu(
                 pick(
                     inner,
                     if self.design.flat {
-                        if r.sprite.is_empty() { "内置战机" } else { &r.sprite }
+                        if r.sprite.is_empty() { tr("内置战机", "Default fighter") } else { &r.sprite }
                     } else if r.model.is_empty() {
-                        "探索者"
+                        tr("探索者", "Explorer")
                     } else {
                         &r.model
                     },
@@ -105,31 +117,43 @@ impl Nova {
                 "player-bind",
                 Menu::Actor(false),
             ))
-            .child(stat(v, "hp", inner, "生命", r.hp, |s, i| s.lab.edit(&s.lib, |r| r.hp += 5 * i)))
-            .child(stat(v, "turns", inner, "回合上限", r.turns, |s, i| {
+            .child(stat(v, "hp", inner, tr("生命", "Health"), r.hp, |s, i| {
+                s.lab.edit(&s.lib, |r| r.hp += 5 * i)
+            }))
+            .child(stat(v, "turns", inner, tr("回合上限", "Turn limit"), r.turns, |s, i| {
                 s.lab.edit(&s.lib, |r| r.turns += i)
             }))
             .child(line(inner))
             .child(
-                row().w(inner).justify_between().child(txt("敌人波次", 14., INK, 600)).child(
-                    row()
-                        .child(action(ico_btn("M5 12h14"), v, "remove-wave", move |s| {
-                            anyhow::ensure!(s.lab.script.waves.len() > 1, "至少保留一波");
-                            s.lab.edit(&s.lib, |r| {
-                                r.waves.remove(wave);
-                            })
-                        }))
-                        .child(action(ico_btn(PLUS), v, "add-wave", move |s| {
-                            anyhow::ensure!(s.lab.script.waves.len() < 5, "最多五波");
-                            s.lab.edit(&s.lib, |r| {
-                                let mut e = r.waves[wave].clone();
-                                e.name = format!("守卫 {}", r.waves.len() + 1);
-                                r.waves.push(e)
-                            })?;
-                            s.lab.wave = s.lab.script.waves.len() - 1;
-                            Ok(())
-                        })),
-                ),
+                row()
+                    .w(inner)
+                    .justify_between()
+                    .child(txt(tr("敌人波次", "Enemy waves"), 14., INK, 600))
+                    .child(
+                        row()
+                            .child(action(ico_btn("M5 12h14"), v, "remove-wave", move |s| {
+                                anyhow::ensure!(
+                                    s.lab.script.waves.len() > 1,
+                                    tr("至少保留一波", "Keep at least one wave")
+                                );
+                                s.lab.edit(&s.lib, |r| {
+                                    r.waves.remove(wave);
+                                })
+                            }))
+                            .child(action(ico_btn(PLUS), v, "add-wave", move |s| {
+                                anyhow::ensure!(
+                                    s.lab.script.waves.len() < 5,
+                                    tr("最多五波", "Up to five waves")
+                                );
+                                s.lab.edit(&s.lib, |r| {
+                                    let mut e = r.waves[wave].clone();
+                                    e.name = tr_format!("守卫 {}", "Guard {}", r.waves.len() + 1);
+                                    r.waves.push(e)
+                                })?;
+                                s.lab.wave = s.lab.script.waves.len() - 1;
+                                Ok(())
+                            })),
+                    ),
             );
         let mut tabs = row().gap(5.);
         for i in 0..r.waves.len() {
@@ -155,9 +179,9 @@ impl Nova {
                 pick(
                     inner,
                     if self.design.flat {
-                        if e.sprite.is_empty() { "内置敌机" } else { &e.sprite }
+                        if e.sprite.is_empty() { tr("内置敌机", "Default enemy") } else { &e.sprite }
                     } else if e.model.is_empty() {
-                        "赤曜守卫"
+                        tr("赤曜守卫", "Crimson Guard")
                     } else {
                         &e.model
                     },
@@ -167,22 +191,23 @@ impl Nova {
                 "enemy-bind",
                 Menu::Actor(true),
             ))
-            .child(stat(v, "ehp", inner, "敌方生命", e.hp, move |s, i| {
+            .child(stat(v, "ehp", inner, tr("敌方生命", "Enemy HP"), e.hp, move |s, i| {
                 s.lab.edit(&s.lib, |r| r.waves[wave].hp += 5 * i)
             }))
-            .child(stat(v, "atk", inner, "攻击强度", e.pattern[0], move |s, i| {
+            .child(stat(v, "atk", inner, tr("攻击强度", "Attack"), e.pattern[0], move |s, i| {
                 s.lab.edit(&s.lib, |r| {
                     for d in &mut r.waves[wave].pattern {
                         *d = (*d + i).clamp(0, 300)
                     }
                 })
             }))
-            .child(stat(v, "rage", inner, "半血增伤", e.rage, move |s, i| {
+            .child(stat(v, "rage", inner, tr("半血增伤", "Rage bonus"), e.rage, move |s, i| {
                 s.lab.edit(&s.lib, |r| r.waves[wave].rage += i)
             }))
             .child(txt(
-                format!(
+                tr_format!(
                     "循环攻击   {}",
+                    "Pattern   {}",
                     e.pattern.iter().map(|v| v.to_string()).collect::<Vec<_>>().join("  ›  ")
                 ),
                 12.,
@@ -190,13 +215,22 @@ impl Nova {
                 450,
             ));
         d.child(pos(16., h - 101., inner, 35.).child(menu(
-            pick(inner, if r.background.is_empty() { "战场背景" } else { &r.background }, PHOTO),
+            pick(
+                inner,
+                if r.background.is_empty() { tr("战场背景", "Battle backdrop") } else { &r.background },
+                PHOTO,
+            ),
             v,
             "background",
             Menu::Background,
         )))
         .child(pos(16., h - 57., inner, 38.).child(action(
-            chip(inner, 38., FIELD).child(ico(CLI, 15., LILAC)).child(txt("编辑脚本源码", 13., INK, 500)),
+            chip(inner, 38., FIELD).child(ico(CLI, 15., LILAC)).child(txt(
+                tr("编辑脚本源码", "Edit script JSON"),
+                13.,
+                INK,
+                500,
+            )),
             v,
             "script",
             |s| {
@@ -204,7 +238,7 @@ impl Nova {
                     battle::save(&s.lib, DRAFT, &s.lab.script, Some(&s.lab.script))?
                 }
                 crate::platform::edit(s.lib.0.join(DRAFT))?;
-                s.note("保存 JSON 后会自动刷新试玩");
+                s.note(tr("保存 JSON 后会自动刷新试玩", "Save the JSON to refresh the playtest"));
                 Ok(())
             },
         )))
@@ -217,12 +251,8 @@ impl Nova {
         let mut tabs = row().gap(5.);
         for (j, t) in b.script.skills.iter().enumerate() {
             tabs = tabs.child(action(
-                chip((inner - 10.) / 3., 32., if i == j { ACTIVE } else { FIELD }).child(txt(
-                    short(&t.name, 5),
-                    12.,
-                    INK,
-                    550,
-                )),
+                chip((inner - 10.) / 3., 32., if i == j { ACTIVE } else { FIELD })
+                    .child(txt(&t.name, 12., INK, 550)),
                 v,
                 ("skill", j),
                 move |s| {
@@ -235,58 +265,82 @@ impl Nova {
             .p(16.)
             .flex_col()
             .gap(if h < 710. { 10. } else { 14. })
-            .child(row().w(inner).justify_between().child(title("技能效果")).child(txt(
-                format!("0{} / 03", i + 1),
-                12.,
-                MUTED,
-                500,
-            )))
+            .child(
+                row().w(inner).justify_between().child(title(tr("技能效果", "Skill effects"))).child(txt(
+                    format!("0{} / 03", i + 1),
+                    12.,
+                    MUTED,
+                    500,
+                )),
+            )
             .child(tabs)
-            .child(stat(v, "damage", inner, "伤害", skill.damage, move |s, d| {
+            .child(stat(v, "damage", inner, tr("伤害", "Damage"), skill.damage, move |s, d| {
                 s.lab.edit(&s.lib, |r| r.skills[i].damage += d)
             }))
-            .child(stat(v, "guard", inner, "格挡", skill.guard, move |s, d| {
+            .child(stat(v, "guard", inner, tr("格挡", "Block"), skill.guard, move |s, d| {
                 s.lab.edit(&s.lib, |r| r.skills[i].guard += d)
             }))
-            .child(stat(v, "heal", inner, "回复", skill.heal, move |s, d| {
+            .child(stat(v, "heal", inner, tr("回复", "Heal"), skill.heal, move |s, d| {
                 s.lab.edit(&s.lib, |r| r.skills[i].heal += d)
             }))
-            .child(stat(v, "energy", inner, "能量变化", skill.energy, move |s, d| {
+            .child(stat(v, "energy", inner, tr("能量变化", "Energy"), skill.energy, move |s, d| {
                 s.lab.edit(&s.lib, |r| r.skills[i].energy += d)
             }))
             .child(line(inner))
-            .child(txt("本回合", 14., INK, 650))
-            .child(row().w(inner).justify_between().child(txt("当前能量", 13., MUTED, 500)).child(txt(
-                format!("{} / 5", b.state.energy),
-                14.,
-                ICE,
-                650,
-            )))
-            .child(row().w(inner).justify_between().child(txt("敌方下击", 13., MUTED, 500)).child(txt(
-                format!("{} 伤害", b.script.threat(b.state)),
-                14.,
-                RED,
-                650,
-            )))
+            .child(txt(tr("本回合", "This turn"), 14., INK, 650))
+            .child(
+                row()
+                    .w(inner)
+                    .justify_between()
+                    .child(txt(tr("当前能量", "Energy left"), 13., MUTED, 500))
+                    .child(txt(format!("{} / 5", b.state.energy), 14., ICE, 650)),
+            )
+            .child(
+                row()
+                    .w(inner)
+                    .justify_between()
+                    .child(txt(tr("敌方下击", "Next hit"), 13., MUTED, 500))
+                    .child(txt(
+                        tr_format!("{} 伤害", "{} damage", b.script.threat(b.state)),
+                        14.,
+                        RED,
+                        650,
+                    )),
+            )
             .child(line(inner))
             .child(txt(
-                format!("在 {} 回合内击破 {} 波敌人", b.script.turns, b.script.waves.len()),
+                tr_format!(
+                    "在 {} 回合内击破 {} 波敌人",
+                    "{} turns to clear {} waves",
+                    b.script.turns,
+                    b.script.waves.len()
+                ),
                 13.,
                 INK,
                 550,
             ))
-            .child(txt("按 1、2、3 出招，击破可免反击。", 12., MUTED, 450))
+            .child(txt(
+                tr("按 1、2、3 出招，击破可免反击。", "1–3 to act. Kills stop counters."),
+                12.,
+                MUTED,
+                450,
+            ))
             .child(pos(16., h - 106., inner, 40.).child(action(
-                chip(inner, 37., FIELD).child(txt("通关测试与画面验收", 13., INK, 550)),
+                chip(inner, 37., FIELD).child(txt(
+                    tr("通关测试与画面验收", "Test and review"),
+                    13.,
+                    INK,
+                    550,
+                )),
                 v,
                 "solve",
                 |s| {
-                    anyhow::ensure!(s.busy.is_none(), "已有任务正在运行");
+                    anyhow::ensure!(s.busy.is_none(), tr("已有任务正在运行", "A task is already running"));
                     let exe = std::env::current_exe()?;
                     let root = s.lib.0.clone();
                     let (tx, rx) = std::sync::mpsc::channel();
                     s.busy = Some((rx, std::time::Instant::now()));
-                    std::thread::spawn(move || {
+                    std::thread::spawn(crate::i18n::inherit(move || {
                         let run = || -> Result<serde_json::Value> {
                             let output =
                                 Command::new(exe).arg("--project").arg(root).arg("review").output()?;
@@ -298,13 +352,13 @@ impl Nova {
                             Ok(serde_json::from_slice(&output.stdout)?)
                         };
                         let _ = tx.send(run());
-                    });
+                    }));
                     Ok(())
                 },
             )))
             .child(pos(16., h - 59., inner, 41.).child(action(
                 chip(inner, 41., PRIMARY).child(ico("M4 12l5 5L20 6", 16., INK)).child(txt(
-                    "应用脚本",
+                    tr("应用脚本", "Apply script"),
                     14.,
                     INK,
                     600,
@@ -314,7 +368,10 @@ impl Nova {
                 |s| {
                     battle::save(&s.lib, LIVE, &s.lab.script, Some(&s.lab.script))?;
                     s.lab.applied = true;
-                    s.note("已应用 · 打包应用将包含此关卡");
+                    s.note(tr(
+                        "已应用 · 打包应用将包含此关卡",
+                        "Script applied. Your build will include this battle.",
+                    ));
                     Ok(())
                 },
             )))
@@ -475,15 +532,20 @@ impl Nova {
                 );
             }
         }
-        let button = if focus { "退出试玩" } else { "沉浸试玩" };
+        let button = if focus { tr("退出试玩", "Exit") } else { tr("沉浸试玩", "Playtest") };
         let nav = row()
             .w(width)
             .h(36.)
             .justify_between()
-            .child(txt(short(&r.title, 14), 17., INK, 650))
+            .child(
+                div()
+                    .max_w(if width < 610. { width - 386. } else { width - 436. })
+                    .child(txt(&r.title, 17., INK, 650)),
+            )
             .child(txt(
-                format!(
+                tr_format!(
                     "第 {} / {} 波     ·     回合 {} / {}",
+                    "Wave {}/{}   ·   Turn {}/{}",
                     t.wave + 1,
                     r.waves.len(),
                     t.turn.min(r.turns),
@@ -498,11 +560,11 @@ impl Nova {
                     .child(action(
                         chip(if width < 610. { 50. } else { 90. }, 34., ACTIVE).child(txt(
                             if self.replay.is_some() {
-                                "接管"
+                                tr("接管", "Play")
                             } else if width < 610. {
-                                "演示"
+                                tr("演示", "Demo")
                             } else {
-                                "演示  F8"
+                                tr("演示  F8", "Demo  F8")
                             },
                             13.,
                             INK,
@@ -534,11 +596,16 @@ impl Nova {
             .child(hp_bar(x, y + 56., width * 0.43, &r.hero, t.hp, r.hp, ICE))
             .child(hp_bar(x + width * 0.57, y + 56., width * 0.43, &enemy.name, t.enemy, enemy.hp, RED));
         let info = if finish == 0 {
-            format!("能量   {} / 5       敌方下击   {} 伤害", t.energy, r.threat(t))
+            tr_format!(
+                "能量   {} / 5       敌方下击   {} 伤害",
+                "Energy   {} / 5       Next hit   {} damage",
+                t.energy,
+                r.threat(t)
+            )
         } else if finish == 1 {
-            "防线稳固  ·  战斗胜利".into()
+            tr("防线稳固  ·  战斗胜利", "Station defended  ·  Victory").into()
         } else {
-            "防线失守  ·  战斗失败".into()
+            tr("防线失守  ·  战斗失败", "Station lost  ·  Defeat").into()
         };
         let cardw = (width - 20.) / 3.;
         if !b.log.is_empty() {
@@ -560,8 +627,8 @@ impl Nova {
         for (i, s) in r.skills.iter().enumerate() {
             let ready = finish == 0 && t.energy + s.energy >= 0;
             let tint = [ICE, 0x99edbf, 0xd5afff][i];
-            let label = format!("{}  {}", i + 1, short(&s.name, 7));
-            let effects = [("伤", s.damage), ("防", s.guard), ("疗", s.heal)]
+            let label = format!("{}  {}", i + 1, s.name);
+            let effects = [(tr("伤", "D"), s.damage), (tr("防", "B"), s.guard), (tr("疗", "H"), s.heal)]
                 .iter()
                 .filter(|(_, n)| *n != 0)
                 .map(|(k, n)| format!("{k}{n}"))
@@ -572,7 +639,7 @@ impl Nova {
                 .border_color(c(if ready { tint } else { LINE }))
                 .child(txt(label, 15., if ready { tint } else { MUTED }, 650))
                 .child(txt(
-                    format!("{effects}  能量{:+}", s.energy),
+                    tr_format!("{effects}  能量{:+}", "{effects}  EN{:+}", s.energy),
                     12.,
                     if ready { INK } else { MUTED },
                     500,
@@ -597,19 +664,28 @@ impl Nova {
                     .flex_col()
                     .gap(8.)
                     .child(txt(
-                        if finish == 1 { "战斗胜利" } else { "防线失守" },
+                        if finish == 1 {
+                            tr("战斗胜利", "Victory")
+                        } else {
+                            tr("防线失守", "Defeat")
+                        },
                         24.,
                         if finish == 1 { ICE } else { RED },
                         710,
                     ))
                     .child(txt(
-                        format!("{} 回合    ·    剩余生命 {}", t.turn.min(r.turns), t.hp),
+                        tr_format!(
+                            "{} 回合    ·    剩余生命 {}",
+                            "Turn {}    ·    {} HP left",
+                            t.turn.min(r.turns),
+                            t.hp
+                        ),
                         13.,
                         INK,
                         500,
                     ))
                     .child(action(
-                        chip(144., 44., PRIMARY).child(txt("再战一局", 15., INK, 600)),
+                        chip(144., 44., PRIMARY).child(txt(tr("再战一局", "Play again"), 15., INK, 600)),
                         v,
                         "again",
                         |s| {

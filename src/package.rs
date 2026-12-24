@@ -1,4 +1,5 @@
 //! Build a standalone native viewer, including only assets in the open folder.
+use crate::i18n::tr;
 use crate::library::{Library, stamp};
 use anyhow::{Context, Result, bail, ensure};
 use jian_ui::scene3d::Vec3;
@@ -23,19 +24,21 @@ pub const TARGETS: &[&str] = &[
     "web",
     "wechat",
 ];
-pub const LABELS: [&str; TARGETS.len()] = [
-    #[cfg(target_os = "macos")]
-    "macOS   /   Apple 芯片  .app",
-    "Android   /   测试签名  .apk",
-    #[cfg(target_os = "macos")]
-    "iOS   /   模拟器  .app",
-    #[cfg(target_os = "macos")]
-    "iOS   /   真机未签名  .ipa",
-    "Windows   /   x64 单文件  .exe",
-    "Linux   /   x64 运行包  .zip",
-    "Web   /   离线网页  .zip",
-    "微信小程序   /   开发者工具工程  .zip",
-];
+pub fn labels() -> [&'static str; TARGETS.len()] {
+    [
+        #[cfg(target_os = "macos")]
+        tr("macOS   /   Apple 芯片  .app", "macOS   /   Apple silicon  .app"),
+        tr("Android   /   测试签名  .apk", "Android   /   Debug signed  .apk"),
+        #[cfg(target_os = "macos")]
+        tr("iOS   /   模拟器  .app", "iOS   /   Simulator  .app"),
+        #[cfg(target_os = "macos")]
+        tr("iOS   /   真机未签名  .ipa", "iOS   /   Unsigned device  .ipa"),
+        tr("Windows   /   x64 单文件  .exe", "Windows   /   x64 executable  .exe"),
+        tr("Linux   /   x64 运行包  .zip", "Linux   /   x64 bundle  .zip"),
+        tr("Web   /   离线网页  .zip", "Web   /   Offline site  .zip"),
+        tr("微信小程序   /   开发者工具工程  .zip", "WeChat   /   Mini Program  .zip"),
+    ]
+}
 fn mesh(m: &op_editor_core::model3d::Model3d) -> Result<Vec<u8>> {
     let scene = op_editor_ui::widgets::model3d::scene(m, 1., 0.);
     pack_geometry(scene.objects)
@@ -78,7 +81,7 @@ pub(crate) fn pack_geometry(objects: Vec<jian_ui::scene3d::Object3d>) -> Result<
         }
         indices.extend(o.mesh.indices().iter().map(|idx| start + *idx));
     }
-    ensure!(!verts.is_empty() && verts.len() < 4_000_000, "模型为空或过大");
+    ensure!(!verts.is_empty() && verts.len() < 4_000_000, tr("模型为空或过大", "Model empty or too large"));
     let center = (lo + hi) * 0.5;
     let size = (hi - lo).max_element() * 0.5;
     let mut out = Vec::with_capacity(8 + 36 * verts.len() + 4 * indices.len());
@@ -97,13 +100,21 @@ pub(crate) fn pack_geometry(objects: Vec<jian_ui::scene3d::Object3d>) -> Result<
     Ok(out)
 }
 fn run(dir: &Path, exe: &str, args: &[&str]) -> Result<()> {
-    let status =
-        Command::new(exe).args(args).current_dir(dir).output().with_context(|| format!("未找到 {exe}"))?;
+    let status = Command::new(exe)
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .with_context(|| tr_format!("未找到 {exe}", "Could not find {exe}"))?;
     if !status.status.success() {
         let error = String::from_utf8_lossy(&status.stderr);
         let log = dir.join("build.log");
         fs::write(&log, format!("{}\n{error}", String::from_utf8_lossy(&status.stdout)))?;
-        bail!("{exe} 失败，请查看 {} · {}", log.display(), error.lines().next().unwrap_or(""))
+        bail!(tr_format!(
+            "{exe} 失败，请查看 {} · {}",
+            "{exe} failed. See {} · {}",
+            log.display(),
+            error.lines().next().unwrap_or("")
+        ))
     }
     Ok(())
 }
@@ -119,17 +130,24 @@ pub fn build_with_appid(
     name: Option<&str>,
     appid: Option<&str>,
 ) -> Result<Value> {
-    ensure!(TARGETS.contains(&target), "当前编辑器不支持此目标，请选择 {}", TARGETS.join("、"));
+    ensure!(
+        TARGETS.contains(&target),
+        tr_format!(
+            "当前编辑器不支持此目标，请选择 {}",
+            "Unsupported target. Choose from {}",
+            TARGETS.join(tr("、", ", "))
+        )
+    );
     let entries = lib.list()?;
     let battle = crate::battle::read(lib, crate::battle::LIVE)?;
-    ensure!(battle.is_some() || !entries.is_empty(), "请先添加素材");
+    ensure!(battle.is_some() || !entries.is_empty(), tr("请先添加素材", "Add an asset first"));
     let title = name
         .or_else(|| battle.as_ref().map(|r| r.title.as_str()))
         .or_else(|| lib.0.file_name()?.to_str())
         .unwrap_or("OP Nova Preview");
     ensure!(
         title.len() <= 120 && !title.trim().is_empty() && !title.chars().any(char::is_control),
-        "应用名无效"
+        tr("应用名无效", "Invalid app name")
     );
     let mut hash = DefaultHasher::new();
     lib.0.hash(&mut hash);
@@ -167,7 +185,10 @@ pub fn build_with_appid(
     fs::write(assets.join("index.json"), serde_json::to_vec(&json!({"title":title,"items":items}))?)?;
     if let Some(script) = &battle {
         let graph = script.compile()?;
-        ensure!(!graph.path.is_empty(), "已应用的脚本缺少通关路径");
+        ensure!(
+            !graph.path.is_empty(),
+            tr("已应用的脚本缺少通关路径", "Applied script has no winning path")
+        );
         let mut actors = vec![];
         for (index, file) in
             std::iter::once(&script.model).chain(script.waves.iter().map(|e| &e.model)).enumerate()
@@ -182,7 +203,7 @@ pub fn build_with_appid(
                     let n = entries
                         .iter()
                         .position(|e| e.file == *sprite && e.image)
-                        .context("未找到精灵图")?;
+                        .context(tr("未找到精灵图", "Sprite not found"))?;
                     items[n]["file"].as_str().unwrap().to_string()
                 };
                 actors.push(file);

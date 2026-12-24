@@ -32,7 +32,7 @@ impl Nova {
             top = top
                 .child(menu(
                     subtle(row().h(31.).px(10.))
-                        .child(txt("透视", 13., INK, 500))
+                        .child(txt(tr("透视", "Perspective"), 13., INK, 500))
                         .child(ico(DOWN, 12., MUTED)),
                     v,
                     "view",
@@ -70,7 +70,7 @@ impl Nova {
         let focus = glass(row().absolute().right(14.).top(0.).h(39.).px(12.), 0.78)
             .rounded(12.)
             .child(ico(FOCUS, 16., INK))
-            .child(txt("专注", 13., INK, 500))
+            .child(txt(tr("专注", "Focus"), 13., INK, 500))
             .child(txt("Tab", 11., MUTED, 500));
         let mut scene = area.child(top).child(action(focus, v, "focus", |s| {
             s.toggle_focus();
@@ -79,7 +79,7 @@ impl Nova {
         if let Some(m) = self.spec() {
             scene = scene.child(
                 row().absolute().right(18.).bottom(10.).gap(5.).child(ico(LAYERS, 14., MUTED)).child(txt(
-                    format!("{} 个部件", m.parts.len()),
+                    tr_format!("{} 个部件", "{} parts", m.parts.len()),
                     12.,
                     MUTED,
                     500,
@@ -88,7 +88,10 @@ impl Nova {
         }
         if self.current.is_empty() {
             scene = scene.child(pos(0., h * 0.4, w, 52.).items_center().justify_center().child(txt(
-                "拖入图片、.op 模型，或在下方开始创作",
+                tr(
+                    "拖入图片、.op 模型，或在下方开始创作",
+                    "Drop an image or .op model here, or enter a prompt below",
+                ),
                 16.,
                 INK,
                 500,
@@ -102,7 +105,7 @@ impl Nova {
             .iter()
             .find(|e| e.file == self.current)
             .map(|e| e.name.as_str())
-            .unwrap_or("空项目");
+            .unwrap_or(tr("空项目", "Empty project"));
         let button = |path| subtle(row().size(33.).justify_center()).child(ico(path, 17., INK));
         let dock = glass(row().px(7.).gap(5.).h(49.), 0.87)
             .child(action(button("M15 5l-7 7 7 7"), v, "previous-asset", |s| s.browse(-1)))
@@ -127,7 +130,7 @@ impl Nova {
             .child(action(
                 subtle(row().h(33.).px(10.))
                     .child(ico(RESTORE, 16., INK))
-                    .child(txt("退出专注", 13., INK, 500))
+                    .child(txt(tr("退出专注", "Exit focus"), 13., INK, 500))
                     .child(txt("Esc", 11., MUTED, 500)),
                 v,
                 "exit-focus",

@@ -58,51 +58,99 @@ impl Element for Sky {
         }
     }
 }
-pub(super) fn wrap(s: &str, max: f32) -> Vec<String> {
-    let mut lines = vec![];
-    let mut line = String::new();
+// Keep byte ranges so wrapping a word also moves the caret to the right line.
+fn wrap(s: &str, max: f32) -> Vec<std::ops::Range<usize>> {
+    let mut lines = Vec::new();
+    let mut start = 0;
     let mut width = 0.;
-    for ch in s.chars() {
-        let n = if ch.is_ascii() { 0.59 } else { 1. };
-        if ch == '\n' || width + n > max {
-            lines.push(std::mem::take(&mut line));
+    let mut word_start = None;
+    for (at, ch) in s.char_indices() {
+        if ch == '\n' {
+            lines.push(start..at);
+            start = at + 1;
             width = 0.;
-            if ch == '\n' {
-                continue;
-            }
+            word_start = None;
+            continue;
         }
-        line.push(ch);
+        let n = if ch.is_ascii() { 0.59 } else { 1. };
+        if at > start && width + n > max && !ch.is_ascii_whitespace() {
+            // CJK and words wider than the field can break at a character.
+            let (end, used) = word_start.take().filter(|_| ch.is_ascii_graphic()).unwrap_or((at, width));
+            lines.push(start..end);
+            start = end;
+            width -= used;
+        }
         width += n;
+        if ch.is_whitespace() || !ch.is_ascii() {
+            word_start = Some((at + ch.len_utf8(), width));
+        }
     }
-    lines.push(line);
+    lines.push(start..s.len());
     lines
 }
+
+#[test]
+fn wrap_brief_in_both_languages() {
+    let s = "Build a planet\n星球🌍轨道战斗";
+    let lines = wrap(s, 4.5);
+    let text = lines.iter().map(|r| &s[r.clone()]).collect::<Vec<_>>();
+    assert_eq!(text, ["Build a ", "planet", "星球🌍轨", "道战斗"]);
+    let long = "Nova abcdefghijkl";
+    let pieces = wrap(long, 4.5).into_iter().map(|r| &long[r]).collect::<Vec<_>>();
+    assert_eq!(pieces, ["Nova ", "abcdefg", "hijkl"]);
+    assert_eq!(pieces.concat(), long);
+}
+
 impl Nova {
     fn brief_box(&self, v: &Entity<Self>, w: f32, h: f32) -> Div {
-        const IDEAS: [(&str, &str, &str); 4] = [
+        let ideas: [(&str, &str, &str); 4] = [
             (
-                "轨道守卫",
-                "我想驾驶一架小飞船，守住星球上空的最后一座灯塔。",
-                "敌舰轮番逼近，我要在开火、蓄能和撑起护盾之间做选择。",
+                tr("轨道守卫", "Orbital Guard"),
+                tr(
+                    "我想驾驶一架小飞船，守住星球上空的最后一座灯塔。",
+                    "I pilot a small ship guarding the last beacon above the planet.",
+                ),
+                tr(
+                    "敌舰轮番逼近，我要在开火、蓄能和撑起护盾之间做选择。",
+                    "As each fleet closes in, I can fire, charge up or raise my shields.",
+                ),
             ),
             (
-                "云端邮局",
-                "做一款慢节奏的飞行游戏，玩家给漂浮的小岛送信。",
-                "每封回信都会改变航线，最后能拼出一张会唱歌的地图。",
+                tr("云端邮局", "Sky Mail"),
+                tr(
+                    "做一款慢节奏的飞行游戏，玩家给漂浮的小岛送信。",
+                    "A slow-paced flying game about delivering mail to floating islands.",
+                ),
+                tr(
+                    "每封回信都会改变航线，最后能拼出一张会唱歌的地图。",
+                    "Each reply changes my route until the paths form a singing map.",
+                ),
             ),
             (
-                "深海回声",
-                "我想让玩家驾驶潜水艇，在黑暗的海沟里寻找失联的船队。",
-                "声呐能照亮残骸，也会惊醒藏在礁石后的巨兽。",
+                tr("深海回声", "Deep Echoes"),
+                tr(
+                    "我想让玩家驾驶潜水艇，在黑暗的海沟里寻找失联的船队。",
+                    "Pilot a submarine into a dark trench to find a missing fleet.",
+                ),
+                tr(
+                    "声呐能照亮残骸，也会惊醒藏在礁石后的巨兽。",
+                    "Sonar reveals wrecks, but it also wakes the beasts behind the reef.",
+                ),
             ),
             (
-                "森林夜班车",
-                "玩家开着末班电车穿过森林，乘客都是迷路的小动物。",
-                "听它们讲故事，猜出正确的车站，天亮前把大家送回家。",
+                tr("森林夜班车", "Midnight Tram"),
+                tr(
+                    "玩家开着末班电车穿过森林，乘客都是迷路的小动物。",
+                    "Drive the last tram through a forest full of lost animals.",
+                ),
+                tr(
+                    "听它们讲故事，猜出正确的车站，天亮前把大家送回家。",
+                    "Listen to their stories to find each stop and get them home by dawn.",
+                ),
             ),
         ];
         if self.design.text.is_empty() && self.composing.is_empty() && !self.typing {
-            let (topic, a, b) = IDEAS[self.design.idea % IDEAS.len()];
+            let (topic, a, b) = ideas[self.design.idea % ideas.len()];
             let ghost = v_flex()
                 .w(w)
                 .h(h)
@@ -113,7 +161,7 @@ impl Nova {
                 .border_1()
                 .border_color(c(0x383d54))
                 .child(row().gap(7.).child(ico(SPARK, 16., 0xab9adf)).child(txt(
-                    format!("灵感示例   /   {topic}"),
+                    tr_format!("灵感示例   /   {topic}", "Try an idea   /   {topic}"),
                     12.,
                     0xb4a4e5,
                     550,
@@ -130,21 +178,21 @@ impl Nova {
                         .items_center()
                         .child(action(
                             subtle(row().h(32.).px(7.)).child(ico(ROTATE, 14., MUTED)).child(txt(
-                                "换个灵感",
+                                tr("换个灵感", "Another idea"),
                                 12.,
                                 MUTED,
                                 500,
                             )),
                             v,
                             "shuffle",
-                            |s| {
-                                s.design.idea = (s.design.idea + 1) % IDEAS.len();
+                            move |s| {
+                                s.design.idea = (s.design.idea + 1) % ideas.len();
                                 Ok(())
                             },
                         ))
                         .child(action(
                             chip(108., 32., 0x25243d)
-                                .child(txt("使用示例", 12., 0xd3c6ff, 550))
+                                .child(txt(tr("使用示例", "Use idea"), 12., 0xd3c6ff, 550))
                                 .child(ico("M6 18L18 6M7 6h11v11", 14., LILAC)),
                             v,
                             "example",
@@ -167,13 +215,17 @@ impl Nova {
         }
         let hint = self.design.text.is_empty() && self.composing.is_empty();
         if hint {
-            content.push_str(" 从一句话开始，写下你的游戏构想…");
+            content.push_str(tr(
+                " 从一句话开始，写下你的游戏构想…",
+                " Start with a sentence about your game…",
+            ));
         }
         let cols = (w - 48.) / 16.;
         let lines = wrap(&content, cols);
         let visible = ((h - 36.) / 26.).floor() as usize;
         let offset = if self.typing {
-            wrap(&self.design.text[..self.design.caret], cols).len().saturating_sub(visible)
+            let caret = self.design.caret + self.composing.len();
+            lines.partition_point(|line| line.start <= caret).saturating_sub(visible)
         } else {
             self.design.scroll
         };
@@ -189,7 +241,7 @@ impl Nova {
             .overflow_hidden();
         for line in lines.iter().skip(offset).take(visible) {
             input = input.child(div().w_full().h(26.).flex_shrink_0().child(txt(
-                line,
+                &content[line.clone()],
                 16.,
                 if hint {
                     MUTED
@@ -229,9 +281,12 @@ impl Nova {
         let plan = self.design.plan.as_ref().unwrap();
         let inner = width - 48.;
         let mut panel = glass(v_flex().w(width).h(height).p(23.).gap(14.), 0.94).child(
-            row().w(inner).justify_between().child(txt(short(&plan.title, 24), 24., INK, 700)).child(
-                action(
-                    chip(106., 32., FIELD).child(txt("修改整体描述", 12., INK, 550)),
+            row()
+                .w(inner)
+                .justify_between()
+                .child(div().max_w(inner - 120.).child(txt(&plan.title, 24., INK, 700)))
+                .child(action(
+                    chip(106., 32., FIELD).child(txt(tr("修改整体描述", "Edit brief"), 12., INK, 550)),
                     v,
                     "edit-brief",
                     |s| {
@@ -239,11 +294,10 @@ impl Nova {
                         s.typing = true;
                         Ok(())
                     },
-                ),
-            ),
+                )),
         );
-        for line in wrap(&plan.pitch, inner / 14. - 2.).iter().take(2) {
-            panel = panel.child(txt(line, 14., 0xc9cbe1, 450))
+        for line in wrap(&plan.pitch, inner / 14. - 2.).into_iter().take(2) {
+            panel = panel.child(txt(&plan.pitch[line], 14., 0xc9cbe1, 450))
         }
         let count = if height > 560. { 4 } else { 3 };
         let pages = plan.tasks.len().div_ceil(count);
@@ -254,10 +308,15 @@ impl Nova {
                 .child(
                     row()
                         .gap(14.)
-                        .child(txt(format!("制作清单   ·   {} 项", plan.tasks.len()), 14., LILAC, 650))
+                        .child(txt(
+                            tr_format!("制作清单   ·   {} 项", "Tasks   ·   {}", plan.tasks.len()),
+                            14.,
+                            LILAC,
+                            650,
+                        ))
                         .child(action(
                             chip(114., 33., PRIMARY).child(ico(ROUTE, 16., INK)).child(txt(
-                                "调度制作",
+                                tr("调度制作", "Task queue"),
                                 13.,
                                 INK,
                                 600,
@@ -286,20 +345,15 @@ impl Nova {
         for (i, t) in plan.tasks.iter().enumerate().skip(self.design.page * count).take(count) {
             let task: Task = t.clone();
             let (icon, kind) = match t.kind.as_str() {
-                "battle" => (SWORD, "战斗脚本"),
-                "model" => (CUBE, "3D 模型"),
-                _ => (PHOTO, "图像"),
+                "battle" => (SWORD, tr("战斗脚本", "Battle script")),
+                "model" => (CUBE, tr("3D 模型", "3D model")),
+                _ => (PHOTO, tr("图像", "Image")),
             };
             let label = v_flex()
                 .gap(6.)
                 .w(inner - 108.)
-                .child(row().child(txt(kind, 12., LILAC, 500)).child(txt(
-                    short(&t.name, 18),
-                    15.,
-                    INK,
-                    600,
-                )))
-                .child(txt(short(&t.brief, ((inner - 112.) / 13.) as usize), 13., MUTED, 450));
+                .child(row().child(txt(kind, 12., LILAC, 500)).child(txt(&t.name, 15., INK, 600)))
+                .child(txt(&t.brief, 13., MUTED, 450));
             panel = panel.child(action(
                 chip(inner, 78., FIELD)
                     .px(14.)
@@ -356,7 +410,12 @@ impl Nova {
                         .w(inner)
                         .h(31.)
                         .justify_between()
-                        .child(row().child(ico(BOOK, 19., LILAC)).child(txt("游戏设计", 15., LILAC, 600)))
+                        .child(row().child(ico(BOOK, 19., LILAC)).child(txt(
+                            tr("游戏设计", "Design"),
+                            15.,
+                            LILAC,
+                            600,
+                        )))
                         .child(row().gap(3.).children([true, false].into_iter().map(|flat| {
                             let name = if flat { "2D" } else { "3D" };
                             action(
@@ -374,8 +433,16 @@ impl Nova {
                             )
                         }))),
                 )
-                .child(txt("你想做一款什么样的游戏？", 29., INK, 700))
-                .child(txt("写下你的想法，工坊会把它拆成可以逐项制作的任务。", 14., 0xbfc2d9, 450))
+                .child(txt(tr("你想做一款什么样的游戏？", "What game do you want to make?"), 29., INK, 700))
+                .child(txt(
+                    tr(
+                        "写下你的想法，工坊会把它拆成可以逐项制作的任务。",
+                        "Describe your idea and OP Nova will break it down into tasks.",
+                    ),
+                    14.,
+                    0xbfc2d9,
+                    450,
+                ))
                 .child(self.brief_box(v, inner, height - 240.))
                 .child(
                     row()
@@ -384,12 +451,18 @@ impl Nova {
                         .child(txt(
                             if self.design.text.is_empty() {
                                 if !cfg!(target_os = "macos") {
-                                    "Enter 换行      /      Ctrl + Enter 拆分任务"
+                                    tr(
+                                        "Enter 换行      /      Ctrl + Enter 拆分任务",
+                                        "Enter for a new line      /      Ctrl + Enter to create tasks",
+                                    )
                                 } else {
-                                    "Enter 换行      /      Cmd + Enter 拆分任务"
+                                    tr(
+                                        "Enter 换行      /      Cmd + Enter 拆分任务",
+                                        "Enter for a new line      /      Cmd + Enter to create tasks",
+                                    )
                                 }
                             } else {
-                                "已保存到项目  ·  game.md"
+                                tr("已保存到项目  ·  game.md", "Saved to project  ·  game.md")
                             },
                             12.,
                             MUTED,
@@ -408,7 +481,7 @@ impl Nova {
                     .justify_between()
                     .child(action(
                         subtle(row().h(38.).px(9.)).child(txt(
-                            if self.design.plan.is_some() { "返回制作清单" } else { "手动拆分" },
+                            if self.design.plan.is_some() { tr("返回制作清单", "Back to tasks") } else { tr("手动拆分", "Plan manually") },
                             13.,
                             MUTED,
                             550,
@@ -420,21 +493,21 @@ impl Nova {
                                 s.design.editing = false;
                                 return Ok(());
                             }
-                            anyhow::ensure!(!s.design.text.trim().is_empty(), "先写下游戏的整体描述");
+                            anyhow::ensure!(!s.design.text.trim().is_empty(), tr("先写下游戏的整体描述", "Describe your game first"));
                             let plan = crate::design::Plan {
-                                title: "我的游戏".into(),
+                                title: tr("我的游戏", "My Game").into(),
                                 pitch: short(&s.design.text.replace('\n', " "), 100),
                                 tasks: [
-                                    ("image", "设计场景", "按整体设定设计主场景背景，预留角色和交互空间。"),
+                                    ("image", tr("设计场景", "Design the scene"), tr("按整体设定设计主场景背景，预留角色和交互空间。", "Design a backdrop that fits the brief. Leave room for characters and interactions.")),
                                     if s.design.flat {
-                                        ("image", "绘制角色", "按整体设定绘制透明背景的 2D 角色精灵。")
+                                        ("image", tr("绘制角色", "Draw the player"), tr("按整体设定绘制透明背景的 2D 角色精灵。", "Draw a 2D player sprite on a transparent background using the game brief."))
                                     } else {
-                                        ("model", "制作主角", "按整体设定制作可编辑的主角模型。")
+                                        ("model", tr("制作主角", "Model the player"), tr("按整体设定制作可编辑的主角模型。", "Create an editable model of the main character using the game brief."))
                                     },
                                     (
                                         "battle",
-                                        "设计战斗",
-                                        "根据设定设计技能、敌人行为与波次，确保可以通关。",
+                                        tr("设计战斗", "Design combat"),
+                                        tr("根据设定设计技能、敌人行为与波次，确保可以通关。", "Design skills and enemy waves that fit the brief and can be beaten."),
                                     ),
                                 ]
                                 .iter()
@@ -454,7 +527,7 @@ impl Nova {
                     ))
                     .child(action(
                         chip(161., 40., PRIMARY).child(ico(SPARK, 17., INK)).child(txt(
-                            if self.busy.is_some() { "正在拆分…" } else { "AI 拆分制作任务" },
+                            if self.busy.is_some() { tr("正在拆分…", "Planning…") } else { tr("AI 拆分制作任务", "Plan with AI") },
                             14.,
                             INK,
                             650,

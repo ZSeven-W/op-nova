@@ -1,4 +1,5 @@
 //! Resolve task requirements against local programs, cached catalogs and user preferences.
+use crate::i18n::tr;
 use crate::{
     discovery,
     library::atomic,
@@ -9,11 +10,22 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{collections::BTreeSet, fs};
 pub const NAMES: [&str; 5] = ["text", "image", "model", "battle", "plan"];
-pub const LABELS: [&str; 5] = ["提示词润色", "图像生成", "3D 建模", "战斗脚本", "游戏策划"];
+pub fn label(k: usize) -> &'static str {
+    [
+        tr("提示词润色", "Prompt editing"),
+        tr("图像生成", "Image creation"),
+        tr("3D 建模", "3D modeling"),
+        tr("战斗脚本", "Battle script"),
+        tr("游戏策划", "Game planning"),
+    ][k]
+}
 pub const ORDER: [usize; 5] = [4, 0, 1, 2, 3];
 pub const FLOW: &str = "Google Flow";
 pub fn kind(v: &str) -> Result<usize> {
-    NAMES.iter().position(|s| *s == v).context("任务需为 plan、text、image、model 或 battle")
+    NAMES.iter().position(|s| *s == v).context(tr(
+        "任务需为 plan、text、image、model 或 battle",
+        "Choose plan, text, image, model or battle",
+    ))
 }
 pub fn slot(k: usize) -> usize {
     if k == 4 { 0 } else { k }
@@ -66,15 +78,18 @@ impl Settings {
     pub fn load() -> Result<Self> {
         let path = support().join("dispatch.json");
         if path.exists() {
-            let s: Self = serde_json::from_slice(&fs::read(path)?)
-                .context("调度配置格式无效，请检查 dispatch.json")?;
-            ensure!((1..=3).contains(&s.workers), "并行数应为 1–3");
+            let s: Self = serde_json::from_slice(&fs::read(path)?).context(tr(
+                "调度配置格式无效，请检查 dispatch.json",
+                "Invalid routing settings. Check dispatch.json.",
+            ))?;
+            ensure!((1..=3).contains(&s.workers), tr("并行数应为 1–3", "Set concurrency to 1–3"));
             return Ok(s);
         }
         let mut s = Self::default();
         // A missing legacy entry meant "use the default", not a user override.
         if let Ok(bytes) = fs::read(support().join("settings.json")) {
-            let v: Value = serde_json::from_slice(&bytes).context("旧版 settings.json 格式错误")?;
+            let v: Value = serde_json::from_slice(&bytes)
+                .context(tr("旧版 settings.json 格式错误", "Invalid legacy settings.json"))?;
             for k in ORDER {
                 if let Some(name) = v["provider"][slot(k)].as_str().filter(|s| !s.is_empty()) {
                     let id = v["model"][slot(k)].as_str().unwrap_or("");
@@ -92,19 +107,28 @@ impl Settings {
         atomic(&support().join("dispatch.json"), &serde_json::to_vec_pretty(self)?)
     }
     pub fn validate_choice(k: usize, t: &Target) -> Result<()> {
-        ensure!(tools::providers(slot(k)).contains(&t.provider), "此工具不支持该任务");
+        ensure!(
+            tools::providers(slot(k)).contains(&t.provider),
+            tr("此工具不支持该任务", "This tool does not support the task")
+        );
         ensure!(
             t.model.len() <= 256 && !t.model.starts_with('-') && !t.model.chars().any(char::is_control),
-            "模型 ID 无效"
+            tr("模型 ID 无效", "Invalid model ID")
         );
-        ensure!(t.provider != FLOW || t.model.is_empty(), "Flow 在网页中选择模型");
+        ensure!(
+            t.provider != FLOW || t.model.is_empty(),
+            tr("Flow 在网页中选择模型", "Choose the Flow model on the web")
+        );
         Ok(())
     }
     pub fn set(&mut self, k: usize, r: Rule) -> Result<()> {
-        ensure!(r.priority.len() <= 8, "每项最多配置 8 个候选模型");
+        ensure!(
+            r.priority.len() <= 8,
+            tr("每项最多配置 8 个候选模型", "Choose up to eight models per task")
+        );
         for (i, t) in r.priority.iter().enumerate() {
             Self::validate_choice(k, t)?;
-            ensure!(!r.priority[..i].contains(t), "同一模型不能重复添加");
+            ensure!(!r.priority[..i].contains(t), tr("同一模型不能重复添加", "Model already added"));
         }
         self.rules[k] = r;
         Ok(())

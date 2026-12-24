@@ -1,4 +1,5 @@
 use super::*;
+use crate::i18n::{self, Language};
 
 impl Nova {
     fn choices(&self, m: Menu) -> (&'static str, Vec<String>, Option<usize>) {
@@ -8,27 +9,37 @@ impl Nova {
                 let enabled = crate::acp::enabled();
                 let mut list = crate::acp::scan()
                     .into_iter()
-                    .map(|a| format!("{}  {}", if enabled.contains(&a) { "停用" } else { "启用" }, a.name))
+                    .map(|a| {
+                        format!(
+                            "{}  {}",
+                            if enabled.contains(&a) {
+                                tr("停用", "Disable")
+                            } else {
+                                tr("启用", "Enable")
+                            },
+                            a.name
+                        )
+                    })
                     .collect::<Vec<_>>();
-                list.push("编辑其他 ACP 启动配置…".into());
-                ("自动发现 ACP", list, None)
+                list.push(tr("编辑其他 ACP 启动配置…", "Edit ACP launch settings…").into());
+                (tr("自动发现 ACP", "Discover ACP agents"), list, None)
             }
             Menu::Background => {
-                let mut names = vec!["内置轨道站".to_owned()];
+                let mut names = vec![tr("内置轨道站", "Orbital Station").to_owned()];
                 names.extend(self.entries.iter().filter(|e| e.image).map(|e| e.file.clone()));
-                ("战场背景", names, None)
+                (tr("战场背景", "Battle backdrop"), names, None)
             }
             Menu::Actor(_) => {
-                let mut options = vec!["内置飞行器".to_string()];
+                let mut options = vec![tr("内置飞行器", "Default ship").to_string()];
                 options.extend(
                     self.entries.iter().filter(|e| e.image == self.design.flat).map(|e| e.file.clone()),
                 );
-                ("绑定模型", options, None)
+                (tr("绑定模型", "Choose an asset"), options, None)
             }
             Menu::Tool(k) => {
                 let names = providers(crate::routing::slot(k));
                 let selected = names.iter().position(|n| n == &self.panel.selected.provider);
-                (crate::routing::LABELS[k], names, selected)
+                (crate::routing::label(k), names, selected)
             }
             Menu::Model(k) => {
                 let mut names = models(&self.panel.selected.provider, crate::routing::slot(k));
@@ -38,84 +49,119 @@ impl Nova {
                         *id = crate::discovery::display(&self.panel.selected.provider, id);
                     }
                     names.push(if self.discovery.pending(&self.panel.selected.provider) {
-                        "正在读取模型…".into()
+                        tr("正在读取模型…", "Loading models…").into()
                     } else {
-                        "刷新模型列表".into()
+                        tr("刷新模型列表", "Refresh model list").into()
                     });
                 }
-                names[0] = "自动选择".into();
-                names.push("输入其他模型 ID…".into());
-                ("选择模型", names, selected)
+                names[0] = tr("自动选择", "Auto").into();
+                names.push(tr("输入其他模型 ID…", "Enter a model ID…").into());
+                (tr("选择模型", "Choose a model"), names, selected)
             }
             Menu::Part => (
-                "选择部件",
+                tr("选择部件", "Choose a part"),
                 self.spec().unwrap().parts.iter().map(|p| p.id.clone()).collect(),
                 Some(self.active),
             ),
+            Menu::Language => (
+                "Language / 语言",
+                labels(&[tr("跟随系统", "System default"), "简体中文", "English"]),
+                Language::OPTIONS.iter().position(|option| *option == i18n::current()),
+            ),
             Menu::Project => (
-                "项目",
+                tr("项目", "Project"),
                 labels(&[
-                    "新建或打开项目文件夹…",
-                    "打开当前项目目录",
-                    "试玩 · 星潮突围",
-                    "打开示例 · 轨道防线",
-                    "回到设计实验室",
+                    tr("新建或打开项目文件夹…", "New or open project…"),
+                    tr("打开当前项目目录", "Show project folder"),
+                    tr("试玩 · 星潮突围", "Play Star Surge"),
+                    tr("打开示例 · 轨道防线", "Open Orbital Defense"),
+                    tr("回到设计实验室", "Return to Design Lab"),
+                    "Language / 语言",
                 ]),
                 None,
             ),
             Menu::Add => {
-                let mut items = labels(&["导入图片、.op、GLB 或 glTF…", "新建 3D 模型"]);
+                let mut items = labels(&[
+                    tr("导入图片、.op、GLB 或 glTF…", "Import image, .op, GLB or glTF…"),
+                    tr("新建 3D 模型", "New 3D model"),
+                ]);
                 if self.spec().is_some() {
                     items.extend(
-                        ["长方体", "球体", "圆柱", "圆锥", "圆环", "胶囊"]
-                            .iter()
-                            .map(|v| format!("添加部件  /  {v}")),
+                        [
+                            tr("长方体", "Box"),
+                            tr("球体", "Sphere"),
+                            tr("圆柱", "Cylinder"),
+                            tr("圆锥", "Cone"),
+                            tr("圆环", "Torus"),
+                            tr("胶囊", "Capsule"),
+                        ]
+                        .iter()
+                        .map(|v| tr_format!("添加部件  /  {v}", "Add part  /  {v}")),
                     );
                 }
-                ("添加素材", items, None)
+                (tr("添加素材", "Add asset"), items, None)
             }
-            Menu::View => ("视角", labels(&["默认透视", "正面", "右侧", "俯视", "背面"]), None),
-            Menu::Settings => (
-                "工具设置",
+            Menu::View => (
+                tr("视角", "View"),
                 labels(&[
-                    "模型调度",
-                    "本机工具",
-                    "执行记录",
-                    "编辑 CLI / MCP 工具配置…",
-                    "检查工具配置",
-                    "打开生成日志",
-                    "制作队列",
-                    "自动发现 ACP",
+                    tr("默认透视", "Default perspective"),
+                    tr("正面", "Front"),
+                    tr("右侧", "Right"),
+                    tr("俯视", "Top"),
+                    tr("背面", "Back"),
+                ]),
+                None,
+            ),
+            Menu::Settings => (
+                tr("工具设置", "Tool settings"),
+                labels(&[
+                    tr("模型调度", "Model routing"),
+                    tr("本机工具", "Local tools"),
+                    tr("执行记录", "Run history"),
+                    tr("编辑 CLI / MCP 工具配置…", "Edit CLI / MCP settings…"),
+                    tr("检查工具配置", "Check tool settings"),
+                    tr("打开生成日志", "Open generation logs"),
+                    tr("制作队列", "Task queue"),
+                    tr("自动发现 ACP", "Discover ACP agents"),
                 ]),
                 None,
             ),
             Menu::Package => (
                 if self.lib.0.join(crate::battle::LIVE).exists() {
-                    "打包应用 · 战斗关卡"
+                    tr("打包应用 · 战斗关卡", "Build game")
                 } else {
-                    "打包应用 · 交互式作品集"
+                    tr("打包应用 · 交互式作品集", "Build interactive gallery")
                 },
-                labels(&crate::package::LABELS),
+                labels(&crate::package::labels()),
                 None,
             ),
             Menu::Developer => (
-                "开发者工具",
-                labels(&["命令行   ·   CLI", "MCP 服务   ·   stdio", "自动发现 ACP", "接入外部工具…"]),
+                tr("开发者工具", "Developer tools"),
+                labels(&[
+                    tr("命令行   ·   CLI", "Command line   ·   CLI"),
+                    tr("MCP 服务   ·   stdio", "MCP server   ·   stdio"),
+                    tr("自动发现 ACP", "Discover ACP agents"),
+                    tr("接入外部工具…", "Connect tools…"),
+                ]),
                 None,
             ),
             Menu::CLI => (
-                "命令行",
+                tr("命令行", "Command line"),
                 labels(&[
-                    "复制列出素材的命令",
-                    "复制查看提供方的命令",
-                    "复制命令行帮助",
-                    "打开可执行文件所在目录",
+                    tr("复制列出素材的命令", "Copy list assets command"),
+                    tr("复制查看提供方的命令", "Copy providers command"),
+                    tr("复制命令行帮助", "Copy help command"),
+                    tr("打开可执行文件所在目录", "Show executable in folder"),
                 ]),
                 None,
             ),
             Menu::Mcp => (
-                "MCP 服务 · stdio",
-                labels(&["复制 MCP 客户端配置", "复制服务启动命令", "编辑外部工具配置…"]),
+                tr("MCP 服务 · stdio", "MCP server · stdio"),
+                labels(&[
+                    tr("复制 MCP 客户端配置", "Copy MCP client config"),
+                    tr("复制服务启动命令", "Copy server command"),
+                    tr("编辑外部工具配置…", "Edit tool settings…"),
+                ]),
                 None,
             ),
         }
@@ -127,14 +173,14 @@ impl Nova {
         match m {
             Menu::Acp => {
                 if let Some(a) = crate::acp::scan().get(i) {
-                    anyhow::ensure!(self.busy.is_none(), "已有任务运行中");
+                    anyhow::ensure!(self.busy.is_none(), tr("已有任务运行中", "A task is already running"));
                     let on = !crate::acp::enabled().contains(a);
                     let name = a.name.clone();
                     let (tx, rx) = std::sync::mpsc::channel();
                     self.busy = Some((rx, std::time::Instant::now()));
-                    std::thread::spawn(move || {
+                    std::thread::spawn(crate::i18n::inherit(move || {
                         let _ = tx.send(crate::acp::configure(&name, on));
-                    });
+                    }));
                 } else {
                     let file = tools::support().join("acp.json");
                     if !file.exists() {
@@ -152,7 +198,7 @@ impl Nova {
                         .iter()
                         .filter(|e| e.image)
                         .nth(i - 1)
-                        .ok_or_else(|| anyhow::anyhow!("图片已变化"))?
+                        .ok_or_else(|| anyhow::anyhow!(tr("图片已变化", "The image list changed")))?
                         .file
                         .clone()
                 };
@@ -167,7 +213,7 @@ impl Nova {
                         .iter()
                         .filter(|e| e.image == self.design.flat)
                         .nth(i - 1)
-                        .ok_or_else(|| anyhow::anyhow!("素材已变化"))?
+                        .ok_or_else(|| anyhow::anyhow!(tr("素材已变化", "The asset list changed")))?
                         .file
                         .clone()
                 };
@@ -194,7 +240,7 @@ impl Nova {
                 let name = providers(crate::routing::slot(k))
                     .get(i)
                     .cloned()
-                    .ok_or_else(|| anyhow::anyhow!("工具列表已变更"))?;
+                    .ok_or_else(|| anyhow::anyhow!(tr("工具列表已变更", "The tool list changed")))?;
                 if name != self.panel.selected.provider {
                     self.panel.selected = crate::routing::Target::new(&name, "");
                 }
@@ -205,7 +251,7 @@ impl Nova {
                 let options = models(&name, crate::routing::slot(k));
                 if crate::discovery::NAMES.contains(&name.as_str()) && i == options.len() {
                     self.discovery.start(&name);
-                    self.note("正在刷新模型列表…");
+                    self.note(tr("正在刷新模型列表…", "Refreshing models…"));
                     return Ok(());
                 }
                 let model = if let Some(option) = options.get(i) {
@@ -224,13 +270,29 @@ impl Nova {
                 1 => self.blank()?,
                 _ => self.add(i - 2)?,
             },
+            Menu::Language => {
+                i18n::select(Language::OPTIONS[i])?;
+                self.status.clear();
+                self.lab.log.clear();
+                // Refresh names in the built-in encounter without resetting a playtest.
+                if self.mode == 3
+                    && !self.lib.0.join(crate::battle::DRAFT).exists()
+                    && !self.lib.0.join(crate::battle::LIVE).exists()
+                {
+                    self.lab.script = crate::battle::Rules::default();
+                }
+            }
             Menu::Project => match i {
                 0 => self.choose(true)?,
                 1 => show(&self.lib.0)?,
                 2 => self.start_survival(false)?,
                 3 => self.open_demo()?,
+                5 => self.open_menu(Menu::Language),
                 _ => {
-                    anyhow::ensure!(self.busy.is_none(), "请等待当前任务结束");
+                    anyhow::ensure!(
+                        self.busy.is_none(),
+                        tr("请等待当前任务结束", "Wait for the current task to finish")
+                    );
                     self.switch_project(crate::library::Library::open(
                         &crate::library::default_dir(),
                         true,
@@ -251,7 +313,10 @@ impl Nova {
                 7 => self.open_menu(Menu::Acp),
                 4 => {
                     let n = tools::extras()?.len();
-                    self.note(format!("已读取 {n} 个外部工具，内置工具可直接选择"))
+                    self.note(tr_format!(
+                        "已读取 {n} 个外部工具，内置工具可直接选择",
+                        "External tools loaded: {n}. Built-in tools are ready."
+                    ))
                 }
                 _ => {
                     let logs = tools::support().join("Runs");
@@ -264,7 +329,7 @@ impl Nova {
                     return show(exe.parent().unwrap());
                 }
                 tools::copy(&format!("{} {}", cmd, ["assets", "providers", "--help"][i]))?;
-                self.note("命令已复制")
+                self.note(tr("命令已复制", "Command copied"))
             }
             Menu::Mcp => {
                 let config =
@@ -272,7 +337,7 @@ impl Nova {
                 let text =
                     if i == 0 { serde_json::to_string_pretty(&config)? } else { format!("{cmd} mcp") };
                 tools::copy(&text)?;
-                self.note("已复制到剪贴板")
+                self.note(tr("已复制到剪贴板", "Copied to clipboard"))
             }
         }
         Ok(())
@@ -323,6 +388,7 @@ impl Nova {
                     SPARK,
                     "M7 4l12 8-12 8z",
                     "M4 11l8-7 8 7v9h-6v-6h-4v6H4z",
+                    GLOBE,
                 ][i];
                 label = label.child(ico(glyph, 16., 0xb6bed5));
             }
@@ -336,7 +402,7 @@ impl Nova {
             if chosen {
                 choice = choice.child(ico("M5 12l4.5 4.5L19 7", 16., LILAC));
             } else if m == Menu::Tool(1) && i == 1 {
-                choice = choice.child(txt("网页导入", 11., MUTED, 500));
+                choice = choice.child(txt(tr("网页导入", "Web import"), 11., MUTED, 500));
             } else if m == Menu::Developer && i < 2 {
                 choice = choice.child(ico("M9 6l6 6-6 6", 14., MUTED));
             }
@@ -406,13 +472,13 @@ impl Nova {
             let selected = current == Some(i);
             let hint = match m {
                 Menu::Tool(_) => match name.as_str() {
-                    "Google Flow" => "网页 + 导入",
+                    "Google Flow" => tr("网页 + 导入", "Web + import"),
                     "Codex" | "Antigravity" | "Claude Code" => "CLI",
-                    _ => "自定义",
+                    _ => tr("自定义", "Custom"),
                 },
                 _ => {
                     if selected {
-                        "已选"
+                        tr("已选", "Selected")
                     } else {
                         ""
                     }
@@ -431,7 +497,7 @@ impl Nova {
                 )
                 .child(txt(extension, 13., LILAC, 650))
             } else {
-                base.child(txt(short(&name, 26), 14., INK, 550)).child(txt(hint, 11., LILAC, 600))
+                base.child(txt(&name, 14., INK, 550)).child(txt(hint, 11., LILAC, 600))
             };
             sheet = sheet.child(action(opt, v, ("option", i), move |s| s.choose_option(m, i)));
         }

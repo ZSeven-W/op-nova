@@ -1,9 +1,9 @@
 <p align="center"><img src="assets/nova.png" alt="OP Nova" width="104"></p>
 <h1 align="center">OP Nova · 星启</h1>
-<p align="center">面向 2D 和 3D 游戏的 AI 原生游戏引擎。和 AI 一起设计玩法、搭建关卡、试玩和发布。</p>
+<p align="center">面向 2D 和 3D 游戏的 AI 原生游戏引擎。和 AI 在同一个项目里设计玩法、制作素材、试玩和打包。</p>
 
 <p align="center">
-  <a href="https://github.com/ZSeven-W/op-nova/releases/tag/v0.1.1">下载 v0.1.1</a> ·
+  <a href="https://github.com/ZSeven-W/op-nova/releases/tag/v0.1.2">下载 v0.1.2</a> ·
   <a href="README.en.md">English</a> ·
   <a href="examples/orbital-defense">示例工程</a> ·
   <a href="docs/scheduling.md">模型调度</a> ·
@@ -18,21 +18,23 @@
 
 ![在引擎内试玩《星潮突围》](docs/screenshots/survival.jpg)
 
-**v0.1.1 提供俯视角实时生存示例和单人回合制战斗编辑器。** 你可以在 Mac、Windows 或 Linux 上用 2D 精灵或 3D 模型搭建关卡。引擎负责结算每一回合、检查关卡能否通关，并将游戏导出到桌面、手机、浏览器和微信小程序。玩家可以离线游玩。
+**v0.1.2 支持简体中文和英文。** 在 Mac、Windows 或 Linux 上打开 OP Nova，可以直接试玩俯视角生存射击游戏《星潮突围》，也能用 2D 精灵或 3D 模型制作单人回合制游戏，测试不同策略，打包给其他人离线试玩。
 
-你和 AI 操作同一个项目。比如，你在编辑器里定好三波敌人的出场顺序，让 AI 通过 CLI 或 MCP 起草技能，再亲自试玩、调整伤害，决定是否应用。策划、生图、建模和战斗脚本可以[分别指定模型](docs/scheduling.md)，也可以全程手动制作。
+你在可视化编辑器里操作，AI 助手通过 CLI 或 15 个 MCP 工具读写同一个项目。写下游戏构想后，可以请 AI 拆出制作清单，为策划、生图、建模和战斗脚本[分别指定模型](docs/scheduling.md)。素材可以并行生成，你可以随时接手编辑，在应用脚本前试玩。
 
 引擎用 Rust 编写。[Jian UI](https://github.com/ZSeven-W/jian) 提供编辑器界面和 3D 视口，[OP Studio](https://github.com/ZSeven-W/op-studio) 提供模型编辑与导出能力。
 
-## 下载 OP Nova 0.1.1
+**切换语言**　在启动页点击「语言」，或在项目菜单选择「Language / 语言」，即可切换并保存到本机。默认跟随系统，中文系统显示简体中文，其他系统显示英文。新建示例和内置 AI 提示会跟随所选语言，已有项目内容和文件名保持原样。
+
+## 下载 OP Nova 0.1.2
 
 | 电脑 | 编辑器本体 | 怎么启动 |
 | --- | --- | --- |
-| macOS 14+ · Apple 芯片 | [Mac ZIP](https://github.com/ZSeven-W/op-nova/releases/download/v0.1.1/OP-Nova-v0.1.1-macOS-arm64.zip) | 解压，把 OP Nova.app 拖到「应用程序」 |
-| Windows 10/11 · x64 | [Windows ZIP](https://github.com/ZSeven-W/op-nova/releases/download/v0.1.1/OP-Nova-v0.1.1-Windows-x64.zip) | 完整解压，保留 Resources 文件夹，双击 OP Nova.exe |
-| Linux · x86-64 | [Linux tar.gz](https://github.com/ZSeven-W/op-nova/releases/download/v0.1.1/OP-Nova-v0.1.1-Linux-x64.tar.gz) | 在图形桌面解压，进入 op-nova 文件夹运行 ./op-nova |
+| macOS 14+ · Apple 芯片 | [Mac ZIP](https://github.com/ZSeven-W/op-nova/releases/download/v0.1.2/OP-Nova-v0.1.2-macOS-arm64.zip) | 解压，把 OP Nova.app 拖到「应用程序」 |
+| Windows 10/11 · x64 | [Windows ZIP](https://github.com/ZSeven-W/op-nova/releases/download/v0.1.2/OP-Nova-v0.1.2-Windows-x64.zip) | 完整解压，保留 Resources 文件夹，双击 OP Nova.exe |
+| Linux · x86-64 | [Linux tar.gz](https://github.com/ZSeven-W/op-nova/releases/download/v0.1.2/OP-Nova-v0.1.2-Linux-x64.tar.gz) | 在图形桌面解压，进入 op-nova 文件夹运行 ./op-nova |
 
-[版本说明](docs/release-notes.md) · [构建源码](https://github.com/ZSeven-W/op-nova/releases/download/v0.1.1/OP-Nova-v0.1.1-source.tar.gz) · [SHA-256 校验文件](https://github.com/ZSeven-W/op-nova/releases/download/v0.1.1/SHA256SUMS)
+[版本说明](docs/release-notes.md) · [构建源码](https://github.com/ZSeven-W/op-nova/releases/download/v0.1.2/OP-Nova-v0.1.2-source.tar.gz) · [SHA-256 校验文件](https://github.com/ZSeven-W/op-nova/releases/download/v0.1.2/SHA256SUMS)
 
 Mac 版采用临时签名，未经 Apple 公证。Windows 版未签名。Linux 版以 Ubuntu 24.04 为构建环境，需要 Vulkan 或 OpenGL 驱动和中文字体。文件对话框使用 zenity，打开文件依赖 xdg-utils，剪贴板使用 wl-clipboard 或 xclip。
 

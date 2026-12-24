@@ -1,6 +1,6 @@
 [package]
 name = "op-nova"
-version = "0.1.1"
+version = "0.1.2"
 license = "MIT"
 description = "An AI-native game engine for 2D and 3D turn-based combat, built with OP Studio and Jian UI"
 repository = "https://github.com/ZSeven-W/op-nova"
@@ -34,3 +34,8 @@ debug = 0
 [profile.release]
 strip = true
 opt-level = 2
+
+# rustc loads proc macros from host libraries during compilation. Keep their
+# metadata intact on macOS while stripping the shipped editor as before.
+[profile.release.build-override]
+strip = "none"

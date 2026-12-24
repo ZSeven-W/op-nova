@@ -1,4 +1,6 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
+#[macro_use]
+mod i18n;
 mod acp;
 mod android;
 mod api;
@@ -30,6 +32,7 @@ use library::{Library, default_dir};
 fn main() -> Result<()> {
     let mut args = std::env::args().skip(1).collect::<Vec<_>>();
     if let Some(dir) = star_pack::game_resources(&std::env::current_exe()?) {
+        i18n::init();
         return desktop::standalone(Library(dir), args.iter().any(|v| v == "--smoke-test"));
     }
     let mut root = default_dir();
@@ -39,6 +42,9 @@ fn main() -> Result<()> {
         args.drain(..2);
     }
     let command = args.first().map(String::as_str).unwrap_or("gui");
+    if matches!(command, "gui" | "capture" | "review" | "survival" | "survival-frames" | "demo-frames") {
+        i18n::init();
+    }
     if matches!(command, "-h" | "--help" | "help") {
         println!(
             "OP Nova {}\nUsage: op-nova [--project DIR] [gui | init | mcp | survival [--auto] | survival-export | demo [2D|3D] | COMMAND '[JSON object]']\n{}",

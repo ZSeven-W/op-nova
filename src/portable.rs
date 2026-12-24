@@ -1,4 +1,5 @@
 //! Resolve only the assets a game actually uses, retaining shared geometry for portable targets.
+use crate::i18n::tr;
 use crate::{
     battle::{self, Rules},
     library::Library,
@@ -56,7 +57,10 @@ impl<'a> Scene<'a> {
                         op_editor_ui::widgets::model3d::scene(&battle::actor(lib, file, enemy)?, 1., 0.)
                             .objects
                     };
-                    ensure!(!objects.is_empty(), "模型 {name} 没有可见部件");
+                    ensure!(
+                        !objects.is_empty(),
+                        tr_format!("模型 {name} 没有可见部件", "Model {name} has no visible parts")
+                    );
                     Content::Model(objects)
                 };
                 scene.refs.push(keys.len());
@@ -66,10 +70,10 @@ impl<'a> Scene<'a> {
             };
         if let Some(r) = script {
             let graph = r.compile()?;
-            ensure!(!graph.path.is_empty(), "当前关卡无法通关");
+            ensure!(!graph.path.is_empty(), tr("当前关卡无法通关", "This battle has no winning path"));
             scene.solution = graph.path;
             scene.rows = graph.rows;
-            append("背景", &r.background, true, false, true)?;
+            append(tr("背景", "Background"), &r.background, true, false, true)?;
             append(&r.hero, if flat { &r.sprite } else { &r.model }, flat, false, false)?;
             for e in &r.waves {
                 append(&e.name, if flat { &e.sprite } else { &e.model }, flat, true, false)?;
@@ -98,7 +102,7 @@ pub fn build(
             let (path, folder) = javascript(&scene, dir, target == "wechat", appid)?;
             (path, Some(folder))
         }
-        _ => anyhow::bail!("未知平台"),
+        _ => anyhow::bail!(tr("未知平台", "Unknown platform")),
     };
     let info = json!({"path":result,"folder":folder,"name":title,"target":target,"bundle":bundle,"assets":scene.files.len(),
         "battle":script.is_some(),"dimension":if scene.flat{"2D"}else{"3D"},"signing":if target=="windows"{"unsigned"}else{"none"},
@@ -119,7 +123,7 @@ fn compact(objects: &[Object3d], pool: &mut Vec<Vec<u8>>) -> Result<Value> {
         let mut bytes = Vec::new();
         let count = mesh.positions().len();
         n += count;
-        ensure!(n < 4_000_000, "场景过大");
+        ensure!(n < 4_000_000, tr("场景过大", "Scene too large"));
         bytes.extend((count as u32).to_le_bytes());
         for (i, xyz) in mesh.positions().iter().enumerate() {
             let p = obj.transform.transform_point3((*xyz).into());
@@ -153,7 +157,7 @@ fn compact(objects: &[Object3d], pool: &mut Vec<Vec<u8>>) -> Result<Value> {
             }
         };
         let norm = obj.transform.inverse().transpose();
-        ensure!(norm.is_finite(), "模型变换无效");
+        ensure!(norm.is_finite(), tr("模型变换无效", "Invalid model transform"));
         let values = |v: &[f32]| v.iter().map(|x| (*x as f64 * 1e6).round() / 1e6).collect::<Vec<_>>();
         pieces.push(json!([
             id,
@@ -173,7 +177,7 @@ fn photo(src: &[u8], mini: bool, background: bool, dim: u32) -> Result<(String, 
                 image::ImageFormat::Png => "png",
                 image::ImageFormat::Jpeg => "jpeg",
                 image::ImageFormat::WebP => "webp",
-                _ => anyhow::bail!("图片格式不支持"),
+                _ => anyhow::bail!(tr("图片格式不支持", "Unsupported image format")),
             }
             .into(),
             src.to_vec(),
@@ -220,7 +224,7 @@ fn javascript(scene: &Scene, dir: &Path, mini: bool, appid: Option<&str>) -> Res
                 || (appid.starts_with("wx")
                     && appid.len() == 18
                     && appid[2..].chars().all(|c| c.is_ascii_hexdigit())),
-            "微信 AppID 格式无效"
+            tr("微信 AppID 格式无效", "Invalid WeChat AppID")
         );
         fs::write(
             folder.join("project.config.json"),
@@ -277,8 +281,11 @@ fn javascript(scene: &Scene, dir: &Path, mini: bool, appid: Option<&str>) -> Res
     }
     ensure!(
         !mini || size < 1_850_000,
-        "小程序数据约 {:.2} MiB，超过工坊的单包预算。请精简网格或减少大图。",
-        size as f64 / 1048576.
+        tr_format!(
+            "小程序数据约 {:.2} MiB，超过工坊的单包预算。请精简网格或减少大图。",
+            "Mini Program exceeds the package budget at {:.2} MiB. Simplify meshes or reduce image sizes.",
+            size as f64 / 1048576.
+        )
     );
     let zip = dir.join(format!("{base}.zip"));
     crate::platform::zip_tree(&folder, &zip)?;

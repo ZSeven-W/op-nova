@@ -1,7 +1,7 @@
 <p align="center"><img src="assets/nova.png" alt="OP Nova" width="104"></p>
 <h1 align="center">OP Nova · 星启</h1>
 <p align="center">An AI-native game engine for 2D and 3D games, from the first gameplay idea to a playable export.</p>
-<p align="center"><a href="https://github.com/ZSeven-W/op-nova/releases/tag/v0.1.1">Download v0.1.1</a> · <a href="README.md">简体中文</a> · <a href="examples/orbital-defense">Example project</a> · <a href="LICENSE">MIT</a></p>
+<p align="center"><a href="https://github.com/ZSeven-W/op-nova/releases/tag/v0.1.2">Download v0.1.2</a> · <a href="README.md">简体中文</a> · <a href="examples/orbital-defense">Example project</a> · <a href="LICENSE">MIT</a></p>
 
 <p align="center">
   <a href="https://github.com/ZSeven-W/op-nova/actions/workflows/ci.yml"><img alt="Build and test" src="https://github.com/ZSeven-W/op-nova/actions/workflows/ci.yml/badge.svg?branch=main"></a>
@@ -9,39 +9,41 @@
   <a href="LICENSE"><img alt="MIT" src="https://img.shields.io/badge/license-MIT-29aa92"></a>
 </p>
 
-![The Orbital Defense battle editor](docs/screenshots/battle.png)
+![OP Nova's English start screen](docs/screenshots/start-en.png)
 
-**Version 0.1.1 includes a real-time survival game and a turn-based combat editor.** Build encounters with 2D sprites or 3D models. The engine resolves each turn, searches for a winning sequence and exports games that run offline on desktop, mobile, the web and WeChat.
+**OP Nova 0.1.2 supports English and Simplified Chinese.** Play Star Surge, a real-time survival shooter, or build a single-player turn-based game with 2D sprites or 3D models. Test strategies in the editor and export a game that runs offline.
 
-You and your AI tools work on the same project. For example, arrange three waves of enemies in the editor, have an agent draft skills through the CLI or MCP, then playtest and adjust the damage before applying the draft. You can choose different models for planning, art, modeling and battle scripts, or work entirely by hand.
+You work in the visual editor. AI agents use the CLI or one of 15 MCP tools to work on the same project. Start with a game brief, let an agent break it into tasks, and choose different models for planning, art, 3D modeling and combat rules. Generate assets in parallel, edit the results and playtest a draft before applying it.
 
-OP Nova is written in Rust. [Jian UI](https://github.com/ZSeven-W/jian) renders the editor and 3D viewport. [OP Studio](https://github.com/ZSeven-W/op-studio) supplies model editing and GLB export. The desktop editor currently has a Chinese interface.
+OP Nova is written in Rust. [Jian UI](https://github.com/ZSeven-W/jian) renders the editor and 3D viewport. [OP Studio](https://github.com/ZSeven-W/op-studio) supplies model editing and GLB export.
+
+**Switch languages** using **Language** on the start screen or **Language / 语言** in the project menu. **System default** uses Simplified Chinese for Chinese system languages and English otherwise. The editor saves the choice locally and switches immediately. New examples and built-in AI instructions follow this setting. Existing project text and filenames stay as you wrote them.
 
 ## Get the editor
 
 | Host | Download | Start |
 | --- | --- | --- |
-| Apple silicon · macOS 14+ | [Mac ZIP](https://github.com/ZSeven-W/op-nova/releases/download/v0.1.1/OP-Nova-v0.1.1-macOS-arm64.zip) | Move OP Nova.app to Applications. The build is ad-hoc signed and has not been notarized. |
-| Windows 10/11 x64 | [Windows ZIP](https://github.com/ZSeven-W/op-nova/releases/download/v0.1.1/OP-Nova-v0.1.1-Windows-x64.zip) | Extract the entire archive and launch OP Nova.exe. It is unsigned. |
-| Linux x86-64 | [Linux tar.gz](https://github.com/ZSeven-W/op-nova/releases/download/v0.1.1/OP-Nova-v0.1.1-Linux-x64.tar.gz) | Extract and run ./op-nova from the op-nova directory on a graphical desktop. |
+| Apple silicon · macOS 14+ | [Mac ZIP](https://github.com/ZSeven-W/op-nova/releases/download/v0.1.2/OP-Nova-v0.1.2-macOS-arm64.zip) | Move OP Nova.app to Applications. The build is ad-hoc signed and has not been notarized. |
+| Windows 10/11 x64 | [Windows ZIP](https://github.com/ZSeven-W/op-nova/releases/download/v0.1.2/OP-Nova-v0.1.2-Windows-x64.zip) | Extract the entire archive and launch OP Nova.exe. It is unsigned. |
+| Linux x86-64 | [Linux tar.gz](https://github.com/ZSeven-W/op-nova/releases/download/v0.1.2/OP-Nova-v0.1.2-Linux-x64.tar.gz) | Extract and run ./op-nova from the op-nova directory on a graphical desktop. |
 
-[Source for this build](https://github.com/ZSeven-W/op-nova/releases/download/v0.1.1/OP-Nova-v0.1.1-source.tar.gz) · [SHA-256 checksums](https://github.com/ZSeven-W/op-nova/releases/download/v0.1.1/SHA256SUMS)
+[Source for this build](https://github.com/ZSeven-W/op-nova/releases/download/v0.1.2/OP-Nova-v0.1.2-source.tar.gz) · [SHA-256 checksums](https://github.com/ZSeven-W/op-nova/releases/download/v0.1.2/SHA256SUMS)
 
 Linux builds target Ubuntu 24.04. Install a graphics driver, CJK fonts, zenity, xdg-utils and either wl-clipboard or xclip.
 
 ## Play Star Surge
 
-Select **星潮突围** on the start screen. Move with WASD, the arrow keys or a mouse drag. Weapons auto-target. Press Space to dash, collect crystals and choose upgrades with 1–3. F8 plays a live automated run. Move to take control. Use P to pause, R to restart and Esc to return to the editor.
+Select **Star Surge** (星潮突围) on the start screen. Move with WASD, the arrow keys or a mouse drag. Weapons auto-target. Press Space to dash, collect crystals and choose upgrades with 1–3. F8 plays a live automated run. Move to take control. Use P to pause, R to restart and Esc to return to the editor.
 
-![Star Surge](docs/screenshots/survival.jpg)
+![Star Surge](docs/screenshots/survival-en.png)
 
 Press Tab to adjust speed, enemy density and boss timing. Save these in survival.json or package a standalone game for your current desktop platform. The cross-platform export table below applies to the turn-based editor and gallery.
 
 ## Play and record Orbital Defense
 
-Choose 2D or 3D and open **打开示例 · 轨道防线** from the project menu for a fresh editable project. Press **F8** to replay a winning sequence against three different ships. Press **1**, **2** or **3** to take over. **Tab** toggles immersive play and **Esc** returns to editing. No AI account is required.
+Select 2D or 3D, then choose **Open Orbital Defense** (打开示例 · 轨道防线) from the project menu for a fresh editable project. Press **F8** to replay a winning sequence against three different ships. Press **1**, **2** or **3** to take over. **Tab** toggles immersive play and **Esc** returns to editing. No AI account is required.
 
-![Boss encounter in the editor](docs/screenshots/replay.jpg)
+![Orbital Defense in the battle editor](docs/screenshots/battle-en.png)
 
 To create a 1080p, 30 fps walkthrough from the editor renderer, run `python3 scripts/record-demo.py --binary /path/to/op-nova --output demo.mp4` with FFmpeg installed. It records Star Surge by default. Add `--demo orbital` for Orbital Defense.
 
@@ -59,6 +61,8 @@ project="$projects/轨道防线"
 "$nova" --project "$project" gui
 ```
 
+The CLI demo keeps its original Chinese project name for script compatibility. Open the example from the English editor for the [English brief and task list](examples/orbital-defense/plan.en.json).
+
 Compare the [game brief](examples/orbital-defense/game.md), [battle rules](examples/orbital-defense/battle.json) and [winning sequence](examples/orbital-defense/solution.json). The sample ends in victory on turn 11 with 33 HP. Try lowering the turn limit from 18 to 10 and run the solver again. Can you still defend the station?
 
 The build script fetches the required source modules at pinned public Git commits. If you already have both Git repositories, set `OP_REPO` and `JIAN_REPO` to use them. Run `scripts/prepare.sh` before invoking Cargo directly.
@@ -71,20 +75,20 @@ Use the [`$nova-performance` skill](.agents/skills/nova-performance/SKILL.md) to
 
 ### Upgrading from OP Forge
 
-Open **OP Nova.app**. The editor uses your previous default project and settings in place when their respective new directories are absent. Custom projects still open from the project menu. If an MCP client points to the old app, copy the updated configuration from **开发者工具** to use the new executable path.
+Open **OP Nova.app**. The editor uses your previous default project and settings in place when their respective new directories are absent. Custom projects still open from the project menu. If an MCP client points to the old app, copy the updated configuration from **Developer tools** (开发者工具) to use the new executable path.
 
 ## Workflow
 
-- Write a game brief in `game.md`. Split it into tasks manually or with a model. Review the [queue](docs/screenshots/queue.png) before running a batch.
+- Write a game brief in `game.md`. Split it into tasks manually or with a model. Review the [queue](docs/screenshots/queue-en.png) before running a batch.
 - Import PNG, JPEG, WebP, an editable OP 3D layer, GLB or self-contained glTF 2.0. Imported models use a static pose. The native builds approximate textures with vertex colors.
-- Choose [2D sprites](docs/screenshots/sprites.png) or [3D models](docs/screenshots/model.png). Adjust three skills, one to five waves, attack patterns and the turn limit. Review the draft and apply it to `battle.json`.
+- Choose [2D sprites](docs/screenshots/sprites.png) or [3D models](docs/screenshots/model-en.png). Adjust three skills, one to five waves, attack patterns and the turn limit. Review the draft and apply it to `battle.json`.
 - Run `review` to replay a solution and capture frames at two sizes. The current runtime supports single-player turn-based combat. Without an applied battle, the exported app is an asset viewer.
 - Export native macOS and iOS simulator apps, an unsigned iOS device IPA or a debug-signed Android APK. Apple targets require Xcode and their SDKs. Android requires SDK 36, Build Tools 36.1.0 and a JDK such as Android Studio's JBR.
 
 ## Game exports
 
 <p align="center">
-  <img src="docs/screenshots/export-menu.png" width="69%" alt="The export menu">
+  <img src="docs/screenshots/build-en.png" width="69%" alt="The export menu">
   <img src="docs/screenshots/web-mobile.png" width="20%" alt="The 2D mobile browser layout">
 </p>
 

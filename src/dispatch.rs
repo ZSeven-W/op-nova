@@ -1,8 +1,9 @@
 //! One execution path for desktop, CLI, MCP and whole-plan runs.
+use crate::i18n::tr;
 use crate::{
     battle, design,
     library::{Library, atomic, stamp},
-    routing::{self, FLOW, LABELS, NAMES, Route, Settings, Target},
+    routing::{self, FLOW, NAMES, Route, Settings, Target},
     tools::{self, Product},
 };
 use anyhow::{Context, Result, bail, ensure};
@@ -104,7 +105,7 @@ impl Job {
         }
         // A failed log write must not cause a second, billable request.
         if let Err(err) = record.write(lib) {
-            eprintln!("记录调度结果失败 {err}");
+            eprintln!("{}", tr_format!("记录调度结果失败 {err}", "Failed to log run: {err}"));
         }
         result
     }
@@ -116,28 +117,38 @@ impl Job {
         dimension: &str,
         record: &mut Record,
     ) -> Result<Value> {
-        ensure!(!self.prompt.trim().is_empty() && self.prompt.len() <= 24000, "请填写任务要求");
+        ensure!(
+            !self.prompt.trim().is_empty() && self.prompt.len() <= 24000,
+            tr("请填写任务要求", "Enter task instructions")
+        );
         let old = if self.kind == 3 { Some(battle::current(lib)?) } else { None };
         let revision =
             source.map(|f| lib.path(f)?.metadata()?.modified().map_err(anyhow::Error::from)).transpose()?;
         let check = || -> Result<()> {
             ensure!(
                 design::brief(lib)? == project && design::dimension(lib) == dimension,
-                "项目设定已变化，已停止调度"
+                tr("项目设定已变化，已停止调度", "Stopped because the game brief changed")
             );
             if let Some(script) = &old {
-                ensure!(&battle::current(lib)? == script, "战斗草稿已更新，已停止调度")
+                ensure!(
+                    &battle::current(lib)? == script,
+                    tr("战斗草稿已更新，已停止调度", "Stopped because the battle draft changed")
+                )
             }
             if let Some(file) = source {
                 ensure!(
                     Some(lib.path(file)?.metadata()?.modified()?) == revision,
-                    "参考素材已更新，已停止调度"
+                    tr("参考素材已更新，已停止调度", "Stopped because the reference changed")
                 )
             }
             Ok(())
         };
         if self.route.candidates.is_empty() {
-            bail!("{}没有可用工具，请在「模型调度」检查登录和分配规则", LABELS[self.kind])
+            bail!(tr_format!(
+                "{}没有可用工具，请在「模型调度」检查登录和分配规则",
+                "No tools for {}. Check sign-in and Model routing.",
+                routing::label(self.kind)
+            ))
         }
         let mut errors = Vec::new();
         for t in &self.route.candidates {
@@ -152,7 +163,7 @@ impl Job {
                 && crate::discovery::login(&t.provider) == Some(false)
             {
                 record.attempts.push(Attempt { target: t.clone(), status: "未登录".into(), ms: 0 });
-                errors.push(format!("{} · 未登录", t.provider));
+                errors.push(tr_format!("{} · 未登录", "{} · Signed out", t.provider));
                 continue;
             }
             record.status = "运行中".into();
@@ -179,9 +190,9 @@ impl Job {
                 }
                 Err(e) => {
                     let msg = format!("{e:#}");
-                    let reason = if msg.contains("超时") {
+                    let reason = if msg.contains("超时") || msg.contains("timed out") {
                         "超时"
-                    } else if msg.contains("未登录") {
+                    } else if msg.contains("未登录") || msg.contains("not signed in") {
                         "未登录"
                     } else if msg.contains("JSON") || msg.contains("field") || msg.contains("expected") {
                         "输出无效"
@@ -189,21 +200,27 @@ impl Job {
                         "调用失败"
                     };
                     attempt.status = reason.into();
-                    errors.push(format!("{} · {reason}", t.provider));
+                    errors.push(format!("{} · {}", t.provider, crate::i18n::status(reason)));
                     if reason == "超时"
                         || msg.contains("Permission denied")
                         || e.downcast_ref::<std::io::Error>()
                             .is_some_and(|e| e.kind() != std::io::ErrorKind::NotFound)
                     {
-                        return Err(e.context("已暂停，避免重复执行"));
+                        return Err(
+                            e.context(tr("已暂停，避免重复执行", "Paused to prevent duplicate runs"))
+                        );
                     }
                     if self.route.candidates.len() == 1 {
-                        return Err(e.context(format!("{} 任务失败", t.provider)));
+                        return Err(e.context(tr_format!("{} 任务失败", "{} task failed", t.provider)));
                     }
                 }
             }
         }
-        bail!("{}。详情见设置中的执行记录", errors.join("，"))
+        bail!(tr_format!(
+            "{}。详情见设置中的执行记录",
+            "{}. See Run history for details.",
+            errors.join(tr("，", ", "))
+        ))
     }
 }
 pub fn generate(
@@ -218,22 +235,28 @@ pub fn generate(
         lib.path(file)?;
         ensure!(
             matches!(k, 1 | 2) && !crate::imported::external(file) && (k == 2 || photo),
-            "该任务不支持此类型的参考文件"
+            tr("该任务不支持此类型的参考文件", "Unsupported reference type for this task")
         )
     }
     let route = routing::resolve(s, k, photo);
-    Job { trace: stamp(), kind: k, name: LABELS[k].into(), ids: vec![], route, prompt: prompt.into() }.run(
-        lib,
-        source,
-        &design::brief(lib)?,
-        design::dimension(lib),
-    )
+    Job {
+        trace: stamp(),
+        kind: k,
+        name: routing::label(k).into(),
+        ids: vec![],
+        route,
+        prompt: prompt.into(),
+    }
+    .run(lib, source, &design::brief(lib)?, design::dimension(lib))
 }
 
 // Independent assets may run in parallel. All battle requirements are folded into
 // one draft after the assets are visible in the project's library.
 pub fn jobs(s: &Settings, plan: &design::Plan, flat: bool, ids: &[usize]) -> Result<Vec<Job>> {
-    ensure!(ids.iter().all(|i| *i < plan.tasks.len()), "任务编号超出当前清单");
+    ensure!(
+        ids.iter().all(|i| *i < plan.tasks.len()),
+        tr("任务编号超出当前清单", "Task index out of range")
+    );
     let mut assets = vec![];
     let mut battle: Option<Job> = None;
     let mut load = HashMap::<String, usize>::new();
@@ -246,8 +269,8 @@ pub fn jobs(s: &Settings, plan: &design::Plan, flat: bool, ids: &[usize]) -> Res
             && let Some(b) = &mut battle
         {
             b.ids.push(i);
-            b.name = format!("合并 {} 项战斗要求", b.ids.len());
-            b.prompt.push_str(&format!("\n{}：{}", t.name, t.brief));
+            b.name = tr_format!("合并 {} 项战斗要求", "Combined combat tasks: {}", b.ids.len());
+            b.prompt.push_str(&tr_format!("\n{}：{}", "\n{}: {}", t.name, t.brief));
             continue;
         }
         let mut route = routing::resolve(s, k, false);
@@ -276,7 +299,10 @@ pub fn batch(lib: &Library, s: &Settings, plan: &design::Plan, ids: &[usize]) ->
 pub fn batch_jobs(lib: &Library, s: &Settings, plan: &design::Plan, jobs: Vec<Job>) -> Result<Value> {
     let project = design::brief(lib)?;
     let dimension = design::dimension(lib);
-    ensure!(design::read_plan(lib, &project).as_ref() == Some(plan), "制作清单已改变，请重新预览");
+    ensure!(
+        design::read_plan(lib, &project).as_ref() == Some(plan),
+        tr("制作清单已改变，请重新预览", "Task list changed. Preview it again.")
+    );
     let original = if jobs.iter().any(|j| j.kind == 3) { Some(battle::current(lib)?) } else { None };
     let results = Mutex::new(vec![Value::Null; jobs.len()]);
     let perform = |i: usize| {
@@ -285,10 +311,16 @@ pub fn batch_jobs(lib: &Library, s: &Settings, plan: &design::Plan, jobs: Vec<Jo
             if j.kind == 3 {
                 ensure!(
                     original.as_ref() == Some(&battle::current(lib)?),
-                    "队列运行期间战斗草稿已更改，未覆盖"
+                    tr(
+                        "队列运行期间战斗草稿已更改，未覆盖",
+                        "Battle draft changed while the queue ran. Changes kept."
+                    )
                 );
             }
-            ensure!(design::read_plan(lib, &project).as_ref() == Some(plan), "制作清单已更新");
+            ensure!(
+                design::read_plan(lib, &project).as_ref() == Some(plan),
+                tr("制作清单已更新", "Task list updated")
+            );
             j.run(lib, None, &project, dimension)
         };
         let mut result = match execute() {
@@ -317,7 +349,7 @@ pub fn batch_jobs(lib: &Library, s: &Settings, plan: &design::Plan, jobs: Vec<Jo
         std::thread::scope(|scope| {
             for i in group {
                 let run = &perform;
-                scope.spawn(move || run(i));
+                scope.spawn(crate::i18n::inherit(move || run(i)));
             }
         });
     }
@@ -340,10 +372,11 @@ pub fn api(lib: &Library, mut s: Settings, args: &Value) -> Result<Value> {
         return Ok(json!({"settings":s}));
     }
     if op == "batch" || op == "queue" {
-        let plan = design::Design::load(lib)?.plan.context("请先拆分制作清单")?;
+        let plan =
+            design::Design::load(lib)?.plan.context(tr("请先拆分制作清单", "Create a task list first"))?;
         let ids = if let Some(items) = args.get("indices") {
             let ids: Vec<usize> = serde_json::from_value(items.clone())?;
-            ensure!(!ids.is_empty(), "请至少选择一项");
+            ensure!(!ids.is_empty(), tr("请至少选择一项", "Choose at least one task"));
             ids
         } else {
             vec![]

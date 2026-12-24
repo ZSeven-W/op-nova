@@ -1,4 +1,5 @@
 //! Deterministic combat rules. The exported native players use the same reachable state transitions.
+use crate::i18n::tr;
 use crate::library::{Library, atomic, stamp};
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
@@ -45,21 +46,35 @@ pub struct Rules {
 impl Default for Rules {
     fn default() -> Self {
         Self {
-            title: "轨道防线".into(),
-            hero: "探索者".into(),
+            title: tr("轨道防线", "Orbital Defense").into(),
+            hero: tr("探索者", "Explorer").into(),
             background: String::new(),
             model: "".into(),
             sprite: String::new(),
             hp: 100,
             turns: 18,
             skills: [
-                Skill { name: "脉冲射击".into(), damage: 16, guard: 0, heal: 0, energy: 1 },
-                Skill { name: "折光护盾".into(), damage: 5, guard: 22, heal: 5, energy: 1 },
-                Skill { name: "星核过载".into(), damage: 48, guard: 0, heal: 0, energy: -3 },
+                Skill {
+                    name: tr("脉冲射击", "Pulse Shot").into(),
+                    damage: 16,
+                    guard: 0,
+                    heal: 0,
+                    energy: 1,
+                },
+                Skill {
+                    name: tr("折光护盾", "Shield").into(), damage: 5, guard: 22, heal: 5, energy: 1
+                },
+                Skill {
+                    name: tr("星核过载", "Overload").into(),
+                    damage: 48,
+                    guard: 0,
+                    heal: 0,
+                    energy: -3,
+                },
             ],
             waves: vec![
                 Enemy {
-                    name: "巡弋哨兵".into(),
+                    name: tr("巡弋哨兵", "Sentinel").into(),
                     model: "".into(),
                     sprite: String::new(),
                     hp: 55,
@@ -67,7 +82,7 @@ impl Default for Rules {
                     rage: 4,
                 },
                 Enemy {
-                    name: "干扰者".into(),
+                    name: tr("干扰者", "Jammer").into(),
                     model: "".into(),
                     sprite: String::new(),
                     hp: 80,
@@ -75,7 +90,7 @@ impl Default for Rules {
                     rage: 5,
                 },
                 Enemy {
-                    name: "赤曜核心".into(),
+                    name: tr("赤曜核心", "Crimson Core").into(),
                     model: "".into(),
                     sprite: String::new(),
                     hp: 110,
@@ -105,7 +120,10 @@ impl Rules {
                 && (1..=5).contains(&self.waves.len())
                 && (1..=40).contains(&self.turns)
                 && (1..=999).contains(&self.hp),
-            "标题或主角名无效，需 1–5 波，1–40 回合，生命 1–999"
+            tr(
+                "标题或主角名无效，需 1–5 波，1–40 回合，生命 1–999",
+                "Check title and player name. Use 1–5 waves, 1–40 turns and 1–999 HP."
+            )
         );
         let model = |s: &str| -> Result<()> {
             if !s.is_empty() {
@@ -113,7 +131,7 @@ impl Rules {
                     lib.path(s)?;
                     return Ok(());
                 }
-                ensure!(s.to_lowercase().ends_with(".op"), "请选择 OP 模型");
+                ensure!(s.to_lowercase().ends_with(".op"), tr("请选择 OP 模型", "Choose an OP model"));
                 lib.model(s)?;
             }
             Ok(())
@@ -121,7 +139,10 @@ impl Rules {
         for file in [&self.sprite, &self.background].into_iter().chain(self.waves.iter().map(|w| &w.sprite))
         {
             if !file.is_empty() {
-                ensure!(lib.list()?.iter().any(|e| e.image && e.file == *file), "缺少精灵图 {file}");
+                ensure!(
+                    lib.list()?.iter().any(|e| e.image && e.file == *file),
+                    tr_format!("缺少精灵图 {file}", "Missing sprite: {file}")
+                );
             }
         }
         model(&self.model)?;
@@ -132,7 +153,10 @@ impl Rules {
                     && (1..=10).contains(&w.pattern.len())
                     && w.pattern.iter().all(|v| (0..=300).contains(v))
                     && (0..=100).contains(&w.rage),
-                "敌人名称、生命、攻击序列或狂暴加成无效"
+                tr(
+                    "敌人名称、生命、攻击序列或狂暴加成无效",
+                    "Invalid enemy name, HP, attack pattern or rage bonus"
+                )
             );
             model(&w.model)?;
         }
@@ -141,12 +165,12 @@ impl Rules {
                 label(&s.name)
                     && [s.damage, s.guard, s.heal].iter().all(|v| (0..=300).contains(v))
                     && (-5..=5).contains(&s.energy),
-                "技能名称或数值无效"
+                tr("技能名称或数值无效", "Invalid skill name or stats")
             );
         }
         ensure!(
             self.skills.iter().any(|s| s.energy >= 0) && self.skills.iter().any(|s| s.damage > 0),
-            "需要可免费使用的技能与伤害来源"
+            tr("需要可免费使用的技能与伤害来源", "Include a free skill and a source of damage")
         );
         Ok(())
     }
@@ -170,9 +194,9 @@ impl Rules {
         wave.pattern[s.beat % wave.pattern.len()] + if s.enemy * 2 <= wave.hp { wave.rage } else { 0 }
     }
     pub fn step(&self, mut s: State, i: usize) -> Result<State> {
-        ensure!(self.result(s) == 0, "本局已结束");
-        let skill = self.skills.get(i).context("没有这个技能")?;
-        ensure!(s.energy + skill.energy >= 0, "能量不足");
+        ensure!(self.result(s) == 0, tr("本局已结束", "This battle has ended"));
+        let skill = self.skills.get(i).context(tr("没有这个技能", "Skill not found"))?;
+        ensure!(s.energy + skill.energy >= 0, tr("能量不足", "Not enough energy"));
         let incoming = self.threat(s);
         s.energy = (s.energy + skill.energy).min(5);
         s.hp = (s.hp + skill.heal).min(self.hp);
@@ -238,7 +262,10 @@ impl Rules {
                     }
                 }
             }
-            ensure!(queue.len() <= 180000, "战斗分支过多，请简化攻击序列");
+            ensure!(
+                queue.len() <= 180000,
+                tr("战斗分支过多，请简化攻击序列", "Too many branches. Simplify the attack pattern.")
+            );
             rows.push(row);
         }
         let mut path = vec![];
@@ -262,8 +289,9 @@ pub fn read(lib: &Library, file: &str) -> Result<Option<Rules>> {
         return Ok(None);
     }
     let bytes = fs::read(lib.path(file)?)?;
-    ensure!(bytes.len() < 100000, "脚本过大");
-    let r: Rules = serde_json::from_slice(&bytes).with_context(|| format!("检查 {file} 格式"))?;
+    ensure!(bytes.len() < 100000, tr("脚本过大", "Script too large"));
+    let r: Rules = serde_json::from_slice(&bytes)
+        .with_context(|| tr_format!("检查 {file} 格式", "Check the format of {file}"))?;
     r.validate(lib)?;
     Ok(Some(r))
 }
@@ -276,11 +304,20 @@ pub fn current(lib: &Library) -> Result<Rules> {
 pub fn save(lib: &Library, file: &str, rules: &Rules, expected: Option<&Rules>) -> Result<()> {
     rules.validate(lib)?;
     if file == LIVE {
-        ensure!(!rules.compile()?.path.is_empty(), "当前脚本无法通关，请检查回合上限和敌人生命")
+        ensure!(
+            !rules.compile()?.path.is_empty(),
+            tr(
+                "当前脚本无法通关，请检查回合上限和敌人生命",
+                "No winning path. Check the turn limit and enemy HP."
+            )
+        )
     }
     let _lock = lib.lock()?;
     if let Some(before) = expected {
-        ensure!(current(lib)? == *before, "脚本已被其他操作更新，请重新加载")
+        ensure!(
+            current(lib)? == *before,
+            tr("脚本已被其他操作更新，请重新加载", "The script changed. Reload it first.")
+        )
     }
     let path = lib.0.join(file);
     if path.exists() {
@@ -292,7 +329,8 @@ pub fn brief(script: &Rules, request: &str, lib: &Library) -> Result<String> {
     let sprites = lib.list()?.into_iter().filter(|e| e.image).map(|e| e.file).collect::<Vec<_>>();
     let models = lib.list()?.into_iter().filter(|e| !e.image).map(|e| e.file).collect::<Vec<_>>();
     Ok(format!(
-        "Write a tactical turn-based combat script. Reply only with a JSON object exactly matching this current schema, no tools or Markdown. Preserve unspecified settings. Use Chinese names (<=12 characters), 3 skills, 1-5 waves, 1-40 turns, hp in 1..999. damage, guard and heal each 0..300. Skill energy is a signed change -5..5, starts at 2, capped at 5, at least one skill must not cost energy. Enemies cycle their pattern array of 1..10 attacks of damage 0..300. Add rage 0..100 at half health. A kill cancels retaliation. Ensure a winning strategy. For background and sprite use an image filename in {sprites:?} or an empty string. For model choose an exact filename from {models:?}, or empty string for built-in.\nCurrent script: {}\nBrief: {request}",
+        "Write a tactical turn-based combat script. Reply only with a JSON object exactly matching this current schema, no tools or Markdown. Preserve unspecified settings. Use {} names (<=12 characters), 3 skills, 1-5 waves, 1-40 turns, hp in 1..999. damage, guard and heal each 0..300. Skill energy is a signed change -5..5, starts at 2, capped at 5, at least one skill must not cost energy. Enemies cycle their pattern array of 1..10 attacks of damage 0..300. Add rage 0..100 at half health. A kill cancels retaliation. Ensure a winning strategy. For background and sprite use an image filename in {sprites:?} or an empty string. For model choose an exact filename from {models:?}, or empty string for built-in.\nCurrent script: {}\nBrief: {request}",
+        tr("Chinese", "English"),
         serde_json::to_string(script)?
     ))
 }
@@ -384,7 +422,10 @@ impl Lab {
         Ok(())
     }
     pub fn history(&mut self, lib: &Library, redo: bool) -> Result<()> {
-        let next = if redo { &self.redo } else { &self.undo }.last().context("没有操作")?.clone();
+        let next = if redo { &self.redo } else { &self.undo }
+            .last()
+            .context(tr("没有操作", "No actions yet"))?
+            .clone();
         save(lib, DRAFT, &next, Some(&self.script))?;
         if redo {
             self.redo.pop();
@@ -404,11 +445,16 @@ impl Lab {
         self.state = new;
         let skill = &self.script.skills[i];
         let reply = if new.wave != old.wave || new.enemy == 0 {
-            "击破".into()
+            tr("击破", "Destroyed").into()
         } else {
-            format!("承伤 {}", (self.script.threat(old) - skill.guard).max(0))
+            tr_format!("承伤 {}", "Took {}", (self.script.threat(old) - skill.guard).max(0))
         };
-        self.log = format!("{}  ·  伤害 {}  /  {reply}", skill.name, old.enemy.min(skill.damage));
+        self.log = tr_format!(
+            "{}  ·  伤害 {}  /  {reply}",
+            "{}  ·  Dealt {}  /  {reply}",
+            skill.name,
+            old.enemy.min(skill.damage)
+        );
         self.before_hit = Some(old);
         self.attack = Some((Instant::now(), i));
         Ok(())
