@@ -54,14 +54,37 @@ impl Plan {
         Ok(())
     }
 }
+pub fn preference(lib: &Library) -> &'static str {
+    match fs::read(lib.0.join("dimension.txt")).unwrap_or_default().trim_ascii() {
+        b"2D" => "2D",
+        b"3D" => "3D",
+        _ => "auto",
+    }
+}
 pub fn flat(lib: &Library) -> bool {
-    fs::read(lib.0.join("dimension.txt")).is_ok_and(|s| s.trim_ascii() == b"2D")
+    match preference(lib) {
+        "2D" => true,
+        "3D" => false,
+        _ => lib
+            .path("plan.json")
+            .ok()
+            .and_then(|p| fs::read(p).ok())
+            .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+            .is_some_and(|p| p["dimension"] == "2D"),
+    }
+}
+pub fn matches_project(lib: &Library, doc: &Value, idea: &str) -> bool {
+    let Ok(refs) = crate::references::list(lib) else { return false };
+    let ids = refs.iter().map(|r| &r.id).collect::<Vec<_>>();
+    doc["source"] == idea
+        && (if doc["references"].is_null() { refs.is_empty() } else { doc["references"] == json!(ids) })
+        && (doc["plan"]["game"].is_null() || doc["dimension"].as_str().unwrap_or("3D") == dimension(lib))
 }
 pub fn dimension(lib: &Library) -> &'static str {
     if flat(lib) { "2D" } else { "3D" }
 }
 pub fn change_dimension(lib: &Library, value: &str) -> Result<()> {
-    ensure!(matches!(value, "2D" | "3D"), tr("请选择 2D 或 3D", "Choose 2D or 3D"));
+    ensure!(matches!(value, "auto" | "2D" | "3D"), tr("请选择 2D 或 3D", "Choose 2D or 3D"));
     atomic(&lib.0.join("dimension.txt"), value.as_bytes())
 }
 pub const BRIEF: &str = "game.md";
@@ -104,7 +127,23 @@ pub fn publish(lib: &Library, idea: &str, plan: &Plan) -> Result<()> {
     if let Some(game) = &plan.game {
         game.validate(lib)?;
     }
+    let detected = match &plan.game {
+        Some(crate::play::Game::Script { program }) => Some(program.dimension()?),
+        _ => None,
+    };
     let _lock = lib.lock()?;
+    let selected = preference(lib);
+    if let Some(d) = detected {
+        ensure!(
+            selected == "auto" || selected == d,
+            "{}",
+            tr(
+                "实际生成维度与指定的维度不一致，请重试",
+                "The generated scene did not match the requested dimension. Retry."
+            )
+        );
+    }
+    let effective = detected.unwrap_or_else(|| dimension(lib));
     ensure!(brief(lib)? == idea, "生成期间游戏描述已变化，原计划已保留。请再次拆分");
     let path = lib.0.join("plan.json");
     if path.exists() {
@@ -113,6 +152,7 @@ pub fn publish(lib: &Library, idea: &str, plan: &Plan) -> Result<()> {
             lib.0.join(".forge").join(format!("{}-plan.json", crate::library::stamp())),
         )?;
     }
+    let references = crate::references::list(lib)?.into_iter().map(|item| item.id).collect::<Vec<_>>();
     let prior = if plan.game.is_some() || !idea.trim().is_empty() && lib.0.join("plan.json").is_file() {
         Some(crate::project::revisions(lib))
     } else {
@@ -121,14 +161,14 @@ pub fn publish(lib: &Library, idea: &str, plan: &Plan) -> Result<()> {
     atomic(
         &path,
         &serde_json::to_vec_pretty(
-            &json!({"source":idea,"plan":plan,"dimension":dimension(lib),"prior":prior}),
+            &json!({"source":idea,"plan":plan,"dimension":effective,"prior":prior,"references":references}),
         )?,
     )
 }
 pub fn read_plan(lib: &Library, idea: &str) -> Option<Plan> {
     let raw = fs::read(lib.path("plan.json").ok()?).ok()?;
     let v: Value = serde_json::from_slice(&raw).ok()?;
-    if v["source"] != idea || v["dimension"].as_str().unwrap_or("3D") != dimension(lib) {
+    if !matches_project(lib, &v, idea) {
         return None;
     }
     let p: Plan = serde_json::from_value(v["plan"].clone()).ok()?;
@@ -137,6 +177,8 @@ pub fn read_plan(lib: &Library, idea: &str) -> Option<Plan> {
 }
 #[derive(Default)]
 pub struct Design {
+    pub refs: Vec<crate::references::Preview>,
+    pub preview_ref: usize,
     pub idea: usize,
     pub flat: bool,
     pub text: String,
@@ -154,6 +196,7 @@ impl Design {
         let text = brief(lib)?;
         let plan = read_plan(lib, &text);
         Ok(Self {
+            refs: crate::references::previews(lib)?,
             flat: flat(lib),
             editing: plan.is_none(),
             plan,

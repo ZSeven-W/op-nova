@@ -69,9 +69,10 @@ fn switch(
 }
 impl Nova {
     pub(super) fn dispatch_page(&self, v: &Entity<Self>, w: f32, h: f32) -> Div {
-        let width = (w - 92.).clamp(940., 1052.);
+        let narrow = w < 950. && self.panel.tab == 3;
+        let width = if narrow { w - 32. } else { (w - 92.).clamp(940., 1052.) };
         let height = (h - 88.).clamp(605., 700.);
-        let side = 203.;
+        let side = if narrow { 0. } else { 203. };
         let inner = width - side - 52.;
         let x = (w - width) / 2.;
         let y = (h - height) / 2.;
@@ -155,7 +156,7 @@ impl Nova {
             .bg(c(0x1a1b29))
             .rounded(20.)
             .overflow_hidden()
-            .child(sidebar)
+            .when(!narrow, |d| d.child(sidebar))
             .child(pos(side, 0., 1., height).bg(c(LINE)))
             .child(pos(side + 26., 24., inner, height - 48.).child(content))
             .child(pos(width - 55., 19., 34., 32.).child(action(

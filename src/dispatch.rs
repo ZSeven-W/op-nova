@@ -127,7 +127,15 @@ impl Job {
         let old = if self.kind == 3 { Some(battle::current(lib)?) } else { None };
         let revision =
             source.map(|f| lib.path(f)?.metadata()?.modified().map_err(anyhow::Error::from)).transpose()?;
+        let refs = if self.kind == 4 { Some(crate::references::list(lib)?) } else { None };
+        let preference = design::preference(lib);
         let check = || -> Result<()> {
+            if let Some(snapshot) = &refs {
+                ensure!(
+                    snapshot == &crate::references::list(lib)? && preference == design::preference(lib),
+                    "参考或维度已改变，请重新生成"
+                );
+            }
             ensure!(
                 design::brief(lib)? == project && design::dimension(lib) == dimension,
                 tr("项目设定已变化，已停止调度", "Stopped because the game brief changed")
@@ -233,7 +241,8 @@ pub fn generate(
     prompt: &str,
     source: Option<&str>,
 ) -> Result<Value> {
-    let photo = source.is_some_and(|f| !f.to_lowercase().ends_with(".op"));
+    let photo = (k == 4 && !crate::references::list(lib)?.is_empty())
+        || source.is_some_and(|f| !f.to_lowercase().ends_with(".op"));
     if let Some(file) = source {
         lib.path(file)?;
         ensure!(

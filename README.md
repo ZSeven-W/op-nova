@@ -3,7 +3,7 @@
 <p align="center">面向 2D 和 3D 游戏的 AI 原生游戏引擎。和 AI 在同一个项目里设计玩法、制作素材、试玩和打包。</p>
 
 <p align="center">
-  <a href="https://github.com/ZSeven-W/op-nova/releases/tag/v0.2.0">下载 v0.2.0</a> ·
+  <a href="https://github.com/ZSeven-W/op-nova/releases/tag/v0.2.1">下载 v0.2.1</a> ·
   <a href="README.en.md">English</a> ·
   <a href="examples/orbital-defense">示例工程</a> ·
   <a href="docs/scheduling.md">模型调度</a> ·
@@ -18,7 +18,7 @@
 
 ![在引擎内试玩《星潮突围》](docs/screenshots/survival.jpg)
 
-**v0.2.0 可以从描述生成可玩的游戏。** 写下玩家要做的事、世界规则与胜负条件，Nova 会设计操作、交互和关卡逻辑。你可以直接按 F5 试玩，再让 AI 补齐场景和角色。现有回合制项目和内置示例仍可打开。
+**v0.2.1 可以从描述生成可玩的游戏。** 写下玩家要做的事、世界规则与胜负条件，Nova 会设计操作、交互和关卡逻辑。你可以直接按 F5 试玩，再让 AI 补齐场景和角色。现有回合制项目和内置示例仍可打开。
 
 可视化编辑器、CLI 和 15 个 MCP 工具读写同一项目。可以为策划、生图、建模和战斗脚本[分别指定模型](docs/scheduling.md)。
 
@@ -26,15 +26,15 @@
 
 **切换语言**　在启动页点击「语言」，或在项目菜单选择「Language / 语言」，即可切换并保存到本机。默认跟随系统，中文系统显示简体中文，其他系统显示英文。新建示例和内置 AI 提示会跟随所选语言，已有项目内容和文件名保持原样。
 
-## 下载 OP Nova 0.2.0
+## 下载 OP Nova 0.2.1
 
 | 电脑 | 编辑器本体 | 怎么启动 |
 | --- | --- | --- |
-| macOS 14+ · Apple 芯片 | [Mac ZIP](https://github.com/ZSeven-W/op-nova/releases/download/v0.2.0/OP-Nova-v0.2.0-macOS-arm64.zip) | 解压，把 OP Nova.app 拖到「应用程序」 |
-| Windows 10/11 · x64 | [Windows ZIP](https://github.com/ZSeven-W/op-nova/releases/download/v0.2.0/OP-Nova-v0.2.0-Windows-x64.zip) | 完整解压，保留 Resources 文件夹，双击 OP Nova.exe |
-| Linux · x86-64 | [Linux tar.gz](https://github.com/ZSeven-W/op-nova/releases/download/v0.2.0/OP-Nova-v0.2.0-Linux-x64.tar.gz) | 在图形桌面解压，进入 op-nova 文件夹运行 ./op-nova |
+| macOS 14+ · Apple 芯片 | [Mac ZIP](https://github.com/ZSeven-W/op-nova/releases/download/v0.2.1/OP-Nova-v0.2.1-macOS-arm64.zip) | 解压，把 OP Nova.app 拖到「应用程序」 |
+| Windows 10/11 · x64 | [Windows ZIP](https://github.com/ZSeven-W/op-nova/releases/download/v0.2.1/OP-Nova-v0.2.1-Windows-x64.zip) | 完整解压，保留 Resources 文件夹，双击 OP Nova.exe |
+| Linux · x86-64 | [Linux tar.gz](https://github.com/ZSeven-W/op-nova/releases/download/v0.2.1/OP-Nova-v0.2.1-Linux-x64.tar.gz) | 在图形桌面解压，进入 op-nova 文件夹运行 ./op-nova |
 
-[版本说明](docs/release-notes.md) · [构建源码](https://github.com/ZSeven-W/op-nova/releases/download/v0.2.0/OP-Nova-v0.2.0-source.tar.gz) · [SHA-256 校验文件](https://github.com/ZSeven-W/op-nova/releases/download/v0.2.0/SHA256SUMS)
+[版本说明](docs/release-notes.md) · [构建源码](https://github.com/ZSeven-W/op-nova/releases/download/v0.2.1/OP-Nova-v0.2.1-source.tar.gz) · [SHA-256 校验文件](https://github.com/ZSeven-W/op-nova/releases/download/v0.2.1/SHA256SUMS)
 
 Mac 版采用临时签名，未经 Apple 公证。Windows 版未签名。Linux 版以 Ubuntu 24.04 为构建环境，需要 Vulkan 或 OpenGL 驱动和中文字体。文件对话框使用 zenity，打开文件依赖 xdg-utils，剪贴板使用 wl-clipboard 或 xclip。
 
@@ -83,12 +83,20 @@ python3 scripts/record-demo.py --binary "out/OP Nova.app/Contents/MacOS/op-nova"
 
 ![游戏设计首页](docs/screenshots/design.png)
 
-1. 选择 **2D** 或 **3D**，写下创意，点击 **AI 生成游戏**。例如“护送商队穿越虫潮，每次过关都能改变路线和能力”。策划工具负责设计玩法、操作、胜负条件及美术任务。界面无需选择玩法类别。
+1. 保持默认的 **自动**，写下一句话或粘贴参考图、视频，再点 **AI 生成游戏**。例如“护送商队穿越虫潮，每次过关都能改变路线和能力”。策划工具负责设计玩法、操作、胜负条件及美术任务。界面无需选择玩法类别。
 2. 点击顶部 **▷ F5** 或按 **F5** 试玩当前项目。**P** 暂停，**Esc** 返回。命令行可运行 `op-nova --project 项目目录 play`。
 3. 点 **生成美术** 预览任务和工具。确认开始后按角色绑定生成结果。独立任务支持 1–5 路并行，同一个工具也可以同时生成多项。每次调用可能使用服务额度。
 4. 新的脚本项目支持打包为当前桌面系统的独立应用。原有回合关卡请先在战斗页点击「应用脚本」，再使用下方跨端导出功能。
 
 项目的 `plan.json` 保存玩法和制作清单。脚本在 QuickJS 中运行，使用引擎提供的输入、绘图和结算接口。仅运行可信项目。设计变更后，旧脚本和示例关卡不会自动代替缺失的玩法。
+
+### 用参考画面开始
+
+在创意框中用 **Cmd+V** 或 **Ctrl+V** 粘贴图片、复制的视频文件，也可以直接拖入。支持 PNG、JPEG、WebP、MP4、MOV、M4V、WebM、MKV 和 AVI。最多添加 4 项，单张图片最多 64 MiB，单个视频最多 1 GiB。点击缩略图可预览，点 × 仅移除项目里的参考副本。
+
+参考资料保存在项目的 `.forge/references`。点击生成后，支持图片输入的策划工具会收到处理过的图片，每段视频最多提供四个按时间排序的画面。原始视频、音频和参考目录不随游戏打包。macOS 优先使用系统视频解码，其他平台和系统解码不支持的格式需要安装 FFmpeg 与 ffprobe。
+
+默认由 Nova 依据创意选择 2D 或 3D，支持横屏和竖屏。3D 项目可使用相机、灯光、雾、深度测试和同场模型。手动切换只在需要限制维度时使用。参考图中看不到的规则需要推断，请在试玩时验证。
 
 ### 软件更新
 

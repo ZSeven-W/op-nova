@@ -6,7 +6,8 @@
     const output = [];
     let done = null;
     function emit(...parts) {
-        if (output.length < 1800) output.push(parts);
+        if (output.length >= 4096) throw new RangeError("Frame command budget exceeded");
+        output.push(parts);
     }
     const art = new Set(__NOVA_ASSETS__);
     function ray(map, x, y, angle, far=40) {
@@ -24,8 +25,27 @@
         }
         return far;
     }
+    let cam;
+    const W=__NOVA_W__, H=__NOVA_H__;
+    function camera(x,y,z,tx,ty,tz,fov=60) {
+        emit("camera",x,y,z,tx,ty,tz,fov);
+        const unit=(x,y,z)=>{const d=Math.hypot(x,y,z)||1;return [x/d,y/d,z/d]};
+        const cross=(a,b)=>unit(a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]);
+        const f=unit(tx-x,ty-y,tz-z),r=cross(f,Math.abs(f[1])>.999?[0,0,-1]:[0,1,0]);
+        cam={x,y,z,f,r,u:cross(r,f),lens:(H*.5)/Math.tan(Math.max(18,Math.min(110,fov))*Math.PI/360)};
+    }
+    function project(x,y,z){
+        const dot=v=>(x-cam.x)*v[0]+(y-cam.y)*v[1]+(z-cam.z)*v[2];
+        const depth=dot(cam.f),scale=cam.lens/Math.max(.01,depth);
+        return {x:W*.5+dot(cam.r)*scale,y:H*.5-dot(cam.u)*scale,depth,scale};
+    }
     const gfx=Object.freeze({
-        width:1280, height:720, has:role=>art.has(role), ray,
+        width:W, height:H, has:role=>art.has(role), ray,
+        camera,project,
+        light:(x,y,z,ambient=.45,fog="#8898B3",distance=0)=>emit("light",x,y,z,ambient,fog,distance),
+        box:(x,y,z,w,h,d,color,yaw=0,pitch=0,roll=0)=>emit("box",x,y,z,w,h,d,color,yaw,pitch,roll),
+        sphere:(x,y,z,r,color)=>emit("sphere",x,y,z,r,color),
+        model:(role,x,y,z,size,yaw=0,pitch=0,roll=0)=>emit("model",role,x,y,z,size,yaw,pitch,roll),
         rect:(x,y,w,h,color,r=0)=>emit("rect",x,y,w,h,color,r),
         gradient:(x,y,w,h,a,b,angle=90,r=0)=>emit("gradient",x,y,w,h,a,b,angle,r),
         glow:(x,y,r,color)=>emit("glow",x,y,r,color),

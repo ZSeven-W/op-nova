@@ -16,12 +16,17 @@ pub const H: f32 = 720.;
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Program {
+    #[serde(default)]
+    pub portrait: bool,
     pub goal: String,
     pub controls: String,
     pub systems: Vec<String>,
     pub code: String,
 }
 impl Program {
+    pub fn size(&self) -> (f32, f32) {
+        if self.portrait { (H, W) } else { (W, H) }
+    }
     pub fn check(&self) -> Result<()> {
         use crate::play::valid;
         ensure!(
@@ -33,6 +38,17 @@ impl Program {
         );
         ensure!(!self.code.is_empty() && self.code.len() <= 96 * 1024, "脚本为空或过长");
         Ok(())
+    }
+    pub fn dimension(&self) -> Result<&'static str> {
+        let run = Machine::new(self, &Default::default())?;
+        let camera = run.commands.iter().any(|c| c[0] == "camera");
+        if camera {
+            crate::space::build(&run.commands, &BTreeMap::new(), run.size.0 / run.size.1)?;
+        }
+        let objects =
+            run.commands.iter().any(|c| matches!(c[0].as_str(), Some("box" | "sphere" | "model")));
+        ensure!(camera == objects, "3D 场景的首帧需要同时设置相机和几何体");
+        Ok(if camera { "3D" } else { "2D" })
     }
     pub fn probe(&self) -> Result<()> {
         let mut run = Machine::new(self, &Default::default())?;
@@ -72,8 +88,10 @@ impl Input {
 pub struct Machine {
     ctx: Context,
     deadline: Rc<Cell<Instant>>,
+    interrupts: Rc<Cell<usize>>,
     pub commands: Rc<Vec<Value>>,
     pub end: Option<(bool, String)>,
+    pub size: (f32, f32),
     pub input: Input,
     pub paused: bool,
     previous: Instant,
@@ -89,9 +107,19 @@ impl Machine {
         runtime.set_max_stack_size(384 * 1024);
         let deadline = Rc::new(Cell::new(Instant::now() + Duration::from_millis(350)));
         let limit = deadline.clone();
-        runtime.set_interrupt_handler(Some(Box::new(move || Instant::now() >= limit.get())));
+        let interrupts = Rc::new(Cell::new(0usize));
+        let count = interrupts.clone();
+        // Require both VM activity and elapsed time. A suspended desktop may
+        // spend seconds descheduled between two otherwise cheap operations.
+        runtime.set_interrupt_handler(Some(Box::new(move || {
+            let n = count.get() + 1;
+            count.set(n);
+            n > 4096 || (n > 128 && Instant::now() >= limit.get())
+        })));
         let ctx = Context::full(&runtime).map_err(|e| anyhow::anyhow!("{e}"))?;
         let source = include_str!("game_bridge.js")
+            .replace("__NOVA_W__", &spec.size().0.to_string())
+            .replace("__NOVA_H__", &spec.size().1.to_string())
             .replace("__NOVA_ASSETS__", &serde_json::to_string(&art.keys().collect::<Vec<_>>())?)
             .replace("__NOVA_PROGRAM__", &spec.code);
         ctx.with(|cx| -> Result<()> {
@@ -100,11 +128,13 @@ impl Machine {
             Ok(())
         })?;
         let mut m = Self {
+            size: spec.size(),
             ctx,
             deadline,
+            interrupts,
             commands: Rc::new(vec![]),
             end: None,
-            input: Input { mx: W * 0.5, my: H * 0.5, ..Default::default() },
+            input: Input { mx: spec.size().0 * 0.5, my: spec.size().1 * 0.5, ..Default::default() },
             paused: false,
             previous: Instant::now(),
         };
@@ -116,7 +146,8 @@ impl Machine {
             return Ok(());
         }
         let keys = serde_json::to_string(&self.input)?;
-        self.deadline.set(Instant::now() + Duration::from_millis(65));
+        self.interrupts.set(0);
+        self.deadline.set(Instant::now() + Duration::from_millis(100));
         let output = self.ctx.with(|cx| -> Result<String> {
             let f: Function = cx.globals().get("__step").catch(&cx).map_err(js_err)?;
             f.call((dt, keys)).catch(&cx).map_err(js_err)
@@ -124,10 +155,11 @@ impl Machine {
         ensure!(output.len() < 450000, "帧数据超过上限");
         let (commands, end): (Vec<Value>, Option<(bool, String)>) =
             serde_json::from_str(&output).context("游戏帧格式无效")?;
-        ensure!(commands.len() <= 1800, "绘制指令过多");
+        ensure!(commands.len() <= 4096, "绘制指令过多");
         for c in &commands {
             let Some(kind) = c.get(0).and_then(Value::as_str) else { bail!("绘制指令无效") };
             let valid = match kind {
+                "camera" | "box" | "sphere" | "model" | "light" => true,
                 "rect" | "line" | "sprite" => c[1].is_number() || kind == "sprite" && c[1].is_string(),
                 "circle" | "ring" | "poly" | "text" | "gradient" | "glow" => true,
                 _ => false,
@@ -180,6 +212,7 @@ mod tests {
     #[test]
     fn custom_state_input_and_end_event() -> Result<()> {
         let spec = Program {
+            portrait: false,
             goal: "Test".into(),
             controls: "Space".into(),
             systems: vec!["Collect".into()],
@@ -211,6 +244,7 @@ mod tests {
             "function frame(){}",
         ] {
             let p = Program {
+                portrait: false,
                 goal: "Test".into(),
                 controls: "A".into(),
                 systems: vec!["Idle".into()],

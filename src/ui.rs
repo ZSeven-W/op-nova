@@ -280,6 +280,16 @@ impl Nova {
         }
         let header =
             pos(0., 0., w, 60.).items_center().child(heading.absolute().left(15. + self.title_inset));
+        if w < 950. && self.mode == 0 {
+            return header.child(
+                row()
+                    .absolute()
+                    .right(18.)
+                    .gap(12.)
+                    .child(settings_button(v, false))
+                    .child(run_button(v, "run-game")),
+            );
+        }
         if self.mode == 0 && !self.design_ready {
             return header.child(
                 row()
@@ -751,7 +761,7 @@ impl Render for Nova {
         }
         let left = (0.194 * w).clamp(224., 302.).floor();
         let right = (0.211 * w).clamp(270., 325.).floor();
-        let center = w - right - left - 24.;
+        let center = if self.mode == 0 { (w - 40.).min(800.) } else { w - right - left - 24. };
         let side = h - 72.;
         let viewport = if self.immersive {
             Rect::xywh(0., 0., w, h)

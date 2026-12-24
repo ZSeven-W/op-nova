@@ -1,4 +1,10 @@
-## OP Nova · 星启 0.2.0
+## OP Nova · 星启 0.2.1
+
+### 一句话和一张截图就能开始
+
+- **图片和视频参考。** 粘贴剪贴板图片、复制的视频文件或拖入素材。生成时，支持视觉输入的策划工具接收处理后的图片和每段视频最多四张关键帧。原视频和音频不发送给模型。macOS 优先使用系统解码，其他桌面平台需安装 FFmpeg 和 ffprobe。
+- **自动选择 2D 或 3D。** 支持横屏与 9:16 竖屏。原生 3D 视口使用透视相机、几何体、导入模型、光照、雾和阴影，二维标记可与三维坐标对齐。
+- **兼容性修复。** 老版本回合制项目可在 2D 与 3D 之间切换后继续导出。脚本执行预算同时考虑实际运行量和耗时，避免桌面被挂起时误判超时。
 
 ### 从游戏描述到可玩的项目
 
@@ -11,6 +17,10 @@
 - **编辑器升级。** 完整安装的编辑器默认检查 GitHub 正式版。通过项目菜单下载、校验后重启，或选择退出时自动安装。校验使用 CI 发布的 SHA-256 清单，升级时保留旧应用备份。0.1.x 需手动升级一次。
 
 新脚本通过 QuickJS 执行，仅提供游戏输入和绘图等接口。请只打开可信项目。旧回合制草稿与示例工程保留原文件。自定义策划工具如只返回任务清单，仍需补充玩法才能运行。
+
+### Visual references and 3D
+
+Paste images and video files into the brief. Vision-capable planners receive still images and up to four ordered frames per clip. macOS uses native decoding, with FFmpeg and ffprobe needed for other platforms or unsupported codecs. Auto chooses 2D or depth-tested 3D, with portrait and landscape support. This release also restores dimension switching for older battle exports and adjusts script execution budgets for suspended desktops.
 
 ### From a brief to a playable game
 
@@ -26,9 +36,9 @@ Describe the player’s actions and goals. Nova designs the mechanics, controls,
 
 | Platform | Archive | Getting started |
 | --- | --- | --- |
-| macOS 14+ · Apple silicon | OP-Nova-v0.2.0-macOS-arm64.zip | Move OP Nova.app to Applications. Ad hoc signed, no Apple notarization. 解压后移至「应用程序」，临时签名，未经 Apple 公证。 |
-| Windows 10/11 · x64 | OP-Nova-v0.2.0-Windows-x64.zip | Extract the entire ZIP and run OP Nova.exe. Unsigned. 完整解压，保留 Resources 文件夹，运行 OP Nova.exe。程序未签名。 |
-| Linux · x86-64 | OP-Nova-v0.2.0-Linux-x64.tar.gz | Run `./op-nova` from the extracted op-nova directory. 在图形桌面解压并运行，构建环境为 Ubuntu 24.04。 |
+| macOS 14+ · Apple silicon | OP-Nova-v0.2.1-macOS-arm64.zip | Move OP Nova.app to Applications. Ad hoc signed, no Apple notarization. 解压后移至「应用程序」，临时签名，未经 Apple 公证。 |
+| Windows 10/11 · x64 | OP-Nova-v0.2.1-Windows-x64.zip | Extract the entire ZIP and run OP Nova.exe. Unsigned. 完整解压，保留 Resources 文件夹，运行 OP Nova.exe。程序未签名。 |
+| Linux · x86-64 | OP-Nova-v0.2.1-Linux-x64.tar.gz | Run `./op-nova` from the extracted op-nova directory. 在图形桌面解压并运行，构建环境为 Ubuntu 24.04。 |
 
 Linux requires a Vulkan or OpenGL driver. Install CJK fonts for Chinese, zenity for file dialogs, xdg-utils to open files and wl-clipboard or xclip for the clipboard.
 

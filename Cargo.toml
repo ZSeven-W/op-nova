@@ -1,6 +1,6 @@
 [package]
 name = "op-nova"
-version = "0.2.0"
+version = "0.2.1"
 license = "MIT"
 description = "An AI-native game engine with project-defined gameplay, built with OP Studio and Jian UI"
 repository = "https://github.com/ZSeven-W/op-nova"
@@ -9,7 +9,11 @@ rust-version = "1.94"
 edition = "2024"
 publish = false
 
+[build-dependencies]
+cc = "1"
+
 [dependencies]
+arboard = "3.6"
 jian-ui = { path = ".deps/op/vendor/jian/crates/jian-ui", features = ["model-3d"] }
 jian-gpu = { path = ".deps/op/vendor/jian/crates/jian-gpu" }
 op-editor-core = { path = ".deps/op/crates/op-editor-core", default-features = false }
@@ -30,7 +34,6 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 zip = { version = "2.4.2", default-features = false, features = ["deflate"] }
 
 [target.'cfg(windows)'.dependencies]
-arboard = { version = "3.6", default-features = false }
 dunce = "1.0"
 rfd = { version = "0.14", default-features = false }
 

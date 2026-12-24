@@ -29,7 +29,7 @@ pub fn schema() -> Vec<Value> {
         (
             "game",
             "Read a project, save its brief or generate a playable prototype and asset tasks",
-            json!({"op":{"enum":["get","save","plan"]},"brief":s,"dimension":{"enum":["2D","3D"]}}),
+            json!({"op":{"enum":["get","save","plan"]},"brief":s,"dimension":{"enum":["auto","2D","3D"]}}),
             vec![],
         ),
         (

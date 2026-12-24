@@ -1,7 +1,7 @@
 <p align="center"><img src="assets/nova.png" alt="OP Nova" width="104"></p>
 <h1 align="center">OP Nova · 星启</h1>
 <p align="center">An AI-native game engine for 2D and 3D games, from the first gameplay idea to a playable export.</p>
-<p align="center"><a href="https://github.com/ZSeven-W/op-nova/releases/tag/v0.2.0">Download v0.2.0</a> · <a href="README.md">简体中文</a> · <a href="examples/orbital-defense">Example project</a> · <a href="LICENSE">MIT</a></p>
+<p align="center"><a href="https://github.com/ZSeven-W/op-nova/releases/tag/v0.2.1">Download v0.2.1</a> · <a href="README.md">简体中文</a> · <a href="examples/orbital-defense">Example project</a> · <a href="LICENSE">MIT</a></p>
 
 <p align="center">
   <a href="https://github.com/ZSeven-W/op-nova/actions/workflows/ci.yml"><img alt="Build and test" src="https://github.com/ZSeven-W/op-nova/actions/workflows/ci.yml/badge.svg?branch=main"></a>
@@ -11,7 +11,7 @@
 
 ![OP Nova's English start screen](docs/screenshots/start-en.png)
 
-**Describe what players do and press F5 to play.** OP Nova 0.2.0 generates project-specific rules, controls and artwork tasks. Build a convoy escort, a first-person extraction game or a two-lane siege from the same editor. English and Simplified Chinese are available in the language menu.
+**Describe what players do and press F5 to play.** OP Nova 0.2.1 generates project-specific rules, controls and artwork tasks. Build a convoy escort, a first-person extraction game or a two-lane siege from the same editor. English and Simplified Chinese are available in the language menu.
 
 You work in the visual editor. AI agents use the CLI or one of 15 MCP tools to work on the same project. Start with a game brief, let an agent break it into tasks, and choose different models for planning, art, 3D modeling and combat rules. Generate assets in parallel, edit the results and playtest a draft before applying it.
 
@@ -23,11 +23,11 @@ OP Nova is written in Rust. [Jian UI](https://github.com/ZSeven-W/jian) renders 
 
 | Host | Download | Start |
 | --- | --- | --- |
-| Apple silicon · macOS 14+ | [Mac ZIP](https://github.com/ZSeven-W/op-nova/releases/download/v0.2.0/OP-Nova-v0.2.0-macOS-arm64.zip) | Move OP Nova.app to Applications. The build is ad-hoc signed and has not been notarized. |
-| Windows 10/11 x64 | [Windows ZIP](https://github.com/ZSeven-W/op-nova/releases/download/v0.2.0/OP-Nova-v0.2.0-Windows-x64.zip) | Extract the entire archive and launch OP Nova.exe. It is unsigned. |
-| Linux x86-64 | [Linux tar.gz](https://github.com/ZSeven-W/op-nova/releases/download/v0.2.0/OP-Nova-v0.2.0-Linux-x64.tar.gz) | Extract and run ./op-nova from the op-nova directory on a graphical desktop. |
+| Apple silicon · macOS 14+ | [Mac ZIP](https://github.com/ZSeven-W/op-nova/releases/download/v0.2.1/OP-Nova-v0.2.1-macOS-arm64.zip) | Move OP Nova.app to Applications. The build is ad-hoc signed and has not been notarized. |
+| Windows 10/11 x64 | [Windows ZIP](https://github.com/ZSeven-W/op-nova/releases/download/v0.2.1/OP-Nova-v0.2.1-Windows-x64.zip) | Extract the entire archive and launch OP Nova.exe. It is unsigned. |
+| Linux x86-64 | [Linux tar.gz](https://github.com/ZSeven-W/op-nova/releases/download/v0.2.1/OP-Nova-v0.2.1-Linux-x64.tar.gz) | Extract and run ./op-nova from the op-nova directory on a graphical desktop. |
 
-[Source for this build](https://github.com/ZSeven-W/op-nova/releases/download/v0.2.0/OP-Nova-v0.2.0-source.tar.gz) · [SHA-256 checksums](https://github.com/ZSeven-W/op-nova/releases/download/v0.2.0/SHA256SUMS)
+[Source for this build](https://github.com/ZSeven-W/op-nova/releases/download/v0.2.1/OP-Nova-v0.2.1-source.tar.gz) · [SHA-256 checksums](https://github.com/ZSeven-W/op-nova/releases/download/v0.2.1/SHA256SUMS)
 
 Linux builds target Ubuntu 24.04. Install a graphics driver, CJK fonts, zenity, xdg-utils and either wl-clipboard or xclip.
 
@@ -72,6 +72,12 @@ The build script fetches the required source modules at pinned public Git commit
 Use the [`$nova-performance` skill](.agents/skills/nova-performance/SKILL.md) to investigate frame pacing, memory and recording overhead. Match camera paths and quality settings, then measure drawing, readback and encoding separately. The [comparison script](.agents/skills/nova-performance/scripts/compare.py) checks frame order and summarizes repeated runs.
 
 `scripts/prepare.sh` pins [OP Studio](https://github.com/ZSeven-W/op-studio) and reads the exact [Jian UI](https://github.com/ZSeven-W/jian) revision from its `vendor/jian` submodule. Animation previews, shadows, and capture use the upstream implementations. Dependency updates replace `.deps/op`. Make source changes in the upstream repositories.
+
+### Visual references and 3D
+
+Paste an image or a copied video file into the brief with **Cmd+V** or **Ctrl+V**, or drop files on the editor. Add up to four references. The per-file limits are 64 MiB for images and 1 GiB for movies. A visual planner receives re-encoded images and up to four ordered stills per video. Original movies, audio and the reference directory stay out of game packages. macOS uses AVFoundation when possible. Other desktop platforms and unsupported movie formats need FFmpeg and ffprobe.
+
+Leave the dimension on **Auto** to infer 2D or a depth-tested 3D scene. Portrait and landscape layouts are supported. Camera, lighting, fog, geometry and imported meshes share a Jian viewport. Mechanics that are invisible in a screenshot are inferred.
 
 ### Upgrading from OP Forge
 

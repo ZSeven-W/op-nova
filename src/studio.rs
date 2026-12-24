@@ -559,7 +559,17 @@ impl Nova {
     }
     pub fn run(&mut self, k: usize) -> Result<()> {
         ensure!(self.busy.is_none(), tr("已有任务运行中", "A task is already running"));
-        let text = if k == 4 { self.design.text.clone() } else { self.prompt.clone() };
+        let text = if k == 4 && self.design.text.trim().is_empty() && !self.design.refs.is_empty() {
+            tr(
+                "请根据参考画面分析并制作可操作的游戏。",
+                "Infer the gameplay from the visual references and build an interactive game.",
+            )
+            .to_owned()
+        } else if k == 4 {
+            self.design.text.clone()
+        } else {
+            self.prompt.clone()
+        };
         ensure!(!text.trim().is_empty(), tr("请先填写创作描述", "Enter a prompt first"));
         let settings = self.settings.clone();
 
@@ -653,7 +663,13 @@ impl Nova {
             }
             let v = result?;
             self.menu = None;
-            if v["manual"] == true {
+            if v["references"] == true {
+                self.refresh_refs()?;
+                self.note(tr(
+                    "已添加参考 · 生成时仅发送图片和关键帧",
+                    "References added. Only images and stills go to the planner.",
+                ));
+            } else if v["manual"] == true {
                 self.note(tr(
                     "提示词已复制，完成 Flow 生图后可拖回工坊",
                     "Prompt copied. Drag the finished image back from Flow.",

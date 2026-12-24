@@ -32,9 +32,7 @@ fn document(lib: &Library) -> Result<Option<Value>> {
     let path = lib.path("plan.json")?;
     ensure!(path.metadata()?.len() < 512 * 1024, "制作清单过大");
     let v: Value = serde_json::from_slice(&fs::read(path)?)?;
-    Ok((v["source"] == design::brief(lib)?
-        && v["dimension"].as_str().unwrap_or("3D") == design::dimension(lib))
-    .then_some(v))
+    Ok(design::matches_project(lib, &v, &design::brief(lib)?).then_some(v))
 }
 pub fn art(lib: &Library) -> Result<BTreeMap<String, String>> {
     let Some(doc) = document(lib)? else { return Ok(Default::default()) };

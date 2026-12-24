@@ -146,7 +146,11 @@ impl Nova {
                 ),
             ),
         ];
-        if self.design.text.is_empty() && self.composing.is_empty() && !self.typing {
+        if self.design.refs.is_empty()
+            && self.design.text.is_empty()
+            && self.composing.is_empty()
+            && !self.typing
+        {
             let (topic, a, b) = ideas[self.design.idea % ideas.len()];
             let ghost = v_flex()
                 .w(w)
@@ -378,10 +382,11 @@ impl Nova {
         panel
     }
     pub(super) fn design_screen(&self, v: &Entity<Self>, w: f32, h: f32) -> Div {
-        let width = (w * 0.57).clamp(618., 850.);
+        let narrow = w < 950.;
+        let width = if narrow { (w - 48.).max(600.) } else { (w * 0.57).clamp(618., 850.) };
         let height = (h - 177.).clamp(488., 620.);
-        let y = 60. + (h - 90. - height) * 0.44;
-        let left = (w * 0.065).min(140.);
+        let left = if narrow { (w - width) * 0.5 } else { (w * 0.065).min(140.) };
+        let y = if narrow && h > 1090. { h - height - 62. } else { 60. + (h - 90. - height) * 0.44 };
         let inner = width - 48.;
         let mut body = div()
             .size_full()
@@ -398,7 +403,30 @@ impl Nova {
             .child(pos(0., 0., w, h).bg(Color::rgba_u8(7, 10, 25, 0.35)))
             .child(pos(0., 0., w, 60.).bg(Color::rgba_u8(10, 11, 24, 0.76)))
             .child(self.bar(v, w));
-        if self.design.flat && self.design.text.is_empty() {
+        if let Some(item) =
+            self.design.refs.get(self.design.preview_ref).filter(|_| self.design.editing || narrow)
+        {
+            let (cx, cy, maxw, maxh) = if narrow {
+                (w * 0.5, 60. + (y - 60.) * 0.5, w - 80., (y - 100.).max(0.))
+            } else {
+                let x = left + width + 24.;
+                ((w + x - 24.) * 0.5, y + height * 0.5, w - x - 24., height - 32.)
+            };
+            if maxh > 50. {
+                let ph = maxh.min(maxw / item.ratio);
+                let pw = ph * item.ratio;
+                let photo = crate::art::Media::Photo(item.bytes.clone(), item.key, item.ratio);
+                body = body.child(
+                    glass(pos(cx - pw * 0.5 - 6., cy - ph * 0.5 - 6., pw + 12., ph + 12.), 0.85)
+                        .rounded(14.)
+                        .child(pos(5., 5., pw, ph).child(Art {
+                            media: Some(photo),
+                            camera: Camera::default(),
+                            main: false,
+                        })),
+                );
+            }
+        } else if !narrow && self.design.flat && self.design.text.is_empty() {
             let side = (w - width - left - 24.).min(h * 0.65);
             body = body.child(pos(w - side - 10., (h - side) * 0.42, side, side).child(Art {
                 media: Some(super::combat_ui::builtin_sprite(false)),
@@ -406,7 +434,8 @@ impl Nova {
                 main: true,
             }));
         } else if let Some(visual) = self.cache.get(&self.current).filter(|m| {
-            self.design.text.is_empty()
+            !narrow
+                && self.design.text.is_empty()
                 && matches!(m, crate::art::Media::Model(_) | crate::art::Media::Imported(_))
         }) {
             let side = (w - width - left - 24.).min(h * 0.65);
@@ -416,7 +445,8 @@ impl Nova {
                 main: true,
             }));
         }
-        if !self.design.editing
+        if !narrow
+            && !self.design.editing
             && let Some(game) = self.design.plan.as_ref().and_then(|p| p.game.as_ref())
         {
             let x = left + width + 32.;
@@ -438,17 +468,37 @@ impl Nova {
                             LILAC,
                             600,
                         )))
-                        .child(row().gap(3.).children([true, false].into_iter().map(|flat| {
-                            let name = if flat { "2D" } else { "3D" };
+                        .child(row().gap(3.).children(["auto", "2D", "3D"].into_iter().map(|name| {
                             action(
-                                chip(70., 30., if self.design.flat == flat { ACTIVE } else { FIELD })
-                                    .child(ico(if flat { PHOTO } else { CUBE }, 15., INK))
-                                    .child(txt(name, 13., INK, 550)),
+                                chip(
+                                    70.,
+                                    30.,
+                                    if crate::design::preference(&self.lib) == name {
+                                        ACTIVE
+                                    } else {
+                                        FIELD
+                                    },
+                                )
+                                .child(ico(
+                                    match name {
+                                        "auto" => SPARK,
+                                        "2D" => PHOTO,
+                                        _ => CUBE,
+                                    },
+                                    15.,
+                                    INK,
+                                ))
+                                .child(txt(
+                                    if name == "auto" { tr("自动", "Auto") } else { name },
+                                    13.,
+                                    INK,
+                                    550,
+                                )),
                                 v,
                                 name,
                                 move |s| {
                                     crate::design::change_dimension(&s.lib, name)?;
-                                    s.design.flat = flat;
+                                    s.design.flat = crate::design::flat(&s.lib);
                                     s.design.plan = crate::design::read_plan(&s.lib, &s.design.text);
                                     Ok(())
                                 },
@@ -458,14 +508,59 @@ impl Nova {
                 .child(txt(tr("你想做一款什么样的游戏？", "What game do you want to make?"), 29., INK, 700))
                 .child(txt(
                     tr(
-                        "描述你希望玩家经历什么，Nova 会设计规则、操作和美术任务。",
-                        "Describe the experience. Nova designs the mechanics, controls and art tasks.",
+                        "写一句话，或粘贴游戏截图、视频。Nova 会设计玩法和场景。",
+                        "Add a sentence, a screenshot or a video. Nova designs the gameplay and scene.",
                     ),
                     14.,
                     0xbfc2d9,
                     450,
                 ))
-                .child(self.brief_box(v, inner, height - 240.))
+                .child(self.brief_box(
+                    v,
+                    inner,
+                    height - 240. - if self.design.refs.is_empty() { 0. } else { 72. },
+                ))
+                .when(!self.design.refs.is_empty(), |edit| {
+                    let mut strip = row().w(inner).h(58.).gap(8.);
+                    for (index, reference) in self.design.refs.iter().enumerate() {
+                        let name = reference.item.id.clone();
+                        let pic = crate::art::Media::Photo(
+                            reference.bytes.clone(),
+                            reference.key,
+                            reference.ratio,
+                        );
+                        let label = if reference.item.video {
+                            tr_format!("视频 · {}帧", "Video · {}", reference.item.frames)
+                        } else {
+                            tr("图片", "Image").into()
+                        };
+                        strip = strip.child(
+                            chip(133., 52., FIELD)
+                                .gap(5.)
+                                .child(action(
+                                    div().w(42.).h(42.).child(Art {
+                                        media: Some(pic),
+                                        camera: Camera::default(),
+                                        main: false,
+                                    }),
+                                    v,
+                                    ("preview-ref", index),
+                                    move |s| {
+                                        s.design.preview_ref = index;
+                                        Ok(())
+                                    },
+                                ))
+                                .child(txt(label, 11., INK, 540))
+                                .child(action(
+                                    subtle(row().w(18.).h(28.)).child(ico(CLOSE, 14., MUTED)),
+                                    v,
+                                    format!("remove-{name}"),
+                                    move |s| s.remove_ref(&name),
+                                )),
+                        );
+                    }
+                    edit.child(strip)
+                })
                 .child(
                     row()
                         .w(inner)
@@ -517,12 +612,20 @@ impl Nova {
                             },
                         )
                     } else {
-                        row().gap(7.).child(ico(SPARK, 15., LILAC)).child(txt(
-                            tr("自动设计玩法与操作", "Gameplay from your brief"),
-                            13.,
-                            MUTED,
-                            500,
-                        ))
+                        action(
+                            subtle(row().px(6.).h(36.))
+                                .child(ico(PHOTO, 16., LILAC))
+                                .child(txt(tr("粘贴图片或视频", "Paste image or video"), 13., INK, 550))
+                                .child(txt(
+                                    if cfg!(target_os = "macos") { "Cmd V" } else { "Ctrl V" },
+                                    11.,
+                                    MUTED,
+                                    500,
+                                )),
+                            v,
+                            "paste-visual",
+                            Nova::paste_brief,
+                        )
                     })
                     .child(action(
                         chip(174., 40., PRIMARY).child(ico(SPARK, 17., INK)).child(txt(

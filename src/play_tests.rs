@@ -161,3 +161,103 @@ fn task_outputs_feed_current_plan_and_survive_reopen() -> Result<()> {
     fs::remove_dir_all(lib.0)?;
     Ok(())
 }
+
+#[test]
+fn legacy_battle_switches_dimension_without_changing_the_brief() -> Result<()> {
+    let root = folder();
+    let game = crate::demo::create(&root.0, false)?;
+    let saved = design::brief(&game)?;
+    for mode in ["2D", "3D"] {
+        fs::write(game.0.join("dimension.txt"), format!("{mode}\n"))?;
+        assert!(design::read_plan(&game, &saved).is_some());
+        assert!(project::authored(&game)?.is_some());
+        let built = crate::package::build(&game, "web", None)?;
+        assert_eq!(built["dimension"], mode);
+        assert_eq!(built["battle"], true);
+    }
+    fs::write(game.0.join("game.md"), "changed story")?;
+    assert!(crate::package::build(&game, "web", None).is_err());
+    fs::remove_dir_all(root.0)?;
+    Ok(())
+}
+
+#[test]
+fn real_camera_and_portrait_projection_drive_auto_dimension() -> Result<()> {
+    let lib = folder();
+    let mut spec = crate::program::Program {
+        portrait: true,
+        goal: "Fly".into(),
+        controls: "W".into(),
+        systems: vec!["Steer".into()],
+        code: r##"function frame(dt,i,g){
+            g.camera(0,1,5,0,1,0,55);
+            g.box(0,1,0,1,1,1,"#4466ff");
+            g.sphere(1,1,0,0.3,"#11ffaa");
+            let p=g.project(0,1,0);
+            g.circle(p.x,p.y,2,"#ffffff");
+        }"##
+        .into(),
+    };
+    let m = crate::program::Machine::new(&spec, &Default::default())?;
+    let world = crate::space::build(&m.commands, &Default::default(), 9. / 16.)?;
+    assert_eq!(world.objects.len(), 2);
+    assert_eq!(m.commands[3][1], 360);
+    assert_eq!(m.commands[3][2], 640);
+    let mut plan = Plan {
+        title: "Flight".into(),
+        pitch: "Test".into(),
+        game: Some(Game::Script { program: spec.clone() }),
+        tasks: vec![Task {
+            kind: "model".into(),
+            name: "Plane".into(),
+            brief: "Plane".into(),
+            role: "hero".into(),
+        }],
+    };
+    assert_eq!(design::preference(&lib), "auto");
+    design::publish(&lib, "", &plan)?;
+    assert_eq!(design::dimension(&lib), "3D");
+    spec.code = "function frame(dt,i,g){g.circle(10,10,4,'#bbbbbb')}".into();
+    plan.game = Some(Game::Script { program: spec });
+    design::change_dimension(&lib, "3D")?;
+    assert!(design::publish(&lib, "", &plan).is_err());
+    design::change_dimension(&lib, "auto")?;
+    design::publish(&lib, "", &plan)?;
+    assert_eq!(design::dimension(&lib), "2D");
+    assert!(design::read_plan(&lib, "").is_some());
+    fs::remove_dir_all(lib.0)?;
+    Ok(())
+}
+
+#[test]
+fn pasted_pixels_are_private_and_can_be_removed() -> Result<()> {
+    let lib = folder();
+    let mut nova = Nova::new(lib.clone())?;
+    crate::references::add(&lib, vec![crate::references::Source::Pixels(2, 3, vec![150; 24])])?;
+    nova.refresh_refs()?;
+    let paths = crate::references::paths(&lib)?;
+    assert_eq!(paths.len(), 1);
+    assert_eq!(image::image_dimensions(&paths[0])?, (2, 3));
+    assert!(lib.list()?.is_empty());
+    let id = nova.design.refs[0].item.id.clone();
+    nova.remove_ref(&id)?;
+    assert!(crate::references::list(&lib)?.is_empty() && !paths[0].exists());
+    fs::remove_dir_all(lib.0)?;
+    Ok(())
+}
+
+#[test]
+#[ignore = "Set NOVA_VIDEO_FIXTURE to a local clip"]
+fn movie_reference_extracts_frames() -> Result<()> {
+    let source = std::path::PathBuf::from(std::env::var("NOVA_VIDEO_FIXTURE")?);
+    let lib = folder();
+    crate::references::add(&lib, vec![crate::references::Source::File(source.clone())])?;
+    let paths = crate::references::paths(&lib)?;
+    assert_eq!(paths.len(), 4);
+    assert!(paths.iter().all(|p| p.extension().unwrap() == "jpg"));
+    assert!(fs::read(&paths[0])? != fs::read(&paths[3])?);
+    assert!(lib.list()?.is_empty());
+    fs::remove_dir_all(lib.0)?;
+    assert!(source.is_file());
+    Ok(())
+}

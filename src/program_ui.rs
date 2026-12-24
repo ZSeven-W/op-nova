@@ -2,20 +2,19 @@ use super::*;
 use crate::{
     art::Media,
     play::{Game, Session},
-    program::{H, W},
 };
 use jian_ui::{LayoutId, Painter, Point2D as P};
 use serde_json::Value;
 use std::{collections::BTreeMap, rc::Rc};
 
-pub(crate) fn area(w: f32, h: f32) -> Rect {
-    let scale = (w / W).min((h - 46.) / H);
-    Rect::xywh((w - W * scale) * 0.5, 46. + (h - 46. - H * scale) * 0.5, W * scale, H * scale)
+pub(crate) fn area(w: f32, h: f32, (cw, ch): (f32, f32)) -> Rect {
+    let scale = (w / cw).min((h - 46.) / ch);
+    Rect::xywh((w - cw * scale) * 0.5, 46. + (h - 46. - ch * scale) * 0.5, cw * scale, ch * scale)
 }
-fn number(v: &Value) -> f32 {
+pub(crate) fn number(v: &Value) -> f32 {
     v.as_f64().unwrap_or_default().clamp(-20000., 20000.) as f32
 }
-fn color(v: &Value) -> Color {
+pub(crate) fn color(v: &Value) -> Color {
     let s = v.as_str().unwrap_or("").trim_start_matches('#');
     let val = u32::from_str_radix(s, 16).unwrap_or(0xffffff);
     match s.len() {
@@ -25,6 +24,7 @@ fn color(v: &Value) -> Color {
     }
 }
 struct Canvas {
+    logical_width: f32,
     data: Rc<Vec<Value>>,
     art: BTreeMap<String, Media>,
 }
@@ -61,9 +61,10 @@ impl Element for Canvas {
         _: &mut App,
         p: &mut dyn Painter,
     ) {
-        let z = r.size.x / W;
+        let z = r.size.x / self.logical_width;
         let pt = |x: &Value, y: &Value| r.origin + P::new(number(x), number(y)) * z;
         let mut models = 0;
+        let mut drawn = false;
         p.save();
         p.clip_rect(r);
         for v in self.data.iter() {
@@ -71,6 +72,12 @@ impl Element for Canvas {
             let pos = |i: usize| pt(&v[i], &v[i + 1]);
             let width = |i: usize| n(i).clamp(0.3, 128.);
             match v[0].as_str().unwrap_or("") {
+                "camera" if !drawn => {
+                    drawn = true;
+                    if let Ok(world) = crate::space::build(&self.data, &self.art, r.size.x / r.size.y) {
+                        p.draw_scene_3d(r, std::sync::Arc::new(world));
+                    }
+                }
                 "gradient" if n(3) > 0. && n(4) > 0. => {
                     let dest = Rect { origin: pos(1), size: P::new(n(3), n(4)) };
                     p.fill_round_rect_linear_gradient(
@@ -171,8 +178,8 @@ impl Nova {
     pub(super) fn program_screen(&self, v: &Entity<Self>, w: f32, h: f32, session: &Session) -> Div {
         let m = session.machine.as_ref().unwrap();
         let Game::Script { program } = &session.game else { unreachable!() };
-        let r = area(w, h);
-        let z = r.size.x / W;
+        let r = area(w, h, m.size);
+        let z = r.size.x / m.size.0;
         let media = session
             .art
             .iter()
@@ -181,7 +188,7 @@ impl Nova {
         let mut scene = pos(r.origin.x, r.origin.y, r.size.x, r.size.y)
             .bg(c(0x0d1020))
             .overflow_hidden()
-            .child(Canvas { data: m.commands.clone(), art: media });
+            .child(Canvas { logical_width: m.size.0, data: m.commands.clone(), art: media });
         for t in m.commands.iter().filter(|v| v[0] == "text").take(96) {
             let Some(label) = t[1].as_str() else { continue };
             let size = (number(&t[4]) * z).clamp(8., 90.);

@@ -168,6 +168,13 @@ pub(crate) fn key(s: &mut Nova, key: &Key, text: Option<&str>, mods: ModifiersSt
         s.replay = None;
         return s.lab.strike(i - 1);
     }
+    if s.mode == 0
+        && s.design.editing
+        && (mods.control_key() || mods.super_key())
+        && matches!(key,Key::Character(ch) if ch.eq_ignore_ascii_case("v"))
+    {
+        return s.paste_brief();
+    }
     if s.mode == 0 && s.typing {
         let cmd = mods.super_key() || mods.control_key();
         if cmd && let Key::Character(ch) = key {
@@ -178,7 +185,6 @@ pub(crate) fn key(s: &mut Nova, key: &Key, text: Option<&str>, mods: ModifiersSt
                     s.design.replace(&s.lib, String::new(), true)?
                 }
                 "a" => s.select_all = true,
-                "v" => s.type_str(&crate::platform::paste()?),
                 "z" => s.history(mods.shift_key())?,
                 _ => {}
             }
@@ -348,7 +354,9 @@ impl ApplicationHandler for Desktop {
         let mods = Modifiers::empty();
         if host.read_entity(view, |s| s.session.as_ref().is_some_and(|p| p.machine.is_some())) {
             let (w, h) = host.window().viewport_size();
-            let r = crate::ui::program_ui::area(w, h);
+            let size =
+                host.read_entity(view, |s| s.session.as_ref().unwrap().machine.as_ref().unwrap().size);
+            let r = crate::ui::program_ui::area(w, h, size);
             match &evt {
                 WindowEvent::KeyboardInput { event, .. }
                     if !self.keys.super_key() && !self.keys.control_key() =>
@@ -411,11 +419,11 @@ impl ApplicationHandler for Desktop {
                 }),
                 WindowEvent::CursorMoved { position, .. } => {
                     let cursor = Point2D::new(position.x as f32, position.y as f32) / scale;
-                    let pt = (cursor - r.origin) * (crate::program::W / r.size.x);
+                    let pt = (cursor - r.origin) * (size.0 / r.size.x);
                     host.update_entity(view, |s, _| {
                         if let Some(m) = s.machine_mut() {
-                            let x = pt.x.clamp(0., crate::program::W);
-                            let y = pt.y.clamp(0., crate::program::H);
+                            let x = pt.x.clamp(0., size.0);
+                            let y = pt.y.clamp(0., size.1);
                             if r.contains(self.cursor) {
                                 m.input.dx += x - m.input.mx;
                                 m.input.dy += y - m.input.my;
@@ -589,7 +597,11 @@ impl ApplicationHandler for Desktop {
                 if s.session.is_some() || s.return_mode.is_some() {
                     return;
                 }
-                let r = s.import(&path);
+                let r = if s.mode == 0 && s.design.editing && crate::references::accepted(&path) {
+                    s.add_refs(vec![crate::references::Source::File(path)])
+                } else {
+                    s.import(&path)
+                };
                 s.report(r);
                 cx.notify()
             }),
