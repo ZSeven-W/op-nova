@@ -79,6 +79,10 @@ Paste an image or a copied video file into the brief with **Cmd+V** or **Ctrl+V*
 
 Leave the dimension on **Auto** to infer 2D or a depth-tested 3D scene. Portrait and landscape layouts are supported. Camera, lighting, fog, geometry and imported meshes share a Jian viewport. Mechanics that are invisible in a screenshot are inferred.
 
+### Character motion
+
+The [built-in character rig](docs/movement.md) uses individual foot contacts, knee bends, independent aiming and recoil. Use `g.actor` with a stable ID and pass the ground speed for scrolling tracks.
+
 ### Upgrading from OP Forge
 
 Open **OP Nova.app**. The editor uses your previous default project and settings in place when their respective new directories are absent. Custom projects still open from the project menu. If an MCP client points to the old app, copy the updated configuration from **Developer tools** (开发者工具) to use the new executable path.

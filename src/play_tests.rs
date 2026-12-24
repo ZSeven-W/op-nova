@@ -199,7 +199,7 @@ fn real_camera_and_portrait_projection_drive_auto_dimension() -> Result<()> {
         .into(),
     };
     let m = crate::program::Machine::new(&spec, &Default::default())?;
-    let world = crate::space::build(&m.commands, &Default::default(), 9. / 16.)?;
+    let world = crate::space::build(&m.commands, &Default::default(), 9. / 16., &m.motion.objects)?;
     assert_eq!(world.objects.len(), 2);
     assert_eq!(m.commands[3][1], 360);
     assert_eq!(m.commands[3][2], 640);

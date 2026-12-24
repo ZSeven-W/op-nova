@@ -15,6 +15,7 @@ mod dispatch;
 mod dispatch_panel;
 mod imported;
 mod library;
+mod motion;
 mod native_export;
 mod package;
 mod platform;

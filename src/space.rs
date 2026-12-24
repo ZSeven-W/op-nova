@@ -8,7 +8,7 @@ use std::{collections::BTreeMap, sync::OnceLock};
 fn vec3(v: &Value, start: usize) -> Vec3 {
     Vec3::new(number(&v[start]), number(&v[start + 1]), number(&v[start + 2]))
 }
-fn primitive(ball: bool) -> Mesh3d {
+pub(crate) fn primitive(ball: bool) -> Mesh3d {
     static CUBE: OnceLock<Mesh3d> = OnceLock::new();
     static ROUND: OnceLock<Mesh3d> = OnceLock::new();
     if !ball {
@@ -35,8 +35,14 @@ fn primitive(ball: bool) -> Mesh3d {
         })
         .clone()
 }
-pub fn build(commands: &[Value], assets: &BTreeMap<String, Media>, aspect: f32) -> Result<Scene3d> {
-    let mut scene = Scene3d { ambient: 0.44, softbox: true, ..Default::default() };
+pub fn build(
+    commands: &[Value],
+    assets: &BTreeMap<String, Media>,
+    aspect: f32,
+    actors: &[Object3d],
+) -> Result<Scene3d> {
+    let mut scene =
+        Scene3d { objects: actors.to_vec(), ambient: 0.44, softbox: true, ..Default::default() };
     let mut instances = BTreeMap::<String, Vec<Object3d>>::new();
     let mut triangles = 0;
     for v in commands {

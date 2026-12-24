@@ -3,6 +3,7 @@
 ### 一句话和一张截图就能开始
 
 - **图片和视频参考。** 粘贴剪贴板图片、复制的视频文件或拖入素材。生成时，支持视觉输入的策划工具接收处理后的图片和每段视频最多四张关键帧。原视频和音频不发送给模型。macOS 优先使用系统解码，其他桌面平台需安装 FFmpeg 和 ffprobe。
+- **内置三维人形动作。** 角色可在横移和变向时交替落脚、抬膝并转移重心。持枪、瞄准和后坐可以独立于腿部动作。旧项目中的静态人物图片可通过 `g.actor` 迁移。
 - **自动选择 2D 或 3D。** 支持横屏与 9:16 竖屏。原生 3D 视口使用透视相机、几何体、导入模型、光照、雾和阴影，二维标记可与三维坐标对齐。
 - **兼容性修复。** 老版本回合制项目可在 2D 与 3D 之间切换后继续导出。脚本执行预算同时考虑实际运行量和耗时，避免桌面被挂起时误判超时。
 
@@ -21,6 +22,8 @@
 ### Visual references and 3D
 
 Paste images and video files into the brief. Vision-capable planners receive still images and up to four ordered frames per clip. macOS uses native decoding, with FFmpeg and ffprobe needed for other platforms or unsupported codecs. Auto chooses 2D or depth-tested 3D, with portrait and landscape support. This release also restores dimension switching for older battle exports and adjusts script execution budgets for suspended desktops.
+
+The new `g.actor` API drives a native 3D humanoid with independent gait, aim and recoil. Use a stable actor ID and specify ground speed on scrolling tracks. Existing static sprites retain their original behavior.
 
 ### From a brief to a playable game
 

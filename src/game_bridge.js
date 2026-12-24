@@ -42,6 +42,7 @@
     const gfx=Object.freeze({
         width:W, height:H, has:role=>art.has(role), ray,
         camera,project,
+        actor:(id,x,y,z,opt={})=>emit("actor",String(id),x,y,z,opt.yaw??0,opt.height??1.82,opt.runSpeed??0,opt.weapon??"none",!!opt.fire,opt.color??"#556777"),
         light:(x,y,z,ambient=.45,fog="#8898B3",distance=0)=>emit("light",x,y,z,ambient,fog,distance),
         box:(x,y,z,w,h,d,color,yaw=0,pitch=0,roll=0)=>emit("box",x,y,z,w,h,d,color,yaw,pitch,roll),
         sphere:(x,y,z,r,color)=>emit("sphere",x,y,z,r,color),

@@ -43,10 +43,17 @@ impl Program {
         let run = Machine::new(self, &Default::default())?;
         let camera = run.commands.iter().any(|c| c[0] == "camera");
         if camera {
-            crate::space::build(&run.commands, &BTreeMap::new(), run.size.0 / run.size.1)?;
+            crate::space::build(
+                &run.commands,
+                &BTreeMap::new(),
+                run.size.0 / run.size.1,
+                &run.motion.objects,
+            )?;
         }
-        let objects =
-            run.commands.iter().any(|c| matches!(c[0].as_str(), Some("box" | "sphere" | "model")));
+        let objects = run
+            .commands
+            .iter()
+            .any(|c| matches!(c[0].as_str(), Some("box" | "sphere" | "model" | "actor")));
         ensure!(camera == objects, "3D 场景的首帧需要同时设置相机和几何体");
         Ok(if camera { "3D" } else { "2D" })
     }
@@ -90,6 +97,7 @@ pub struct Machine {
     deadline: Rc<Cell<Instant>>,
     interrupts: Rc<Cell<usize>>,
     pub commands: Rc<Vec<Value>>,
+    pub motion: crate::motion::Motion,
     pub end: Option<(bool, String)>,
     pub size: (f32, f32),
     pub input: Input,
@@ -133,6 +141,7 @@ impl Machine {
             deadline,
             interrupts,
             commands: Rc::new(vec![]),
+            motion: Default::default(),
             end: None,
             input: Input { mx: spec.size().0 * 0.5, my: spec.size().1 * 0.5, ..Default::default() },
             paused: false,
@@ -159,13 +168,14 @@ impl Machine {
         for c in &commands {
             let Some(kind) = c.get(0).and_then(Value::as_str) else { bail!("绘制指令无效") };
             let valid = match kind {
-                "camera" | "box" | "sphere" | "model" | "light" => true,
+                "camera" | "box" | "sphere" | "model" | "light" | "actor" => true,
                 "rect" | "line" | "sprite" => c[1].is_number() || kind == "sprite" && c[1].is_string(),
                 "circle" | "ring" | "poly" | "text" | "gradient" | "glow" => true,
                 _ => false,
             };
             ensure!(valid, "未知绘制指令或非有限坐标");
         }
+        self.motion.advance(&commands, dt)?;
         self.commands = Rc::new(commands);
         self.end = end;
         self.input.hit.clear();

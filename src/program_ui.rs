@@ -25,6 +25,7 @@ pub(crate) fn color(v: &Value) -> Color {
 }
 struct Canvas {
     logical_width: f32,
+    actors: Rc<Vec<jian_ui::scene3d::Object3d>>,
     data: Rc<Vec<Value>>,
     art: BTreeMap<String, Media>,
 }
@@ -74,7 +75,9 @@ impl Element for Canvas {
             match v[0].as_str().unwrap_or("") {
                 "camera" if !drawn => {
                     drawn = true;
-                    if let Ok(world) = crate::space::build(&self.data, &self.art, r.size.x / r.size.y) {
+                    if let Ok(world) =
+                        crate::space::build(&self.data, &self.art, r.size.x / r.size.y, &self.actors)
+                    {
                         p.draw_scene_3d(r, std::sync::Arc::new(world));
                     }
                 }
@@ -188,7 +191,12 @@ impl Nova {
         let mut scene = pos(r.origin.x, r.origin.y, r.size.x, r.size.y)
             .bg(c(0x0d1020))
             .overflow_hidden()
-            .child(Canvas { logical_width: m.size.0, data: m.commands.clone(), art: media });
+            .child(Canvas {
+                actors: m.motion.objects.clone(),
+                logical_width: m.size.0,
+                data: m.commands.clone(),
+                art: media,
+            });
         for t in m.commands.iter().filter(|v| v[0] == "text").take(96) {
             let Some(label) = t[1].as_str() else { continue };
             let size = (number(&t[4]) * z).clamp(8., 90.);
