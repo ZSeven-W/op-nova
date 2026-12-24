@@ -1,7 +1,7 @@
 <p align="center"><img src="assets/nova.png" alt="OP Nova" width="104"></p>
 <h1 align="center">OP Nova · 星启</h1>
 <p align="center">An AI-native game engine for 2D and 3D games, from the first gameplay idea to a playable export.</p>
-<p align="center"><a href="https://github.com/ZSeven-W/op-nova/releases/tag/v0.1.2">Download v0.1.2</a> · <a href="README.md">简体中文</a> · <a href="examples/orbital-defense">Example project</a> · <a href="LICENSE">MIT</a></p>
+<p align="center"><a href="https://github.com/ZSeven-W/op-nova/releases/tag/v0.2.0">Download v0.2.0</a> · <a href="README.md">简体中文</a> · <a href="examples/orbital-defense">Example project</a> · <a href="LICENSE">MIT</a></p>
 
 <p align="center">
   <a href="https://github.com/ZSeven-W/op-nova/actions/workflows/ci.yml"><img alt="Build and test" src="https://github.com/ZSeven-W/op-nova/actions/workflows/ci.yml/badge.svg?branch=main"></a>
@@ -11,7 +11,7 @@
 
 ![OP Nova's English start screen](docs/screenshots/start-en.png)
 
-**OP Nova 0.1.2 supports English and Simplified Chinese.** Play Star Surge, a real-time survival shooter, or build a single-player turn-based game with 2D sprites or 3D models. Test strategies in the editor and export a game that runs offline.
+**Describe what players do and press F5 to play.** OP Nova 0.2.0 generates project-specific rules, controls and artwork tasks. Build a convoy escort, a first-person extraction game or a two-lane siege from the same editor. English and Simplified Chinese are available in the language menu.
 
 You work in the visual editor. AI agents use the CLI or one of 15 MCP tools to work on the same project. Start with a game brief, let an agent break it into tasks, and choose different models for planning, art, 3D modeling and combat rules. Generate assets in parallel, edit the results and playtest a draft before applying it.
 
@@ -23,11 +23,11 @@ OP Nova is written in Rust. [Jian UI](https://github.com/ZSeven-W/jian) renders 
 
 | Host | Download | Start |
 | --- | --- | --- |
-| Apple silicon · macOS 14+ | [Mac ZIP](https://github.com/ZSeven-W/op-nova/releases/download/v0.1.2/OP-Nova-v0.1.2-macOS-arm64.zip) | Move OP Nova.app to Applications. The build is ad-hoc signed and has not been notarized. |
-| Windows 10/11 x64 | [Windows ZIP](https://github.com/ZSeven-W/op-nova/releases/download/v0.1.2/OP-Nova-v0.1.2-Windows-x64.zip) | Extract the entire archive and launch OP Nova.exe. It is unsigned. |
-| Linux x86-64 | [Linux tar.gz](https://github.com/ZSeven-W/op-nova/releases/download/v0.1.2/OP-Nova-v0.1.2-Linux-x64.tar.gz) | Extract and run ./op-nova from the op-nova directory on a graphical desktop. |
+| Apple silicon · macOS 14+ | [Mac ZIP](https://github.com/ZSeven-W/op-nova/releases/download/v0.2.0/OP-Nova-v0.2.0-macOS-arm64.zip) | Move OP Nova.app to Applications. The build is ad-hoc signed and has not been notarized. |
+| Windows 10/11 x64 | [Windows ZIP](https://github.com/ZSeven-W/op-nova/releases/download/v0.2.0/OP-Nova-v0.2.0-Windows-x64.zip) | Extract the entire archive and launch OP Nova.exe. It is unsigned. |
+| Linux x86-64 | [Linux tar.gz](https://github.com/ZSeven-W/op-nova/releases/download/v0.2.0/OP-Nova-v0.2.0-Linux-x64.tar.gz) | Extract and run ./op-nova from the op-nova directory on a graphical desktop. |
 
-[Source for this build](https://github.com/ZSeven-W/op-nova/releases/download/v0.1.2/OP-Nova-v0.1.2-source.tar.gz) · [SHA-256 checksums](https://github.com/ZSeven-W/op-nova/releases/download/v0.1.2/SHA256SUMS)
+[Source for this build](https://github.com/ZSeven-W/op-nova/releases/download/v0.2.0/OP-Nova-v0.2.0-source.tar.gz) · [SHA-256 checksums](https://github.com/ZSeven-W/op-nova/releases/download/v0.2.0/SHA256SUMS)
 
 Linux builds target Ubuntu 24.04. Install a graphics driver, CJK fonts, zenity, xdg-utils and either wl-clipboard or xclip.
 
@@ -79,13 +79,17 @@ Open **OP Nova.app**. The editor uses your previous default project and settings
 
 ## Workflow
 
-- Write a game brief in `game.md`. Split it into tasks manually or with a model. Review the [queue](docs/screenshots/queue-en.png) before running a batch.
+- Describe the gameplay and click **Generate game**. Nova creates rules, controls and an art plan in `plan.json`. New projects use a QuickJS runtime with engine drawing and input functions. Only play projects you trust.
+- Click **▷ F5**, press **F5**, or run `op-nova --project DIR play`. Press **P** to pause or **Esc** to return.
+- **Generate art** shows the proposed work and providers before requests are sent. The queue supports up to five parallel jobs, including multiple jobs on one provider. Provider usage may incur charges.
+- Scripted games support standalone builds on the current desktop OS. Apply a battle script before using the cross-platform battle exporter.
+- Open **Project → Software update** for stable release checks and optional installation on quit. The updater requires system curl, a writable installation folder and the complete app. Upgrade from 0.1.x manually once.
 - Import PNG, JPEG, WebP, an editable OP 3D layer, GLB or self-contained glTF 2.0. Imported models use a static pose. The native builds approximate textures with vertex colors.
 - Choose [2D sprites](docs/screenshots/sprites.png) or [3D models](docs/screenshots/model-en.png). Adjust three skills, one to five waves, attack patterns and the turn limit. Review the draft and apply it to `battle.json`.
-- Run `review` to replay a solution and capture frames at two sizes. The current runtime supports single-player turn-based combat. Without an applied battle, the exported app is an asset viewer.
+- Run `review` to replay a solution and capture frames at two sizes. The legacy exporter supports applied turn-based battles and asset galleries.
 - Export native macOS and iOS simulator apps, an unsigned iOS device IPA or a debug-signed Android APK. Apple targets require Xcode and their SDKs. Android requires SDK 36, Build Tools 36.1.0 and a JDK such as Android Studio's JBR.
 
-## Game exports
+## Turn-based game and gallery exports
 
 <p align="center">
   <img src="docs/screenshots/build-en.png" width="69%" alt="The export menu">

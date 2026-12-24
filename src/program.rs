@@ -1,0 +1,222 @@
+//! Each playable project owns an isolated JavaScript context. Only an input
+//! snapshot and a bounded drawing command list cross the runtime boundary.
+use anyhow::{Context as _, Result, bail, ensure};
+use rquickjs::{CatchResultExt, Context, Function, Runtime};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::{
+    cell::Cell,
+    collections::BTreeMap,
+    rc::Rc,
+    time::{Duration, Instant},
+};
+
+pub const W: f32 = 1280.;
+pub const H: f32 = 720.;
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Program {
+    pub goal: String,
+    pub controls: String,
+    pub systems: Vec<String>,
+    pub code: String,
+}
+impl Program {
+    pub fn check(&self) -> Result<()> {
+        use crate::play::valid;
+        ensure!(
+            valid(&self.controls, 120)
+                && valid(&self.goal, 90)
+                && (1..=8).contains(&self.systems.len())
+                && self.systems.iter().all(|s| valid(s, 100)),
+            "请简化操作说明、目标与系统描述"
+        );
+        ensure!(!self.code.is_empty() && self.code.len() <= 96 * 1024, "脚本为空或过长");
+        Ok(())
+    }
+    pub fn probe(&self) -> Result<()> {
+        let mut run = Machine::new(self, &Default::default())?;
+        ensure!(!run.commands.is_empty(), "脚本未绘制初始画面");
+        run.input.down.insert("w".into(), true);
+        run.input.click = true;
+        run.input.fire = true;
+        for _ in 0..4 {
+            run.step(1. / 60.)?;
+        }
+        Ok(())
+    }
+}
+#[derive(Serialize, Default)]
+pub struct Input {
+    pub down: BTreeMap<String, bool>,
+    pub hit: BTreeMap<String, bool>,
+    pub mx: f32,
+    pub my: f32,
+    pub dx: f32,
+    pub dy: f32,
+    pub fire: bool,
+    pub click: bool,
+}
+impl Input {
+    pub fn key(&mut self, key: &str, pressed: bool) {
+        if pressed {
+            if !self.down.contains_key(key) {
+                self.hit.insert(key.to_owned(), true);
+            }
+            self.down.insert(key.to_owned(), true);
+        } else {
+            self.down.remove(key);
+        }
+    }
+}
+pub struct Machine {
+    ctx: Context,
+    deadline: Rc<Cell<Instant>>,
+    pub commands: Rc<Vec<Value>>,
+    pub end: Option<(bool, String)>,
+    pub input: Input,
+    pub paused: bool,
+    previous: Instant,
+}
+fn js_err(err: rquickjs::CaughtError<'_>) -> anyhow::Error {
+    anyhow::anyhow!("玩法脚本错误 · {}", err.to_string().chars().take(160).collect::<String>())
+}
+impl Machine {
+    pub fn new(spec: &Program, art: &BTreeMap<String, String>) -> Result<Self> {
+        spec.check()?;
+        let runtime = Runtime::new().map_err(|e| anyhow::anyhow!("{e}"))?;
+        runtime.set_memory_limit(24 * 1024 * 1024);
+        runtime.set_max_stack_size(384 * 1024);
+        let deadline = Rc::new(Cell::new(Instant::now() + Duration::from_millis(350)));
+        let limit = deadline.clone();
+        runtime.set_interrupt_handler(Some(Box::new(move || Instant::now() >= limit.get())));
+        let ctx = Context::full(&runtime).map_err(|e| anyhow::anyhow!("{e}"))?;
+        let source = include_str!("game_bridge.js")
+            .replace("__NOVA_ASSETS__", &serde_json::to_string(&art.keys().collect::<Vec<_>>())?)
+            .replace("__NOVA_PROGRAM__", &spec.code);
+        ctx.with(|cx| -> Result<()> {
+            let function: Function = cx.eval(source).catch(&cx).map_err(js_err)?;
+            cx.globals().set("__step", function).catch(&cx).map_err(js_err)?;
+            Ok(())
+        })?;
+        let mut m = Self {
+            ctx,
+            deadline,
+            commands: Rc::new(vec![]),
+            end: None,
+            input: Input { mx: W * 0.5, my: H * 0.5, ..Default::default() },
+            paused: false,
+            previous: Instant::now(),
+        };
+        m.step(1. / 60.)?;
+        Ok(m)
+    }
+    pub fn step(&mut self, dt: f32) -> Result<()> {
+        if self.end.is_some() || self.paused {
+            return Ok(());
+        }
+        let keys = serde_json::to_string(&self.input)?;
+        self.deadline.set(Instant::now() + Duration::from_millis(65));
+        let output = self.ctx.with(|cx| -> Result<String> {
+            let f: Function = cx.globals().get("__step").catch(&cx).map_err(js_err)?;
+            f.call((dt, keys)).catch(&cx).map_err(js_err)
+        })?;
+        ensure!(output.len() < 450000, "帧数据超过上限");
+        let (commands, end): (Vec<Value>, Option<(bool, String)>) =
+            serde_json::from_str(&output).context("游戏帧格式无效")?;
+        ensure!(commands.len() <= 1800, "绘制指令过多");
+        for c in &commands {
+            let Some(kind) = c.get(0).and_then(Value::as_str) else { bail!("绘制指令无效") };
+            let valid = match kind {
+                "rect" | "line" | "sprite" => c[1].is_number() || kind == "sprite" && c[1].is_string(),
+                "circle" | "ring" | "poly" | "text" | "gradient" | "glow" => true,
+                _ => false,
+            };
+            ensure!(valid, "未知绘制指令或非有限坐标");
+        }
+        self.commands = Rc::new(commands);
+        self.end = end;
+        self.input.hit.clear();
+        self.input.click = false;
+        self.input.dx = 0.;
+        self.input.dy = 0.;
+        Ok(())
+    }
+    pub fn tick(&mut self) -> bool {
+        let now = Instant::now();
+        let dt = (now - self.previous).as_secs_f32().min(0.05);
+        self.previous = now;
+        if self.paused || self.end.is_some() {
+            return false;
+        }
+        if let Err(e) = self.step(dt) {
+            self.end = Some((false, e.to_string()));
+        }
+        true
+    }
+    pub fn pause(&mut self, pause: bool) {
+        self.paused = pause;
+        self.previous = Instant::now();
+        self.input = Input { mx: self.input.mx, my: self.input.my, ..Default::default() };
+    }
+}
+impl crate::studio::Nova {
+    pub fn machine_mut(&mut self) -> Option<&mut Machine> {
+        self.session.as_mut()?.machine.as_mut()
+    }
+    pub fn restart_program(&mut self) -> Result<()> {
+        if let Some(s) = &mut self.session
+            && let crate::play::Game::Script { program } = &s.game
+        {
+            s.machine = Some(Machine::new(program, &s.art)?);
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn custom_state_input_and_end_event() -> Result<()> {
+        let spec = Program {
+            goal: "Test".into(),
+            controls: "Space".into(),
+            systems: vec!["Collect".into()],
+            code: r##"
+            let x=0;
+            function frame(dt,i,g){
+                if(i.down.right)x+=1;
+                g.rect(0,0,1280,720,"#111111");g.circle(x,4,10,"#77aeff");
+                if(i.hit.space&&x===2)g.finish(true,"done");
+            }"##
+            .into(),
+        };
+        spec.probe()?;
+        let mut machine = Machine::new(&spec, &Default::default())?;
+        machine.input.key("right", true);
+        machine.step(0.01)?;
+        assert_eq!(machine.commands[1][1], 1);
+        machine.input.key("space", true);
+        machine.step(0.01)?;
+        assert_eq!(machine.end, Some((true, "done".into())));
+        Ok(())
+    }
+    #[test]
+    fn script_budget_and_host_boundary() {
+        for src in [
+            "function frame(){for(;;){}}",
+            "function frame(){require('fs')}",
+            "function frame(){process.exit()}",
+            "function frame(){}",
+        ] {
+            let p = Program {
+                goal: "Test".into(),
+                controls: "A".into(),
+                systems: vec!["Idle".into()],
+                code: src.into(),
+            };
+            assert!(p.probe().is_err());
+        }
+    }
+}

@@ -19,15 +19,31 @@ pub fn run(lib: Library, smoke: bool) -> Result<()> {
 }
 pub fn launch(lib: Library, smoke: bool, arena: Option<bool>) -> Result<()> {
     let mut state = Nova::new(lib)?;
+    state.updater.init(!smoke && arena.is_none());
     if let Some(auto) = arena {
         state.start_survival(auto)?;
     }
     run_state(state, smoke)
 }
+pub fn play(lib: Library, smoke: bool) -> Result<()> {
+    let mut app = Nova::new(lib)?;
+    app.start_game()?;
+    run_state(app, smoke)
+}
 pub fn standalone(lib: Library, smoke: bool) -> Result<()> {
     let mut state = Nova::initialize(lib, true)?;
-    state.start_survival(false)?;
+    if lib_is_prototype(&state.lib) {
+        let data: crate::star_pack::Project =
+            serde_json::from_slice(&std::fs::read(state.lib.path("project.json")?)?)?;
+        state.entries = state.lib.list()?;
+        state.start_session(data.title, data.game, data.art)?;
+    } else {
+        state.start_survival(false)?;
+    }
     run_state(state, smoke)
+}
+fn lib_is_prototype(lib: &Library) -> bool {
+    lib.0.join("project.json").is_file()
 }
 fn run_state(state: Nova, smoke: bool) -> Result<()> {
     let mut desktop = Desktop {
@@ -44,6 +60,14 @@ fn run_state(state: Nova, smoke: bool) -> Result<()> {
         retry_frame: None,
     };
     EventLoop::new()?.run_app(&mut desktop)?;
+    if let (Some(h), Some(v)) = (&mut desktop.host, &desktop.view) {
+        h.update_entity(v, |s, _| -> Result<()> {
+            if s.busy.is_none() && (s.updater.restart || s.updater.automatic) {
+                s.updater.handoff(&s.lib.0)?;
+            }
+            Ok(())
+        })?;
+    }
     anyhow::ensure!(
         !smoke || desktop.presented,
         tr("编辑器首帧未显示", "Editor failed to draw the first frame")
@@ -64,6 +88,40 @@ struct Desktop {
     retry_frame: Option<Instant>,
 }
 pub(crate) fn key(s: &mut Nova, key: &Key, text: Option<&str>, mods: ModifiersState) -> Result<()> {
+    if *key == Key::Named(NamedKey::Escape) && (s.session.is_some() || s.return_mode.is_some()) {
+        return s.stop_game();
+    }
+    if let Some(session) = &mut s.session {
+        match key {
+            Key::Named(NamedKey::F5) => session.reset(),
+            Key::Named(NamedKey::Backspace) => {
+                if let Some(b) = &mut session.board {
+                    b.undo()
+                }
+            }
+            Key::Named(dir) if session.board.is_some() => {
+                if let Some(i) =
+                    [NamedKey::ArrowUp, NamedKey::ArrowRight, NamedKey::ArrowDown, NamedKey::ArrowLeft]
+                        .iter()
+                        .position(|d| d == dir)
+                {
+                    session.act(i)
+                }
+            }
+            Key::Character(k) => {
+                let keys =
+                    if session.board.is_some() { ["w", "d", "s", "a"] } else { ["1", "2", "3", "4"] };
+                if let Some(i) = keys.iter().position(|a| a.eq_ignore_ascii_case(k)) {
+                    session.act(i)
+                }
+            }
+            _ => (),
+        }
+        return Ok(());
+    }
+    if *key == Key::Named(NamedKey::F5) && s.menu.is_none() {
+        return s.start_game();
+    }
     if *key == Key::Named(NamedKey::Escape) {
         if s.panel.open && s.menu.is_none() {
             s.dispatch_key();
@@ -78,23 +136,30 @@ pub(crate) fn key(s: &mut Nova, key: &Key, text: Option<&str>, mods: ModifiersSt
         s.composing.clear();
         return Ok(());
     }
-    if (mods.super_key() || mods.control_key()) && matches!(key,Key::Character(c) if c==",") {
+    if s.return_mode.is_none()
+        && (mods.super_key() || mods.control_key())
+        && matches!(key,Key::Character(c) if c==",")
+    {
         s.show_dispatch(0);
         return Ok(());
     }
     if s.menu.is_some() || s.panel.open {
         return Ok(());
     }
-    if s.mode == 3 && *key == Key::Named(NamedKey::F8) {
+    if s.mode == 3 && s.lab.authored && *key == Key::Named(NamedKey::F8) {
         return s.play_solution();
     }
     if *key == Key::Named(NamedKey::Tab) && !s.typing && mods.is_empty() {
+        if s.return_mode.is_some() {
+            return s.stop_game();
+        }
         if s.mode != 0 {
             s.toggle_focus();
         }
         return Ok(());
     }
     if s.mode == 3
+        && s.lab.authored
         && !s.typing
         && let Key::Character(n) = key
         && let Ok(i) = n.parse::<usize>()
@@ -222,7 +287,13 @@ impl ApplicationHandler for Desktop {
         }
         let attr = Window::default_attributes()
             .with_title(if self.studio.as_ref().unwrap().player_only {
-                tr("星潮突围", "Star Surge")
+                self.studio
+                    .as_ref()
+                    .unwrap()
+                    .session
+                    .as_ref()
+                    .map(|s| s.title.as_str())
+                    .unwrap_or("星潮突围")
             } else {
                 "OP Nova"
             })
@@ -275,6 +346,103 @@ impl ApplicationHandler for Desktop {
         };
         let scale = win.scale_factor() as f32;
         let mods = Modifiers::empty();
+        if host.read_entity(view, |s| s.session.as_ref().is_some_and(|p| p.machine.is_some())) {
+            let (w, h) = host.window().viewport_size();
+            let r = crate::ui::program_ui::area(w, h);
+            match &evt {
+                WindowEvent::KeyboardInput { event, .. }
+                    if !self.keys.super_key() && !self.keys.control_key() =>
+                {
+                    let down = event.state == ElementState::Pressed;
+                    let key = &event.logical_key;
+                    if down
+                        && !event.repeat
+                        && *key == Key::Named(NamedKey::Escape)
+                        && host.read_entity(view, |s| s.player_only)
+                    {
+                        host.detach_surface();
+                        el.exit();
+                        return;
+                    }
+                    host.update_entity(view, |s, cx| {
+                        if *key == Key::Named(NamedKey::Escape) {
+                            if down && !event.repeat {
+                                let result = s.stop_game();
+                                s.report(result)
+                            }
+                        } else if *key == Key::Named(NamedKey::F5) {
+                            if down && !event.repeat {
+                                let result = s.restart_program();
+                                s.report(result)
+                            }
+                        } else if let Some(m) = s.machine_mut() {
+                            let code = match key {
+                                Key::Character(ch) => ch.to_ascii_lowercase().to_string(),
+                                Key::Named(n) => match n {
+                                    NamedKey::Space => "space",
+                                    NamedKey::Shift => "shift",
+                                    NamedKey::ArrowLeft => "left",
+                                    NamedKey::ArrowUp => "up",
+                                    NamedKey::ArrowDown => "down",
+                                    NamedKey::ArrowRight => "right",
+                                    _ => "",
+                                }
+                                .to_owned(),
+                                _ => String::new(),
+                            };
+                            if code == "p" {
+                                if down && !event.repeat {
+                                    m.pause(!m.paused)
+                                }
+                            } else if !code.is_empty() && !m.paused {
+                                m.input.key(&code, down);
+                            }
+                        }
+                        cx.notify()
+                    });
+                    win.request_redraw();
+                    return;
+                }
+                WindowEvent::Focused(false) => host.update_entity(view, |s, cx| {
+                    if let Some(m) = s.machine_mut() {
+                        m.pause(true)
+                    }
+                    cx.notify()
+                }),
+                WindowEvent::CursorMoved { position, .. } => {
+                    let cursor = Point2D::new(position.x as f32, position.y as f32) / scale;
+                    let pt = (cursor - r.origin) * (crate::program::W / r.size.x);
+                    host.update_entity(view, |s, _| {
+                        if let Some(m) = s.machine_mut() {
+                            let x = pt.x.clamp(0., crate::program::W);
+                            let y = pt.y.clamp(0., crate::program::H);
+                            if r.contains(self.cursor) {
+                                m.input.dx += x - m.input.mx;
+                                m.input.dy += y - m.input.my;
+                            }
+                            m.input.mx = x;
+                            m.input.my = y;
+                        }
+                    });
+                }
+                WindowEvent::MouseInput { state, button: winit::event::MouseButton::Left, .. } => {
+                    let down = *state == ElementState::Pressed;
+                    let consume = host.update_entity(view, |s, _| {
+                        let Some(m) = s.machine_mut() else { return false };
+                        let play = r.contains(self.cursor) && !m.paused && m.end.is_none();
+                        if !down || play {
+                            m.input.fire = down;
+                        }
+                        m.input.click |= down && play;
+                        play
+                    });
+                    if consume {
+                        return;
+                    }
+                }
+                _ => (),
+            }
+        }
         if host.read_entity(view, |s| s.arena.is_some()) {
             match &evt {
                 WindowEvent::KeyboardInput { event, .. }
@@ -418,6 +586,9 @@ impl ApplicationHandler for Desktop {
                 host.scroll_wheel(self.cursor, 0., -y, mods);
             }
             WindowEvent::DroppedFile(path) => host.update_entity(view, |s, cx| {
+                if s.session.is_some() || s.return_mode.is_some() {
+                    return;
+                }
                 let r = s.import(&path);
                 s.report(r);
                 cx.notify()
@@ -437,7 +608,11 @@ impl ApplicationHandler for Desktop {
                 cx.notify()
             }),
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
-                if event.repeat && matches!(event.logical_key, Key::Named(NamedKey::Tab | NamedKey::Escape))
+                if event.repeat
+                    && matches!(
+                        event.logical_key,
+                        Key::Named(NamedKey::Tab | NamedKey::Escape | NamedKey::F5)
+                    )
                 {
                     return;
                 }
@@ -471,6 +646,12 @@ impl ApplicationHandler for Desktop {
         win.request_redraw()
     }
     fn about_to_wait(&mut self, el: &ActiveEventLoop) {
+        if let (Some(h), Some(v)) = (&self.host, &self.view)
+            && h.read_entity(v, |s| s.updater.restart && s.busy.is_none())
+        {
+            el.exit();
+            return;
+        }
         if self.smoke && self.started.elapsed() > Duration::from_secs(45) {
             if let Some(host) = &mut self.host {
                 host.detach_surface();
@@ -489,9 +670,19 @@ impl ApplicationHandler for Desktop {
             ));
             return;
         }
+        if let (Some(h), Some(v)) = (&self.host, &self.view)
+            && h.read_entity(v, |s| s.player_only && s.session.is_none() && s.arena.is_none())
+        {
+            el.exit();
+            return;
+        }
         let tick_ms = if let (Some(h), Some(v)) = (&self.host, &self.view)
             && h.read_entity(v, |s| {
-                s.arena.is_some() || s.mode == 3 && (s.lab.attack.is_some() || s.replay.is_some())
+                s.session
+                    .as_ref()
+                    .is_some_and(|p| p.machine.as_ref().is_some_and(|m| !m.paused && m.end.is_none()))
+                    || s.arena.is_some()
+                    || s.mode == 3 && (s.lab.attack.is_some() || s.replay.is_some())
             }) {
             16
         } else {
@@ -521,8 +712,10 @@ pub fn capture(lib: Library, out: &str, small: bool, mode: Option<usize>) -> Res
     let mut host = WgpuWindowHost::new_offscreen(w, h, 1.)?;
     let mut studio = Nova::new(lib)?;
     if let Some(k) = mode {
-        anyhow::ensure!(k <= 7, tr("无效工作区", "Invalid workspace"));
-        if k >= 4 {
+        anyhow::ensure!(k <= 8, "无效工作区");
+        if k == 8 {
+            studio.start_game()?;
+        } else if k >= 4 {
             studio.show_dispatch(k - 4);
         } else {
             studio.mode(k)?;

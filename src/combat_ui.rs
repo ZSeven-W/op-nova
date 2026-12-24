@@ -105,9 +105,13 @@ impl Nova {
                 pick(
                     inner,
                     if self.design.flat {
-                        if r.sprite.is_empty() { tr("内置战机", "Default fighter") } else { &r.sprite }
+                        if r.sprite.is_empty() {
+                            tr("主角占位图", "Player placeholder")
+                        } else {
+                            &r.sprite
+                        }
                     } else if r.model.is_empty() {
-                        tr("探索者", "Explorer")
+                        tr("主角占位图", "Player placeholder")
                     } else {
                         &r.model
                     },
@@ -179,9 +183,13 @@ impl Nova {
                 pick(
                     inner,
                     if self.design.flat {
-                        if e.sprite.is_empty() { tr("内置敌机", "Default enemy") } else { &e.sprite }
+                        if e.sprite.is_empty() {
+                            tr("敌方占位图", "Enemy placeholder")
+                        } else {
+                            &e.sprite
+                        }
                     } else if e.model.is_empty() {
-                        tr("赤曜守卫", "Crimson Guard")
+                        tr("敌方占位图", "Enemy placeholder")
                     } else {
                         &e.model
                     },
@@ -325,6 +333,19 @@ impl Nova {
                 MUTED,
                 450,
             ))
+            .when(self.design.plan.is_some(), |d| {
+                d.child(pos(16., h - 151., inner, 38.).child(action(
+                    chip(inner, 37., ACTIVE).child(ico(PHOTO, 16., LILAC)).child(txt(
+                        tr("生成美术", "Generate art"),
+                        13.,
+                        INK,
+                        610,
+                    )),
+                    v,
+                    "art-battle",
+                    Nova::show_art,
+                )))
+            })
             .child(pos(16., h - 106., inner, 40.).child(action(
                 chip(inner, 37., FIELD).child(txt(
                     tr("通关测试与画面验收", "Test and review"),
@@ -377,6 +398,54 @@ impl Nova {
             )))
     }
     pub(super) fn combat_screen(&self, v: &Entity<Self>, w: f32, h: f32) -> Div {
+        if !self.lab.authored {
+            let width = (w - 80.).min(680.);
+            return div()
+                .size_full()
+                .bg(c(BG))
+                .child(self.bar(v, w))
+                .child(
+                    glass(pos((w - width) * 0.5, (h - 236.) * 0.43, width, 236.), 0.96)
+                        .flex_col()
+                        .gap(18.)
+                        .justify_center()
+                        .items_center()
+                        .child(ico(SWORD, 32., LILAC))
+                        .child(txt(tr("还没有战斗关卡", "No battle yet"), 24., INK, 680))
+                        .child(txt(
+                            tr(
+                                "在下方填写要求生成脚本，或从一场可编辑的对战开始。",
+                                "Describe the battle below or start from an editable duel.",
+                            ),
+                            14.,
+                            MUTED,
+                            500,
+                        ))
+                        .child(action(
+                            chip(158., 39., PRIMARY).child(txt(
+                                tr("新建回合对战", "Create battle"),
+                                14.,
+                                INK,
+                                630,
+                            )),
+                            v,
+                            "new-battle",
+                            |s| {
+                                let title = s
+                                    .design
+                                    .plan
+                                    .as_ref()
+                                    .map(|p| short(&p.title, 20))
+                                    .unwrap_or_else(|| "我的对战".into());
+                                let mut rules = crate::project::duel(&title);
+                                crate::project::fill_art(&s.lib, &mut rules)?;
+                                battle::save(&s.lib, DRAFT, &rules, Some(&s.lab.script))?;
+                                s.mode(3)
+                            },
+                        )),
+                )
+                .child(self.composer(v, (w - width) * 0.5, h - 139., width));
+        }
         let focus = self.immersive;
         let b = &self.lab;
         let r = &b.script;
@@ -386,10 +455,13 @@ impl Nova {
         let x = if focus { w * 0.07 } else { left + 36. };
         let width = if focus { w * 0.86 } else { w - left - right - 72. };
         let bottom = h - if focus { 24. } else { 142. };
+        let placeholder = r.title != "轨道防线";
         let mut d = div()
             .size_full()
-            .bg(c(BG))
-            .child(design_ui::backdrop(w, h, self.cache.get(&r.background)))
+            .bg(c(0x11182c))
+            .when(!placeholder || !r.background.is_empty(), |d| {
+                d.child(design_ui::backdrop(w, h, self.cache.get(&r.background)))
+            })
             .child(pos(0., 0., w, h).bg(Color::rgba_u8(4, 5, 18, 0.27)));
         let y = if focus { 36. } else { 68. };
 
@@ -446,7 +518,12 @@ impl Nova {
             };
             d = d.child(
                 pos(unit_x - size * 0.5 + impulse, middle - size * 0.5 + drift * size * 0.027, size, size)
-                    .child(Art { media: unit(self, model, side), camera, main: true }),
+                    .when(placeholder && model.is_empty(), |d| {
+                        d.child(play_ui::emblem(if side { &enemy.name } else { &r.hero }, size, side))
+                    })
+                    .when(!placeholder || !model.is_empty(), |d| {
+                        d.child(Art { media: unit(self, model, side), camera, main: true })
+                    }),
             );
         }
         if hit > 0.01 {
@@ -532,7 +609,7 @@ impl Nova {
                 );
             }
         }
-        let button = if focus { tr("退出试玩", "Exit") } else { tr("沉浸试玩", "Playtest") };
+        let button = if focus { tr("退出试玩", "Exit") } else { tr("专注", "Focus") };
         let nav = row()
             .w(width)
             .h(36.)
@@ -580,14 +657,18 @@ impl Nova {
                         Ok(())
                     }))
                     .child(action(
-                        chip(110., 34., FIELD)
+                        chip(if focus { 110. } else { 78. }, 34., FIELD)
                             .child(ico(if focus { RESTORE } else { FOCUS }, 16., INK))
                             .child(txt(button, 13., INK, 550)),
                         v,
                         "focus",
                         |s| {
-                            s.toggle_focus();
-                            Ok(())
+                            if s.return_mode.is_some() {
+                                s.stop_game()
+                            } else {
+                                s.toggle_focus();
+                                Ok(())
+                            }
                         },
                     )),
             );
@@ -603,9 +684,9 @@ impl Nova {
                 r.threat(t)
             )
         } else if finish == 1 {
-            tr("防线稳固  ·  战斗胜利", "Station defended  ·  Victory").into()
+            tr("挑战完成  ·  战斗胜利", "Victory").into()
         } else {
-            tr("防线失守  ·  战斗失败", "Station lost  ·  Defeat").into()
+            tr("挑战结束  ·  战斗失败", "Defeat").into()
         };
         let cardw = (width - 20.) / 3.;
         if !b.log.is_empty() {
@@ -667,7 +748,7 @@ impl Nova {
                         if finish == 1 {
                             tr("战斗胜利", "Victory")
                         } else {
-                            tr("防线失守", "Defeat")
+                            tr("战斗失败", "Defeat")
                         },
                         24.,
                         if finish == 1 { ICE } else { RED },

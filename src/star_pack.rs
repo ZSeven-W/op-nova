@@ -10,24 +10,71 @@ use std::{
     path::{Path, PathBuf},
 };
 pub fn game_resources(exe: &Path) -> Option<PathBuf> {
-    if exe.file_stem()?.to_str()? != "NovaSurvivor" {
+    if !matches!(exe.file_stem()?.to_str()?, "NovaSurvivor" | "NovaGame") {
         return None;
     }
     Some(exe.parent()?.join(if cfg!(target_os = "macos") { "../Resources" } else { "Resources" }))
 }
 pub fn pack(lib: &Library, config: &Config) -> Result<PathBuf> {
-    let dir = lib.0.join("Builds").join(format!("survival-{}", stamp()));
+    bundle(lib, "NovaSurvivor", tr("星潮突围", "Star Surge"), |resources| {
+        fs::write(resources.join("survival.json"), serde_json::to_vec_pretty(config)?)?;
+        Ok(())
+    })
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct Project {
+    pub title: String,
+    pub game: crate::play::Game,
+    pub art: std::collections::BTreeMap<String, String>,
+}
+pub fn prototype(lib: &Library, plan: crate::design::Plan) -> Result<PathBuf> {
+    let game = plan.game.context("请先生成游戏")?;
+    game.validate(lib)?;
+    let title = plan.title;
+    let filename = title.chars().filter(|c| c.is_alphanumeric() || *c == '-').take(32).collect::<String>();
+    let name = if filename.is_empty() { "Nova Game" } else { &filename };
+    let mut data = Project { title, game, art: crate::project::art(lib)? };
+    // Only ship artwork referenced by the runtime. Never copy prompts or the workspace.
+    let entries = lib.list()?;
+    data.art.retain(|k, _| {
+        !k.is_empty()
+            && k.len() <= 32
+            && k.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_')
+            && (matches!(data.game, crate::play::Game::Script { .. })
+                || plan.tasks.iter().any(|t| crate::project::role(t) == k))
+    });
+    bundle(lib, "NovaGame", name, |resources| {
+        for (k, v) in &mut data.art {
+            ensure!(entries.iter().any(|e| e.file == *v), "缺少素材 {v}");
+            let src = lib.path(v)?;
+            let ext = src.extension().and_then(|s| s.to_str()).context("无效素材")?;
+            *v = format!("art-{k}.{ext}");
+            fs::copy(src, resources.join(v))?;
+        }
+        fs::write(resources.join("project.json"), serde_json::to_vec(&data)?)?;
+        Ok(())
+    })
+}
+
+fn bundle(
+    lib: &Library,
+    stem: &str,
+    title: &str,
+    write: impl FnOnce(&Path) -> Result<()>,
+) -> Result<PathBuf> {
+    let dir = lib.0.join("Builds").join(format!("{stem}-{}", stamp()));
     let exe = std::env::current_exe()?;
-    let app = dir.join(tr("星潮突围.app", "Star Surge.app"));
+    let app = dir.join(format!("{title}.app"));
     let game = if cfg!(target_os = "macos") {
-        app.join("Contents/MacOS/NovaSurvivor")
+        app.join("Contents/MacOS").join(stem)
     } else {
-        dir.join(format!("NovaSurvivor{}", std::env::consts::EXE_SUFFIX))
+        dir.join(format!("{stem}{}", std::env::consts::EXE_SUFFIX))
     };
     fs::create_dir_all(game.parent().unwrap())?;
     let resources = game_resources(&game).unwrap();
     fs::create_dir_all(&resources)?;
-    fs::write(resources.join("survival.json"), serde_json::to_vec_pretty(config)?)?;
+    write(&resources)?;
     fs::write(resources.join("LICENSE"), include_bytes!("../LICENSE"))?;
     fs::write(resources.join("THIRD_PARTY_NOTICES.txt"), include_bytes!("../THIRD_PARTY_NOTICES.txt"))?;
     for name in ["LICENSE-Jian", "LICENSE-OP", "Nova.icns"] {
@@ -55,8 +102,14 @@ pub fn pack(lib: &Library, config: &Config) -> Result<PathBuf> {
 <key>NSHighResolutionCapable</key><true/>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 </dict></plist>"#,
-                tr("星潮突围", "Star Surge")
-            ),
+                title
+            )
+            .replace("NovaSurvivor", stem)
+            .replace(
+                "studio.opnova.starsurge",
+                if stem == "NovaGame" { "studio.opnova.project" } else { "studio.opnova.starsurge" },
+            )
+            .replace("星潮突围", title),
         )?;
         let result = std::process::Command::new("/usr/bin/codesign")
             .args(["--force", "--sign", "-"])
@@ -65,7 +118,7 @@ pub fn pack(lib: &Library, config: &Config) -> Result<PathBuf> {
         ensure!(result.success(), tr("游戏临时签名失败", "Ad hoc signing failed"));
         return Ok(app);
     }
-    let archive = dir.join("NovaSurvivor.zip");
+    let archive = dir.join(format!("{stem}.zip"));
     let mut zip = zip::ZipWriter::new(fs::File::create_new(&archive)?);
     for file in std::iter::once(game.clone()).chain(
         fs::read_dir(&resources)?

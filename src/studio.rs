@@ -27,6 +27,7 @@ pub enum Menu {
     Add,
     Settings,
     Language,
+    Updates,
     View,
     Project,
     CLI,
@@ -37,7 +38,12 @@ pub enum Menu {
 pub struct Nova {
     pub lib: Library,
     pub default_project: bool,
+    pub updater: crate::update::Updater,
     pub design: crate::design::Design,
+    pub session: Option<crate::play::Session>,
+    pub return_mode: Option<usize>,
+    pub task_index: Option<usize>,
+    pub bound: std::collections::BTreeMap<String, String>,
     pub lab: crate::battle::Lab,
     pub replay: Option<crate::demo::Replay>,
     pub arena: Option<crate::survival::Arena>,
@@ -84,7 +90,12 @@ impl Nova {
     }
     pub fn initialize(lib: Library, player_only: bool) -> Result<Self> {
         let mut s = Self {
+            updater: Default::default(),
             design: crate::design::Design::load(&lib)?,
+            session: None,
+            return_mode: None,
+            task_index: None,
+            bound: Default::default(),
             lab: Default::default(),
             replay: None,
             arena: None,
@@ -148,6 +159,9 @@ impl Nova {
         }
         s.design_ready = s.design.plan.is_some();
         s.mode = 0;
+        if let Err(e) = s.refresh_preview() {
+            s.report(Err(e));
+        }
         Ok(s)
     }
     pub fn report(&mut self, result: Result<()>) {
@@ -207,6 +221,7 @@ impl Nova {
             self.redo.clear();
         }
         self.current = file;
+        self.task_index = None;
         self.mode = if self.is_model() { 2 } else { 1 };
         self.active = self.spec().map_or(0, |m| m.active);
         self.camera = Camera::default();
@@ -251,6 +266,7 @@ impl Nova {
     pub fn switch_project(&mut self, lib: Library) -> Result<()> {
         let mut next = Self::new(lib)?;
         next.title_inset = self.title_inset;
+        next.updater = std::mem::take(&mut self.updater);
         *self = next;
         Ok(())
     }
@@ -267,6 +283,8 @@ impl Nova {
         self.typing = false;
     }
     pub fn mode(&mut self, k: usize) -> Result<()> {
+        self.task_index = None;
+        self.select_all = false;
         self.replay = None;
         self.immersive = false;
         self.typing = false;
@@ -278,7 +296,7 @@ impl Nova {
         self.design_ready = true;
         if k == 0 {
             self.mode = 0;
-            return Ok(());
+            return self.refresh_preview();
         }
         if k == 3 {
             self.mode = 3;
@@ -318,6 +336,7 @@ impl Nova {
             _ => 1,
         };
         self.mode(k)?;
+        self.task_index = self.design.plan.as_ref().and_then(|p| p.tasks.iter().position(|task| task == t));
         self.prompt = t.brief.clone();
         self.reference = false;
         Ok(())
@@ -431,6 +450,12 @@ impl Nova {
     }
     pub fn import(&mut self, path: &Path) -> Result<()> {
         let file = self.lib.import(path, None)?;
+        if let Some(index) = self.task_index
+            && let Some(plan) = self.design.plan.as_ref()
+        {
+            crate::project::attach(&self.lib, plan, index, &file)?;
+            self.task_index = None;
+        }
         self.activate(file)?;
         self.note(tr("已导入项目", "Imported into project"));
         Ok(())
@@ -507,7 +532,15 @@ impl Nova {
             );
         }
     }
+    pub fn nonbattle(&self) -> bool {
+        self.design
+            .plan
+            .as_ref()
+            .and_then(|p| p.game.as_ref())
+            .is_some_and(|g| !matches!(g, crate::play::Game::Battle { .. }))
+    }
     pub fn package(&mut self, i: usize) -> Result<()> {
+        let target = if self.nonbattle() { std::env::consts::OS } else { crate::package::TARGETS[i] };
         if self.mode == 3 {
             ensure!(
                 self.lab.applied,
@@ -520,7 +553,7 @@ impl Nova {
         self.busy = Some((rx, Instant::now()));
         self.status.clear();
         std::thread::spawn(crate::i18n::inherit(move || {
-            let _ = tx.send(crate::package::build(&lib, crate::package::TARGETS[i], None));
+            let _ = tx.send(crate::package::build(&lib, target, None));
         }));
         Ok(())
     }
@@ -531,6 +564,8 @@ impl Nova {
         let settings = self.settings.clone();
 
         let lib = self.lib.clone();
+        let assigned =
+            if matches!(k, 1 | 2) { self.design.plan.clone().zip(self.task_index) } else { None };
         let src = (self.reference && matches!(k, 1 | 2) && !self.current.is_empty())
             .then(|| self.current.clone());
         let (tx, rx) = mpsc::channel();
@@ -540,6 +575,11 @@ impl Nova {
         std::thread::spawn(crate::i18n::inherit(move || {
             let result =
                 crate::dispatch::generate(&lib, &settings, k, &text, src.as_deref()).and_then(|v| {
+                    if let Some((plan, index)) = assigned
+                        && let Some(file) = v["file"].as_str()
+                    {
+                        crate::project::attach(&lib, &plan, index, file)?;
+                    }
                     if v["manual"] == true {
                         tools::open_flow(&crate::design::context(&lib, &text)?)?
                     }
@@ -550,10 +590,20 @@ impl Nova {
         Ok(())
     }
     pub fn tick(&mut self) -> Result<bool> {
+        if let Some(session) = &mut self.session {
+            return Ok(session.machine.as_mut().is_some_and(|m| m.tick()));
+        }
         if let Some(g) = &mut self.arena {
             return Ok(g.tick());
         }
-        let mut dirty = false;
+        let mut dirty = self.updater.poll();
+        if dirty && self.updater.available.is_some() && self.menu.is_none() {
+            self.note(format!(
+                "{} · {}",
+                self.updater.message,
+                tr("项目菜单 > 软件更新", "Project menu > Software update")
+            ))
+        }
         if let Some(replay) = &self.replay {
             self.advance_replay(replay.start.elapsed().as_secs_f32())?;
             dirty = true;
@@ -620,17 +670,21 @@ impl Nova {
                 self.design = crate::design::Design::load(&self.lib)?;
                 self.design_ready = true;
                 self.mode(0)?;
-                self.note(tr(
-                    "已按整体设定拆分任务，选择一项继续制作",
-                    "Plan ready. Choose a task to continue.",
-                ));
+                if self.design.plan.as_ref().is_some_and(|p| p.game.is_some()) {
+                    self.note(tr(
+                        "原型已就绪 · 点击右上角播放键或按 F5",
+                        "Ready to play. Click the play icon or press F5.",
+                    ));
+                } else {
+                    self.note(tr(
+                        "仅收到制作清单，尚未生成玩法。请制作战斗脚本或重新生成。",
+                        "Only tasks were returned. Generate again or add a battle script.",
+                    ));
+                }
             } else if v.get("battle").is_some() {
                 self.mode(3)?;
                 self.lab.reset();
-                self.note(tr(
-                    "已载入战斗草稿，试玩后点「应用脚本」",
-                    "Draft loaded. Playtest, then click Apply script.",
-                ));
+                self.note("已生成战斗草稿 · F5 运行，确认后可应用脚本");
             } else if let Some(file) = v["review"].as_str() {
                 crate::platform::open(file)?;
                 self.note(if v["solved"] == true {
@@ -678,6 +732,16 @@ impl Nova {
                 self.design.editing = false;
                 self.design_ready = true;
                 dirty = true;
+            }
+            if self.mode == 0 && !self.design.editing {
+                let plan = crate::design::read_plan(&self.lib, &self.design.text);
+                if self.design.plan != plan {
+                    self.design.plan = plan;
+                    self.design.page = 0;
+                    self.design.editing = self.design.plan.is_none();
+                    dirty = true;
+                }
+                dirty |= self.refresh_preview_changed()?;
             }
             dirty |= self.busy.is_some();
         }

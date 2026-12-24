@@ -24,7 +24,7 @@ pub(super) fn settings_button(v: &Entity<Nova>, wide: bool) -> Div {
             550,
         ))
     } else {
-        ico_btn(ROUTE)
+        toolbar_icon(ROUTE)
     };
     action(d, v, "routing", |s| {
         s.show_dispatch(0);
@@ -300,7 +300,7 @@ impl Nova {
                     .child(txt(self.settings.workers.to_string(), 15., INK, 650))
                     .child(action(ico_btn(PLUS), v, "more", |s| {
                         s.update_settings(|c| {
-                            c.workers = (c.workers + 1).min(3);
+                            c.workers = (c.workers + 1).min(routing::MAX_WORKERS);
                             Ok(())
                         })
                     })),
@@ -622,7 +622,7 @@ impl Nova {
         if n == 0 {
             d = d.child(slim(w, 88.).child(txt(
                 tr(
-                    "还没有任务。生成素材或拆分游戏后，这里会显示实际调用顺序。",
+                    "还没有任务。生成素材或游戏后，这里会显示实际调用顺序。",
                     "No runs yet. Plan a game or generate an asset to see which tools were used.",
                 ),
                 13.,
@@ -670,13 +670,20 @@ impl Nova {
             .w(w)
             .gap(8.)
             .child(heading(
-                tr("制作队列", "Task queue"),
-                tr("先并行制作素材，再合并生成一份战斗草稿。开始后将使用对应服务的额度。", "Assets run in parallel, then combat tasks merge into one draft. Runs use service credits."),
+                if self.panel.art_only {
+                    tr("生成美术", "Generate art")
+                } else {
+                    tr("制作队列", "Task queue")
+                },
+                tr(
+                    "各项独立制作，完成后自动绑定。开始制作会使用对应服务的额度。",
+                    "Finished assets bind automatically. Generating uses service credits.",
+                ),
             ))
             .child(div().h(3.));
         let Some(plan) = &self.panel.queue_plan else {
             return d.child(slim(w, 85.).child(txt(
-                tr("请先在游戏设计中拆分制作任务。", "Create tasks in Design first."),
+                tr("请先在游戏设计中生成原型。", "Generate a project from the Design tab first."),
                 14.,
                 MUTED,
                 550,
@@ -684,9 +691,15 @@ impl Nova {
         };
         let ids = self.queue_ids();
         let jobs = &self.panel.assignments;
-        let n = plan.tasks.len();
+        let tasks = plan
+            .tasks
+            .iter()
+            .enumerate()
+            .filter(|(_, t)| !self.panel.art_only || t.kind != "battle")
+            .collect::<Vec<_>>();
+        let n = tasks.len();
         let size = if h >= 675. { 7 } else { 6 };
-        for (i, t) in plan.tasks.iter().enumerate().skip(self.panel.page * size).take(size) {
+        for (i, t) in tasks.into_iter().skip(self.panel.page * size).take(size) {
             let k = if t.kind == "battle" {
                 3
             } else if t.kind == "model" && !self.design.flat {
@@ -719,6 +732,7 @@ impl Nova {
                 Some(v) if v["manual"] == true => "网页导入",
                 Some(_) if selected => "待重试",
                 Some(_) => "失败",
+                None if !selected && self.bound.contains_key(crate::project::role(t)) => "已绑定",
                 None if !selected => "已跳过",
                 None if route.is_none() => "未配置",
                 None if route.unwrap().provider == FLOW => "网页导入",
@@ -739,7 +753,7 @@ impl Nova {
                 .child(tag(
                     crate::i18n::status(status),
                     match status {
-                        "已完成" | "运行中" => GREEN,
+                        "已完成" | "已绑定" | "运行中" => GREEN,
                         "未配置" | "失败" => AMBER,
                         _ => LILAC,
                     },
@@ -758,28 +772,43 @@ impl Nova {
             d = d.child(self.pages(v, w, n, size))
         }
         let running = self.batch_running;
+        let active = jobs
+            .iter()
+            .filter(|j| self.panel.history.iter().any(|r| r.id == j.trace && r.status == "运行中"))
+            .count();
         let ready = jobs.iter().any(|j| j.route.candidates.first().is_some_and(|t| t.provider != FLOW));
         d.child(
             pos(0., h - 99., w, 44.)
                 .flex_row()
                 .items_center()
                 .justify_between()
-                .child(txt(
-                    tr_format!(
-                        "已选 {} 项   ·   最多 {} 项并行",
-                        "{} selected   ·   Up to {} at once",
-                        ids.len(),
-                        self.settings.workers
-                    ),
-                    13.,
-                    MUTED,
-                    500,
-                ))
+                .child(
+                    row()
+                        .gap(10.)
+                        .child(txt(
+                            if running {
+                                tr_format!("正在运行 {active} 项", "{active} running")
+                            } else {
+                                tr_format!("已选 {} 项", "{} selected", ids.len())
+                            },
+                            13.,
+                            MUTED,
+                            500,
+                        ))
+                        .child(div().w(1.).h(16.).bg(c(LINE)))
+                        .child(txt(tr("并行", "Parallel"), 13., MUTED, 500))
+                        .child(action(ico_btn("M5 12h14"), v, "queue-less", |s| s.change_workers(-1)))
+                        .child(txt(self.settings.workers.to_string(), 15., INK, 650))
+                        .child(action(ico_btn(PLUS), v, "queue-more", |s| s.change_workers(1))),
+                )
+                .when(!running, |d| d.child(run_button(v, "run-queue")))
                 .child(action(
                     chip(149., 39., if ready { PRIMARY } else { FIELD }).child(ico(ROUTE, 16., INK)).child(
                         txt(
                             if running {
                                 tr("正在制作…", "Running…")
+                            } else if self.panel.art_only {
+                                tr("开始生成", "Generate")
                             } else if !self.panel.results.is_empty() {
                                 tr("执行所选项", "Run selected")
                             } else {

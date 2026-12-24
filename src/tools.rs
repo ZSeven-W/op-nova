@@ -203,6 +203,7 @@ pub fn invoke(
     input: String,
     mcp: Option<String>,
     acp: Option<(String, bool)>,
+    generating_art: bool,
 ) -> Result<String> {
     #[cfg(windows)]
     {
@@ -265,7 +266,13 @@ pub fn invoke(
         };
         let _ = tx.send(work());
     }));
-    let response = rx.recv_timeout(Duration::from_secs(if probe { 24 } else { 300 }));
+    let response = rx.recv_timeout(Duration::from_secs(if probe {
+        24
+    } else if generating_art {
+        900
+    } else {
+        300
+    }));
     let mut ok = false;
     if response.is_ok() {
         for _ in 0..60 {
@@ -482,7 +489,7 @@ pub fn execute(
             .context(tr("ACP 尚未启用", "ACP is disabled"))?;
         crate::acp::call(&spec, model, &brief, false)?
     } else {
-        invoke(cmd, &folder, stdin, mcp, None)?
+        invoke(cmd, &folder, stdin, mcp, None, k == 1)?
     };
     if provider == "OpenCode" {
         let mut parts = String::new();
@@ -515,12 +522,33 @@ pub fn execute(
     fs::write(folder.join("reply.txt"), &answer)?;
     let trace = folder.join("run.log");
     if planning {
-        let plan: crate::design::Plan = serde_json::from_value(parse_json(&answer)?)?;
+        let (header, program) =
+            answer.split_once("---NOVA-JS---").map_or((answer.as_str(), None), |(h, c)| (h, Some(c)));
+        let mut document = parse_json(header)?;
+        if let Some(code) = program {
+            ensure!(document["game"]["kind"] == "script", "AI 返回了不匹配的玩法数据");
+            document["game"]["code"] = json!(
+                code.trim()
+                    .trim_start_matches("```javascript")
+                    .trim_start_matches("```js")
+                    .trim_matches('`')
+                    .trim()
+            );
+        }
+        let plan: crate::design::Plan = serde_json::from_value(document)?;
+        if let Some(crate::play::Game::Script { program }) = &plan.game {
+            program.probe()?;
+        }
         plan.validate()?;
         return Ok(Product::Plan(plan));
     }
     if k == 3 {
-        let rules: crate::battle::Rules = serde_json::from_value(parse_json(&answer)?)?;
+        let mut rules: crate::battle::Rules = serde_json::from_value(parse_json(&answer)?)?;
+        ensure!(
+            rules != crate::battle::Rules::default() || crate::design::brief(lib)?.trim().is_empty(),
+            "模型原样返回了示例关卡，请调整需求后重试"
+        );
+        crate::project::fill_art(lib, &mut rules)?;
         rules.validate(lib)?;
         return Ok(Product::Battle(rules));
     }

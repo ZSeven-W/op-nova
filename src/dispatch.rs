@@ -10,9 +10,12 @@ use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
-    collections::{BTreeSet, HashMap},
+    collections::HashMap,
     fs,
-    sync::Mutex,
+    sync::{
+        Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
     time::{Instant, UNIX_EPOCH},
 };
 
@@ -294,34 +297,73 @@ pub fn jobs(s: &Settings, plan: &design::Plan, flat: bool, ids: &[usize]) -> Res
     Ok(assets)
 }
 pub fn batch(lib: &Library, s: &Settings, plan: &design::Plan, ids: &[usize]) -> Result<Value> {
-    batch_jobs(lib, s, plan, jobs(s, plan, design::flat(lib), ids)?)
+    batch_jobs(lib, &AtomicUsize::new(s.workers), plan, jobs(s, plan, design::flat(lib), ids)?)
 }
-pub fn batch_jobs(lib: &Library, s: &Settings, plan: &design::Plan, jobs: Vec<Job>) -> Result<Value> {
+
+// A lowered limit drains active jobs. Increasing it releases idle lanes
+// without interrupting in-flight provider calls.
+fn parallel(indices: &[usize], limit: &AtomicUsize, perform: impl Fn(usize) + Sync) {
+    let next = AtomicUsize::new(0);
+    std::thread::scope(|scope| {
+        for lane in 0..indices.len().min(crate::routing::MAX_WORKERS) {
+            let (next, perform) = (&next, &perform);
+            scope.spawn(crate::i18n::inherit(move || {
+                while next.load(Ordering::Relaxed) < indices.len() {
+                    if lane >= limit.load(Ordering::Relaxed).max(1) {
+                        std::thread::sleep(std::time::Duration::from_millis(75));
+                        continue;
+                    }
+                    let Some(&i) = indices.get(next.fetch_add(1, Ordering::Relaxed)) else { break };
+                    perform(i);
+                }
+            }));
+        }
+    });
+}
+
+fn reserve(lib: &Library, jobs: &[Job]) -> Result<Vec<fs::File>> {
+    let folder = lib.0.join(".forge");
+    let mut reservations = Vec::new();
+    for job in jobs {
+        for &id in &job.ids {
+            let file = fs::OpenOptions::new()
+                .write(true)
+                .create(true)
+                .truncate(false)
+                .open(folder.join(format!("task-{id}.lock")))?;
+            file.try_lock().with_context(|| format!("「{}」正在另一个队列制作，请等待完成", job.name))?;
+            reservations.push(file);
+        }
+    }
+    Ok(reservations)
+}
+
+pub fn batch_jobs(
+    lib: &Library,
+    limit: &AtomicUsize,
+    plan: &design::Plan,
+    jobs: Vec<Job>,
+) -> Result<Value> {
     let project = design::brief(lib)?;
     let dimension = design::dimension(lib);
-    ensure!(
-        design::read_plan(lib, &project).as_ref() == Some(plan),
-        tr("制作清单已改变，请重新预览", "Task list changed. Preview it again.")
-    );
-    let original = if jobs.iter().any(|j| j.kind == 3) { Some(battle::current(lib)?) } else { None };
+    ensure!(design::read_plan(lib, &project).as_ref() == Some(plan), "制作清单已改变，请重新预览");
+    // The CLI, MCP and the desktop queue can be open on one project. Reserve
+    // selected tasks before starting any provider, including tasks still waiting.
+    let _reservations = reserve(lib, &jobs)?;
+    let original = crate::project::revisions(lib);
     let results = Mutex::new(vec![Value::Null; jobs.len()]);
     let perform = |i: usize| {
         let j = &jobs[i];
         let execute = || -> Result<Value> {
             if j.kind == 3 {
-                ensure!(
-                    original.as_ref() == Some(&battle::current(lib)?),
-                    tr(
-                        "队列运行期间战斗草稿已更改，未覆盖",
-                        "Battle draft changed while the queue ran. Changes kept."
-                    )
-                );
+                ensure!(original == crate::project::revisions(lib), "队列运行期间战斗草稿已更改，未覆盖");
             }
-            ensure!(
-                design::read_plan(lib, &project).as_ref() == Some(plan),
-                tr("制作清单已更新", "Task list updated")
-            );
-            j.run(lib, None, &project, dimension)
+            ensure!(design::read_plan(lib, &project).as_ref() == Some(plan), "制作清单已更新");
+            let value = j.run(lib, None, &project, dimension)?;
+            if let Some(file) = value["file"].as_str() {
+                crate::project::attach(lib, plan, j.ids[0], file)?;
+            }
+            Ok(value)
         };
         let mut result = match execute() {
             Ok(v) => {
@@ -333,26 +375,11 @@ pub fn batch_jobs(lib: &Library, s: &Settings, plan: &design::Plan, jobs: Vec<Jo
         result["name"] = json!(j.name);
         results.lock().unwrap()[i] = result;
     };
-    let mut pending = (0..jobs.len()).filter(|i| jobs[*i].kind != 3).collect::<Vec<_>>();
-    while !pending.is_empty() {
-        let mut group = vec![];
-        let mut used = BTreeSet::new();
-        pending.retain(|i| {
-            let key = jobs[*i].route.candidates.first().map(|t| &t.provider);
-            if group.len() < s.workers && used.insert(key) {
-                group.push(*i);
-                false
-            } else {
-                true
-            }
-        });
-        std::thread::scope(|scope| {
-            for i in group {
-                let run = &perform;
-                scope.spawn(crate::i18n::inherit(move || run(i)));
-            }
-        });
-    }
+    // Each independent asset runs in its own output directory. Workers take a new
+    // job as soon as they finish, including when all requests share one provider.
+    let assets = (0..jobs.len()).filter(|&i| jobs[i].kind != 3).collect::<Vec<_>>();
+    parallel(&assets, limit, perform);
+    // Only after every worker has committed its assets can the script reference them.
     for (i, job) in jobs.iter().enumerate() {
         if job.kind == 3 {
             perform(i)
@@ -393,4 +420,37 @@ pub fn api(lib: &Library, mut s: Settings, args: &Value) -> Result<Value> {
             json!(routing::resolve(&s, k, args["reference_image"] == true && matches!(k, 1 | 2)));
     }
     Ok(json!({"routes":routes,"settings":s,"devices":routing::devices()}))
+}
+
+#[cfg(test)]
+mod parallel_tests {
+    use super::*;
+    #[test]
+    fn changing_lanes_fills_free_slots_before_the_slowest_job_finishes() {
+        let limit = AtomicUsize::new(1);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let gate = std::sync::Barrier::new(2);
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                parallel(&[0, 1, 2, 3], &limit, |n| {
+                    tx.send(n).unwrap();
+                    if n == 0 {
+                        gate.wait();
+                    }
+                })
+            });
+            assert_eq!(rx.recv().unwrap(), 0);
+            limit.store(2, Ordering::Relaxed);
+            let mut seen = vec![];
+            for _ in 0..3 {
+                if let Ok(i) = rx.recv_timeout(std::time::Duration::from_secs(3)) {
+                    seen.push(i)
+                } else {
+                    break;
+                }
+            }
+            gate.wait();
+            assert_eq!(seen, vec![1, 2, 3]);
+        });
+    }
 }

@@ -3,7 +3,7 @@
 <p align="center">面向 2D 和 3D 游戏的 AI 原生游戏引擎。和 AI 在同一个项目里设计玩法、制作素材、试玩和打包。</p>
 
 <p align="center">
-  <a href="https://github.com/ZSeven-W/op-nova/releases/tag/v0.1.2">下载 v0.1.2</a> ·
+  <a href="https://github.com/ZSeven-W/op-nova/releases/tag/v0.2.0">下载 v0.2.0</a> ·
   <a href="README.en.md">English</a> ·
   <a href="examples/orbital-defense">示例工程</a> ·
   <a href="docs/scheduling.md">模型调度</a> ·
@@ -18,23 +18,23 @@
 
 ![在引擎内试玩《星潮突围》](docs/screenshots/survival.jpg)
 
-**v0.1.2 支持简体中文和英文。** 在 Mac、Windows 或 Linux 上打开 OP Nova，可以直接试玩俯视角生存射击游戏《星潮突围》，也能用 2D 精灵或 3D 模型制作单人回合制游戏，测试不同策略，打包给其他人离线试玩。
+**v0.2.0 可以从描述生成可玩的游戏。** 写下玩家要做的事、世界规则与胜负条件，Nova 会设计操作、交互和关卡逻辑。你可以直接按 F5 试玩，再让 AI 补齐场景和角色。现有回合制项目和内置示例仍可打开。
 
-你在可视化编辑器里操作，AI 助手通过 CLI 或 15 个 MCP 工具读写同一个项目。写下游戏构想后，可以请 AI 拆出制作清单，为策划、生图、建模和战斗脚本[分别指定模型](docs/scheduling.md)。素材可以并行生成，你可以随时接手编辑，在应用脚本前试玩。
+可视化编辑器、CLI 和 15 个 MCP 工具读写同一项目。可以为策划、生图、建模和战斗脚本[分别指定模型](docs/scheduling.md)。
 
 引擎用 Rust 编写。[Jian UI](https://github.com/ZSeven-W/jian) 提供编辑器界面和 3D 视口，[OP Studio](https://github.com/ZSeven-W/op-studio) 提供模型编辑与导出能力。
 
 **切换语言**　在启动页点击「语言」，或在项目菜单选择「Language / 语言」，即可切换并保存到本机。默认跟随系统，中文系统显示简体中文，其他系统显示英文。新建示例和内置 AI 提示会跟随所选语言，已有项目内容和文件名保持原样。
 
-## 下载 OP Nova 0.1.2
+## 下载 OP Nova 0.2.0
 
 | 电脑 | 编辑器本体 | 怎么启动 |
 | --- | --- | --- |
-| macOS 14+ · Apple 芯片 | [Mac ZIP](https://github.com/ZSeven-W/op-nova/releases/download/v0.1.2/OP-Nova-v0.1.2-macOS-arm64.zip) | 解压，把 OP Nova.app 拖到「应用程序」 |
-| Windows 10/11 · x64 | [Windows ZIP](https://github.com/ZSeven-W/op-nova/releases/download/v0.1.2/OP-Nova-v0.1.2-Windows-x64.zip) | 完整解压，保留 Resources 文件夹，双击 OP Nova.exe |
-| Linux · x86-64 | [Linux tar.gz](https://github.com/ZSeven-W/op-nova/releases/download/v0.1.2/OP-Nova-v0.1.2-Linux-x64.tar.gz) | 在图形桌面解压，进入 op-nova 文件夹运行 ./op-nova |
+| macOS 14+ · Apple 芯片 | [Mac ZIP](https://github.com/ZSeven-W/op-nova/releases/download/v0.2.0/OP-Nova-v0.2.0-macOS-arm64.zip) | 解压，把 OP Nova.app 拖到「应用程序」 |
+| Windows 10/11 · x64 | [Windows ZIP](https://github.com/ZSeven-W/op-nova/releases/download/v0.2.0/OP-Nova-v0.2.0-Windows-x64.zip) | 完整解压，保留 Resources 文件夹，双击 OP Nova.exe |
+| Linux · x86-64 | [Linux tar.gz](https://github.com/ZSeven-W/op-nova/releases/download/v0.2.0/OP-Nova-v0.2.0-Linux-x64.tar.gz) | 在图形桌面解压，进入 op-nova 文件夹运行 ./op-nova |
 
-[版本说明](docs/release-notes.md) · [构建源码](https://github.com/ZSeven-W/op-nova/releases/download/v0.1.2/OP-Nova-v0.1.2-source.tar.gz) · [SHA-256 校验文件](https://github.com/ZSeven-W/op-nova/releases/download/v0.1.2/SHA256SUMS)
+[版本说明](docs/release-notes.md) · [构建源码](https://github.com/ZSeven-W/op-nova/releases/download/v0.2.0/OP-Nova-v0.2.0-source.tar.gz) · [SHA-256 校验文件](https://github.com/ZSeven-W/op-nova/releases/download/v0.2.0/SHA256SUMS)
 
 Mac 版采用临时签名，未经 Apple 公证。Windows 版未签名。Linux 版以 Ubuntu 24.04 为构建环境，需要 Vulkan 或 OpenGL 驱动和中文字体。文件对话框使用 zenity，打开文件依赖 xdg-utils，剪贴板使用 wl-clipboard 或 xclip。
 
@@ -83,7 +83,16 @@ python3 scripts/record-demo.py --binary "out/OP Nova.app/Contents/MacOS/op-nova"
 
 ![游戏设计首页](docs/screenshots/design.png)
 
-选择 **2D** 或 **3D**，写下玩家的目标、每局的操作和胜负条件。「手动拆分」会生成本地任务模板，「AI 拆分制作任务」会使用已配置的策划工具。每项任务都会带上项目的整体设定。
+1. 选择 **2D** 或 **3D**，写下创意，点击 **AI 生成游戏**。例如“护送商队穿越虫潮，每次过关都能改变路线和能力”。策划工具负责设计玩法、操作、胜负条件及美术任务。界面无需选择玩法类别。
+2. 点击顶部 **▷ F5** 或按 **F5** 试玩当前项目。**P** 暂停，**Esc** 返回。命令行可运行 `op-nova --project 项目目录 play`。
+3. 点 **生成美术** 预览任务和工具。确认开始后按角色绑定生成结果。独立任务支持 1–5 路并行，同一个工具也可以同时生成多项。每次调用可能使用服务额度。
+4. 新的脚本项目支持打包为当前桌面系统的独立应用。原有回合关卡请先在战斗页点击「应用脚本」，再使用下方跨端导出功能。
+
+项目的 `plan.json` 保存玩法和制作清单。脚本在 QuickJS 中运行，使用引擎提供的输入、绘图和结算接口。仅运行可信项目。设计变更后，旧脚本和示例关卡不会自动代替缺失的玩法。
+
+### 软件更新
+
+在项目菜单选择 **软件更新**。完整安装的桌面编辑器默认在启动时检查 GitHub 正式版，可选择下载并重启，也可开启 **退出时自动升级**。安装前校验 SHA-256 和候选版本。需系统 curl、网络和安装目录的写权限。0.1.x 用户需先手动安装本版。
 
 | 工作区 | 可以做什么 |
 | --- | --- |
@@ -107,7 +116,7 @@ python3 scripts/record-demo.py --binary "out/OP Nova.app/Contents/MacOS/op-nova"
 
 自动补位可能把游戏设定、任务和参考素材交给不同服务并使用其额度。可以停用服务，或关闭某类任务的自动补位，仅使用指定清单。详见[调度规则与接入方式](docs/scheduling.md)。
 
-## 从同一关卡导出游戏
+## 导出回合关卡与素材作品集
 
 选「应用脚本」，再点击右上角「打包应用」。三端编辑器都能打包 Windows、Linux、Android、Web 和微信小程序。Mac 版另有三种 Apple 目标。窗口中显示目标平台、运行要求和文件格式。每次构建生成独立的 `Builds/<目标>-<编号>/` 目录，包含产物和 `build.json`。
 

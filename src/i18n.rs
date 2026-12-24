@@ -145,6 +145,7 @@ pub fn status(value: &str) -> &str {
         "网页导入" => "Web import",
         "待重试" => "Retry",
         "已跳过" => "Skipped",
+        "已绑定" => "Linked",
         "未配置" => "Not set",
         "待制作" => "Ready",
         _ => value,

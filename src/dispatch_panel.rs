@@ -7,9 +7,19 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 use serde_json::Value;
-use std::{collections::BTreeSet, sync::mpsc, time::Instant};
+use std::{
+    collections::BTreeSet,
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+        mpsc,
+    },
+    time::Instant,
+};
 #[derive(Default)]
 pub struct Panel {
+    pub limit: Arc<AtomicUsize>,
+    pub art_only: bool,
     pub open: bool,
     pub tab: usize,
     pub edit: Option<usize>,
@@ -28,6 +38,7 @@ impl Nova {
         let mut cfg = Settings::load()?;
         change(&mut cfg)?;
         cfg.save()?;
+        self.panel.limit.store(cfg.workers, Ordering::Relaxed);
         self.settings = cfg;
         self.refresh_dispatch();
         Ok(())
@@ -52,7 +63,58 @@ impl Nova {
                 .unwrap_or_default()
         };
     }
+    pub fn change_workers(&mut self, delta: isize) -> Result<()> {
+        self.update_settings(|s| {
+            s.workers = s.workers.saturating_add_signed(delta).clamp(1, routing::MAX_WORKERS);
+            Ok(())
+        })
+    }
+    pub fn show_art(&mut self) -> Result<()> {
+        if self.batch_running {
+            self.show_dispatch(3);
+            return Ok(());
+        }
+        self.show_dispatch(3);
+        self.panel.art_only = true;
+        self.select_missing(true)?;
+        self.preview_queue();
+        Ok(())
+    }
+    fn select_missing(&mut self, art_only: bool) -> Result<()> {
+        self.bound = crate::project::art(&self.lib)?;
+        if let Some(rules) = crate::project::authored(&self.lib)? {
+            let mut include = |role: String, file: &str| {
+                if !file.is_empty() {
+                    self.bound.insert(role, file.into());
+                }
+            };
+            include("hero".into(), if self.design.flat { &rules.sprite } else { &rules.model });
+            include("background".into(), &rules.background);
+            for (i, w) in rules.waves.iter().enumerate() {
+                include(format!("enemy{}", i + 1), if self.design.flat { &w.sprite } else { &w.model });
+            }
+        }
+        self.bound.retain(|_, f| self.entries.iter().any(|e| e.file == *f));
+        if let Some(plan) = &self.panel.queue_plan {
+            self.panel.excluded = plan
+                .tasks
+                .iter()
+                .enumerate()
+                .filter_map(|(i, t)| {
+                    let assigned = t.kind != "battle" && self.bound.contains_key(crate::project::role(t));
+                    let done = self.panel.results.iter().any(|r| {
+                        r["ok"] == true && r["ids"].as_array().is_some_and(|ids| ids.iter().any(|n| n == i))
+                    });
+                    ((art_only && t.kind == "battle") || assigned || done).then_some(i)
+                })
+                .collect();
+        }
+        Ok(())
+    }
     pub fn show_dispatch(&mut self, tab: usize) {
+        if !self.batch_running {
+            self.panel.art_only = false;
+        }
         self.typing = false;
         self.menu = None;
         self.drag = None;
@@ -64,6 +126,10 @@ impl Nova {
             self.panel.excluded.clear();
             self.panel.results.clear();
             self.panel.queue_plan = self.design.plan.clone();
+        }
+        if tab == 3 && !self.batch_running {
+            let result = self.select_missing(false);
+            self.report(result);
         }
         self.refresh_dispatch();
     }
@@ -88,7 +154,8 @@ impl Nova {
         let ids = self.queue_ids();
         ensure!(!ids.is_empty(), tr("请先选择任务", "Choose a task first"));
         let lib = self.lib.clone();
-        let cfg = self.settings.clone();
+        let limit = self.panel.limit.clone();
+        limit.store(self.settings.workers, Ordering::Relaxed);
         let jobs = self.panel.assignments.clone();
         ensure!(!jobs.is_empty(), tr("没有选中任务", "No tasks selected"));
         let (tx, rx) = mpsc::channel();
@@ -100,7 +167,7 @@ impl Nova {
         });
         self.status.clear();
         std::thread::spawn(crate::i18n::inherit(move || {
-            let _ = tx.send(dispatch::batch_jobs(&lib, &cfg, &plan, jobs));
+            let _ = tx.send(dispatch::batch_jobs(&lib, &limit, &plan, jobs));
         }));
         Ok(())
     }
@@ -127,6 +194,9 @@ impl Nova {
         if self.mode == 3 {
             self.lab.load(&self.lib)?;
             self.load_actors()?;
+        }
+        if self.mode == 0 {
+            self.refresh_preview()?;
         }
         self.refresh_dispatch();
         self.note(tr_format!(

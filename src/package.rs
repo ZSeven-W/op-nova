@@ -130,14 +130,23 @@ pub fn build_with_appid(
     name: Option<&str>,
     appid: Option<&str>,
 ) -> Result<Value> {
-    ensure!(
-        TARGETS.contains(&target),
-        tr_format!(
-            "当前编辑器不支持此目标，请选择 {}",
-            "Unsupported target. Choose from {}",
-            TARGETS.join(tr("、", ", "))
-        )
-    );
+    ensure!(TARGETS.contains(&target), "当前编辑器不支持此目标，请选择 {}", TARGETS.join("、"));
+    let doc = crate::design::Design::load(lib)?;
+    if let Some(plan) = doc.plan
+        && let Some(game) = &plan.game
+    {
+        if !matches!(game, crate::play::Game::Battle { .. }) {
+            ensure!(target == std::env::consts::OS, "该原型目前支持本机桌面打包");
+            let path = crate::star_pack::prototype(lib, plan)?;
+            return Ok(json!({"path":path,"target":target,"prototype":true}));
+        }
+        ensure!(
+            crate::project::authored(lib)? == crate::battle::read(lib, crate::battle::LIVE)?,
+            "请先在战斗页应用当前脚本"
+        );
+    } else if lib.0.join("plan.json").is_file() && crate::design::read_plan(lib, &doc.text).is_none() {
+        anyhow::bail!("设计已更改，请先重新生成游戏");
+    }
     let entries = lib.list()?;
     let battle = crate::battle::read(lib, crate::battle::LIVE)?;
     ensure!(battle.is_some() || !entries.is_empty(), tr("请先添加素材", "Add an asset first"));

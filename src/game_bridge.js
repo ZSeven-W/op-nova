@@ -1,0 +1,54 @@
+// Restricted immediate-mode drawing surface. Coordinates are logical world units.
+// Game state lives inside the project's closure and survives between frames.
+(() => {
+    "use strict";
+    const encode = JSON.stringify, decode = JSON.parse;
+    const output = [];
+    let done = null;
+    function emit(...parts) {
+        if (output.length < 1800) output.push(parts);
+    }
+    const art = new Set(__NOVA_ASSETS__);
+    function ray(map, x, y, angle, far=40) {
+        let dx = Math.cos(angle), dy = Math.sin(angle);
+        let i = Math.floor(x), j = Math.floor(y);
+        const sx = dx<0?-1:1, sy = dy<0?-1:1;
+        dx = 1 / Math.max(1e-8,Math.abs(dx));
+        dy = 1 / Math.max(1e-8,Math.abs(dy));
+        let tx=(sx>0?i+1-x:x-i)*dx, ty=(sy>0?j+1-y:y-j)*dy;
+        for (let n=0;n<128;n++) {
+            const d=Math.min(tx,ty);
+            if (d>=far) break;
+            if (tx<ty) {i+=sx;tx+=dx;} else {j+=sy;ty+=dy;}
+            if (!map[j] || map[j][i]===undefined || map[j][i]==='#') return d;
+        }
+        return far;
+    }
+    const gfx=Object.freeze({
+        width:1280, height:720, has:role=>art.has(role), ray,
+        rect:(x,y,w,h,color,r=0)=>emit("rect",x,y,w,h,color,r),
+        gradient:(x,y,w,h,a,b,angle=90,r=0)=>emit("gradient",x,y,w,h,a,b,angle,r),
+        glow:(x,y,r,color)=>emit("glow",x,y,r,color),
+        panel:(x,y,w,h,accent="#B8ABFF",r=9)=>{
+            emit("rect",x,y+3,w,h,"#0208185C",r);
+            emit("gradient",x,y,w,h,"#111B2FEF","#08111FDF",92,r);
+            emit("rect",x+r,y,w-2*r,1,accent+"60",0);
+        },
+        circle:(x,y,r,color)=>emit("circle",x,y,r,color),
+        ring:(x,y,r,color,w=2)=>emit("ring",x,y,r,color,w),
+        line:(x,y,u,v,color,w=2)=>emit("line",x,y,u,v,color,w),
+        poly:(points,color)=>emit("poly",points.slice(0,128),color),
+        text:(label,x,y,size=18,color="#ffffff",align="left")=>emit("text",String(label).slice(0,96),x,y,size,color,align),
+        sprite:(role,x,y,w,h=w,angle=0)=>emit("sprite",String(role).slice(0,40),x,y,w,h,angle),
+        finish:(won,message)=>{if(!done)done=[!!won,String(message).slice(0,50)];}
+    });
+    const step=(() => {
+        __NOVA_PROGRAM__
+        return frame;
+    })();
+    return function(dt, keys) {
+        output.length=0;
+        step(dt,decode(keys),gfx);
+        return encode([output,done]);
+    };
+})()

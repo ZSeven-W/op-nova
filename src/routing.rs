@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{collections::BTreeSet, fs};
 pub const NAMES: [&str; 5] = ["text", "image", "model", "battle", "plan"];
+pub const MAX_WORKERS: usize = 5;
 pub fn label(k: usize) -> &'static str {
     [
         tr("提示词润色", "Prompt editing"),
@@ -82,7 +83,7 @@ impl Settings {
                 "调度配置格式无效，请检查 dispatch.json",
                 "Invalid routing settings. Check dispatch.json.",
             ))?;
-            ensure!((1..=3).contains(&s.workers), tr("并行数应为 1–3", "Set concurrency to 1–3"));
+            ensure!((1..=MAX_WORKERS).contains(&s.workers), tr("并行数应为 1–5", "Set concurrency to 1–5"));
             return Ok(s);
         }
         let mut s = Self::default();
@@ -156,7 +157,9 @@ impl Settings {
             self.retry = v.as_bool().context("retry 应为布尔值")?
         }
         if let Some(v) = args.get("workers") {
-            self.workers = v.as_u64().filter(|i| (1..=3).contains(i)).context("并发数应为 1–3")? as usize
+            self.workers =
+                v.as_u64().filter(|i| (1..=MAX_WORKERS as u64).contains(i)).context("并发数应为 1–5")?
+                    as usize
         }
         self.save()
     }

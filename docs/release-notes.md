@@ -1,30 +1,34 @@
-## OP Nova · 星启 0.1.2
+## OP Nova · 星启 0.2.0
 
-### English and Simplified Chinese
+### 从游戏描述到可玩的项目
 
-OP Nova now opens in English or Simplified Chinese on macOS, Windows and Linux. Choose **Language** on the start screen or **Language / 语言** in the project menu. The change takes effect immediately and the editor remembers it next time. **System default** uses Simplified Chinese on Chinese systems and English elsewhere.
+写下玩家在世界里做什么，点击「AI 生成游戏」，然后按 **F5**。Nova 会把交互、规则、目标与美术任务拆开设计。比如护送商队需要拦截虫群、走位和成长，空间站撤离需要第一人称视野和资源管理，双路推塔需要双方兵线、技能和建筑。这些是实际测试过的创意示例，生成结果取决于描述和所配置的模型。
 
-- Start in English with a game brief, model routing, the task queue, 2D and 3D editing, playtesting, review reports and build dialogs. Built-in AI instructions follow the editor language. A task already in progress keeps its original instructions.
-- Play **Star Surge** from the start screen, or select **Open Orbital Defense** in the project menu to create an editable example. Press **F8** to watch a live demo. Both work without an AI account.
-- Switching languages preserves existing project text, asset names and files. The CLI demo keeps its original project name for compatibility. Exported games retain their own text.
-- This release also corrects lighting on mirrored meshes and skinned models. Builds now use the rendering code pinned by OP Studio and Jian UI directly.
+- **运行当前项目。** 顶部播放键、F5 和 `op-nova --project DIR play` 指向同一项目。脚本游戏可按 P 暂停，F5 重开，Esc 返回编辑器。旧项目缺少可运行内容时会提示继续制作。
+- **画面与操作。** 试玩界面减少常驻控件，将操作提示收进暂停面板。脚本支持渐变、光晕、半透明面板、精灵和模型。图片生成前可先用简化图形测试玩法。
+- **美术可独立制作。** 「生成美术」列出角色和场景，按用途绑定成品。默认 2 路并行，可在队列调整到 1–5 路。同一工具支持同时制作多个独立任务。脚本依赖素材时会等待素材阶段结束。使用外部工具可能产生费用。
+- **独立应用。** 新脚本、地图与剧情项目支持当前桌面平台打包。已应用的回合制关卡保留原有跨平台导出流程。独立游戏无需模型账号，导出内容不包含任务提示词与调度记录。
+- **编辑器升级。** 完整安装的编辑器默认检查 GitHub 正式版。通过项目菜单下载、校验后重启，或选择退出时自动安装。校验使用 CI 发布的 SHA-256 清单，升级时保留旧应用备份。0.1.x 需手动升级一次。
 
-### 简体中文和英文随时切换
+新脚本通过 QuickJS 执行，仅提供游戏输入和绘图等接口。请只打开可信项目。旧回合制草稿与示例工程保留原文件。自定义策划工具如只返回任务清单，仍需补充玩法才能运行。
 
-macOS、Windows 和 Linux 编辑器现已支持双语。启动页点击「语言」，或在项目菜单选择「Language / 语言」，切换后立即生效，下次启动保留选择。默认跟随系统，中文系统显示简体中文，其他系统显示英文。
+### From a brief to a playable game
 
-- 游戏设计、模型调度、制作队列、2D 和 3D 编辑、试玩、验收报告和打包界面均支持英文。内置 AI 指令跟随所选语言，进行中的任务沿用提交时的指令。
-- 从首页试玩《星潮突围》，或在项目菜单打开独立、可编辑的《轨道防线》示例。按 **F8** 即可观看实时演示，两款示例都可以离线体验。
-- 切换语言会保留现有项目的文字、素材名称和文件。命令行示例沿用原项目名，方便已有脚本继续运行。导出的游戏保留各自的文本。
-- 修复镜像网格和骨骼蒙皮模型的法线方向问题。构建直接使用 OP Studio 和 Jian UI 锁定版本的渲染实现。
+Describe the player’s actions and goals. Nova designs the mechanics, controls, win conditions and art tasks. The team tested different briefs for convoy defense, a first-person extraction mission and a two-lane siege. Results depend on the configured model.
+
+- Play the open project with **F5** or `op-nova --project DIR play`. Pause a scripted game with **P** and return with **Esc**.
+- Generate art from the design screen or battle editor. Check providers before starting. Independent jobs share 1–5 execution slots, including jobs on a single provider.
+- Build scripted games for the current desktop OS. The existing cross-platform exporter remains available for applied turn-based battles and galleries.
+- Use **Project → Software update** to check stable releases, download and verify an update, or opt into installation on quit. A system curl and a writable installation folder are required. Users on 0.1.x should install this release manually.
+- The embedded QuickJS runtime executes project code with bounded memory and frame time. Only run projects from trusted sources.
 
 ### Downloads · 下载
 
 | Platform | Archive | Getting started |
 | --- | --- | --- |
-| macOS 14+ · Apple silicon | OP-Nova-v0.1.2-macOS-arm64.zip | Move OP Nova.app to Applications. Ad hoc signed, no Apple notarization. 解压后移至「应用程序」，临时签名，未经 Apple 公证。 |
-| Windows 10/11 · x64 | OP-Nova-v0.1.2-Windows-x64.zip | Extract the entire ZIP and run OP Nova.exe. Unsigned. 完整解压，保留 Resources 文件夹，运行 OP Nova.exe。程序未签名。 |
-| Linux · x86-64 | OP-Nova-v0.1.2-Linux-x64.tar.gz | Run `./op-nova` from the extracted op-nova directory. 在图形桌面解压并运行，构建环境为 Ubuntu 24.04。 |
+| macOS 14+ · Apple silicon | OP-Nova-v0.2.0-macOS-arm64.zip | Move OP Nova.app to Applications. Ad hoc signed, no Apple notarization. 解压后移至「应用程序」，临时签名，未经 Apple 公证。 |
+| Windows 10/11 · x64 | OP-Nova-v0.2.0-Windows-x64.zip | Extract the entire ZIP and run OP Nova.exe. Unsigned. 完整解压，保留 Resources 文件夹，运行 OP Nova.exe。程序未签名。 |
+| Linux · x86-64 | OP-Nova-v0.2.0-Linux-x64.tar.gz | Run `./op-nova` from the extracted op-nova directory. 在图形桌面解压并运行，构建环境为 Ubuntu 24.04。 |
 
 Linux requires a Vulkan or OpenGL driver. Install CJK fonts for Chinese, zenity for file dialogs, xdg-utils to open files and wl-clipboard or xclip for the clipboard.
 

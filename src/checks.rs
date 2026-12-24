@@ -234,7 +234,25 @@ fn design_first_layout_and_harnesses() -> Result<()> {
         click(&mut host, "example".into())?;
         let copy = crate::design::brief(&lib)?;
         assert!(copy.contains("飞行游戏") && crate::design::flat(&lib));
-        click(&mut host, "manual".into())?;
+        assert!(host.window().element_bounds(&"manual".into()).is_none());
+        host.update_entity(&view, |s, cx| {
+            s.local_plan(1).unwrap();
+            cx.notify()
+        });
+        click(&mut host, "run-plan".into())?;
+        assert!(
+            host.read_entity(&view, |s| s.session.as_ref().is_some_and(|g| g.game.label() == "往返投递"))
+        );
+        click(&mut host, ("move", 1).into())?;
+        assert_eq!(
+            host.read_entity(&view, |s| s.session.as_ref().unwrap().board.as_ref().unwrap().at()),
+            1
+        );
+        click(&mut host, "play-stop".into())?;
+        host.update_entity(&view, |s, cx| {
+            s.local_plan(3).unwrap();
+            cx.notify();
+        });
         assert!(host.read_entity(&view, |s| {
             s.design.plan.as_ref().is_some_and(|p| !p.tasks.iter().any(|t| t.kind == "model"))
         }));
@@ -381,11 +399,13 @@ fn scheduling_respects_capabilities_and_explicit_limits() -> Result<()> {
 #[test]
 fn queue_merges_battle_requirements_and_tracks_selected_tasks() -> Result<()> {
     let make = |kind: &str, name: &str| crate::design::Task {
+        role: String::new(),
         kind: kind.into(),
         name: name.into(),
         brief: name.into(),
     };
     let plan = crate::design::Plan {
+        game: None,
         title: "群星".into(),
         pitch: String::new(),
         tasks: vec![
@@ -689,8 +709,14 @@ fn language_picker() -> Result<()> {
     click(&mut host, ("option", 2).into())?;
     assert_eq!(i18n::current(), Language::English);
     assert_eq!(crate::design::brief(&lib)?, original);
-    click(&mut host, "manual".into())?;
-    assert_eq!(host.read_entity(&view, |s| s.design.plan.as_ref().unwrap().title.clone()), "My Game");
+    // Generate an offline test fixture without a provider call. The production UI
+    // now takes a brief directly and no longer asks the player for a template.
+    host.update_entity(&view, |s, cx| {
+        s.local_plan(3).unwrap();
+        cx.notify();
+    });
+    assert!(host.read_entity(&view, |s| s.design.plan.is_some()));
+    assert_eq!(crate::design::brief(&lib)?, original);
     snap(&mut host, "en-plan")?;
     click(&mut host, "queue".into())?;
     snap(&mut host, "en-queue")?;

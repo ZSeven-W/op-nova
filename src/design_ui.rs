@@ -1,9 +1,6 @@
 use super::*;
 use crate::design::Task;
 pub(super) const ARENA: &[u8] = include_bytes!("../assets/arena.png");
-pub(super) fn sky(w: f32, h: f32) -> Div {
-    backdrop(w, h, None)
-}
 pub(super) fn backdrop(w: f32, h: f32, media: Option<&crate::art::Media>) -> Div {
     let image = if let Some(crate::art::Media::Photo(bytes, id, _)) = media {
         Some((bytes.clone(), *id))
@@ -59,7 +56,7 @@ impl Element for Sky {
     }
 }
 // Keep byte ranges so wrapping a word also moves the caret to the right line.
-fn wrap(s: &str, max: f32) -> Vec<std::ops::Range<usize>> {
+pub(super) fn wrap(s: &str, max: f32) -> Vec<std::ops::Range<usize>> {
     let mut lines = Vec::new();
     let mut start = 0;
     let mut width = 0.;
@@ -284,7 +281,7 @@ impl Nova {
             row()
                 .w(inner)
                 .justify_between()
-                .child(div().max_w(inner - 120.).child(txt(&plan.title, 24., INK, 700)))
+                .child(txt(short(&plan.title, ((inner - 136.) / 24.) as usize), 24., INK, 700))
                 .child(action(
                     chip(106., 32., FIELD).child(txt(tr("修改整体描述", "Edit brief"), 12., INK, 550)),
                     v,
@@ -315,7 +312,18 @@ impl Nova {
                             650,
                         ))
                         .child(action(
-                            chip(114., 33., PRIMARY).child(ico(ROUTE, 16., INK)).child(txt(
+                            chip(112., 33., PRIMARY).child(ico(PHOTO, 16., INK)).child(txt(
+                                tr("生成美术", "Generate art"),
+                                13.,
+                                INK,
+                                630,
+                            )),
+                            v,
+                            "art-plan",
+                            Nova::show_art,
+                        ))
+                        .child(action(
+                            chip(106., 33., FIELD).child(ico(ROUTE, 16., INK)).child(txt(
                                 tr("调度制作", "Task queue"),
                                 13.,
                                 INK,
@@ -378,28 +386,42 @@ impl Nova {
         let mut body = div()
             .size_full()
             .bg(c(BG))
-            .child(sky(w, h))
+            .child(backdrop(
+                w,
+                h,
+                if self.design.editing {
+                    None
+                } else {
+                    self.bound.get("background").and_then(|s| self.cache.get(s))
+                },
+            ))
             .child(pos(0., 0., w, h).bg(Color::rgba_u8(7, 10, 25, 0.35)))
             .child(pos(0., 0., w, 60.).bg(Color::rgba_u8(10, 11, 24, 0.76)))
             .child(self.bar(v, w));
-        if self.design.flat {
+        if self.design.flat && self.design.text.is_empty() {
             let side = (w - width - left - 24.).min(h * 0.65);
             body = body.child(pos(w - side - 10., (h - side) * 0.42, side, side).child(Art {
                 media: Some(super::combat_ui::builtin_sprite(false)),
                 camera: Camera { zoom: 0.86, ..Default::default() },
                 main: true,
             }));
-        } else if let Some(visual) = self
-            .cache
-            .get(&self.current)
-            .filter(|m| matches!(m, crate::art::Media::Model(_) | crate::art::Media::Imported(_)))
-        {
+        } else if let Some(visual) = self.cache.get(&self.current).filter(|m| {
+            self.design.text.is_empty()
+                && matches!(m, crate::art::Media::Model(_) | crate::art::Media::Imported(_))
+        }) {
             let side = (w - width - left - 24.).min(h * 0.65);
             body = body.child(pos(w - side - 10., (h - side) * 0.42, side, side).child(Art {
                 media: Some(visual.clone()),
                 camera: Camera { zoom: 0.92, ..Default::default() },
                 main: true,
             }));
+        }
+        if !self.design.editing
+            && let Some(game) = self.design.plan.as_ref().and_then(|p| p.game.as_ref())
+        {
+            let x = left + width + 32.;
+            let pw = (w - x - 32.).min(605.);
+            body = body.child(self.preview(v, game, Rect::xywh((w + x - 32. - pw) * 0.5, y, pw, height)));
         }
         let panel = if self.design.plan.is_some() && !self.design.editing {
             self.tasks(v, width, height)
@@ -436,8 +458,8 @@ impl Nova {
                 .child(txt(tr("你想做一款什么样的游戏？", "What game do you want to make?"), 29., INK, 700))
                 .child(txt(
                     tr(
-                        "写下你的想法，工坊会把它拆成可以逐项制作的任务。",
-                        "Describe your idea and OP Nova will break it down into tasks.",
+                        "描述你希望玩家经历什么，Nova 会设计规则、操作和美术任务。",
+                        "Describe the experience. Nova designs the mechanics, controls and art tasks.",
                     ),
                     14.,
                     0xbfc2d9,
@@ -452,13 +474,13 @@ impl Nova {
                             if self.design.text.is_empty() {
                                 if !cfg!(target_os = "macos") {
                                     tr(
-                                        "Enter 换行      /      Ctrl + Enter 拆分任务",
-                                        "Enter for a new line      /      Ctrl + Enter to create tasks",
+                                        "Enter 换行      /      Ctrl + Enter 生成游戏",
+                                        "Enter for a new line      /      Ctrl + Enter to generate game",
                                     )
                                 } else {
                                     tr(
-                                        "Enter 换行      /      Cmd + Enter 拆分任务",
-                                        "Enter for a new line      /      Cmd + Enter to create tasks",
+                                        "Enter 换行      /      Cmd + Enter 生成游戏",
+                                        "Enter for a new line      /      Cmd + Enter to generate game",
                                     )
                                 }
                             } else {
@@ -479,55 +501,36 @@ impl Nova {
                 row()
                     .w(inner)
                     .justify_between()
-                    .child(action(
-                        subtle(row().h(38.).px(9.)).child(txt(
-                            if self.design.plan.is_some() { tr("返回制作清单", "Back to tasks") } else { tr("手动拆分", "Plan manually") },
+                    .child(if self.design.plan.is_some() {
+                        action(
+                            subtle(row().h(38.).px(9.)).child(txt(
+                                tr("返回制作清单", "Back to tasks"),
+                                13.,
+                                MUTED,
+                                550,
+                            )),
+                            v,
+                            "manual",
+                            |s| {
+                                s.design.editing = false;
+                                Ok(())
+                            },
+                        )
+                    } else {
+                        row().gap(7.).child(ico(SPARK, 15., LILAC)).child(txt(
+                            tr("自动设计玩法与操作", "Gameplay from your brief"),
                             13.,
                             MUTED,
-                            550,
-                        )),
-                        v,
-                        "manual",
-                        |s| {
-                            if s.design.plan.is_some() {
-                                s.design.editing = false;
-                                return Ok(());
-                            }
-                            anyhow::ensure!(!s.design.text.trim().is_empty(), tr("先写下游戏的整体描述", "Describe your game first"));
-                            let plan = crate::design::Plan {
-                                title: tr("我的游戏", "My Game").into(),
-                                pitch: short(&s.design.text.replace('\n', " "), 100),
-                                tasks: [
-                                    ("image", tr("设计场景", "Design the scene"), tr("按整体设定设计主场景背景，预留角色和交互空间。", "Design a backdrop that fits the brief. Leave room for characters and interactions.")),
-                                    if s.design.flat {
-                                        ("image", tr("绘制角色", "Draw the player"), tr("按整体设定绘制透明背景的 2D 角色精灵。", "Draw a 2D player sprite on a transparent background using the game brief."))
-                                    } else {
-                                        ("model", tr("制作主角", "Model the player"), tr("按整体设定制作可编辑的主角模型。", "Create an editable model of the main character using the game brief."))
-                                    },
-                                    (
-                                        "battle",
-                                        tr("设计战斗", "Design combat"),
-                                        tr("根据设定设计技能、敌人行为与波次，确保可以通关。", "Design skills and enemy waves that fit the brief and can be beaten."),
-                                    ),
-                                ]
-                                .iter()
-                                .map(|(k, n, b)| Task {
-                                    kind: k.to_string(),
-                                    name: n.to_string(),
-                                    brief: b.to_string(),
-                                })
-                                .collect(),
-                            };
-                            crate::design::publish(&s.lib, &s.design.text, &plan)?;
-                            s.design.plan = Some(plan);
-                            s.design.editing = false;
-                            s.design_ready = true;
-                            Ok(())
-                        },
-                    ))
+                            500,
+                        ))
+                    })
                     .child(action(
-                        chip(161., 40., PRIMARY).child(ico(SPARK, 17., INK)).child(txt(
-                            if self.busy.is_some() { tr("正在拆分…", "Planning…") } else { tr("AI 拆分制作任务", "Plan with AI") },
+                        chip(174., 40., PRIMARY).child(ico(SPARK, 17., INK)).child(txt(
+                            if self.busy.is_some() {
+                                tr("正在生成…", "Generating…")
+                            } else {
+                                tr("AI 生成游戏", "Generate game")
+                            },
                             14.,
                             INK,
                             650,

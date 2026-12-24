@@ -25,12 +25,12 @@ impl Nova {
                 (tr("自动发现 ACP", "Discover ACP agents"), list, None)
             }
             Menu::Background => {
-                let mut names = vec![tr("内置轨道站", "Orbital Station").to_owned()];
+                let mut names = vec![tr("默认背景", "Default background").to_owned()];
                 names.extend(self.entries.iter().filter(|e| e.image).map(|e| e.file.clone()));
                 (tr("战场背景", "Battle backdrop"), names, None)
             }
             Menu::Actor(_) => {
-                let mut options = vec![tr("内置飞行器", "Default ship").to_string()];
+                let mut options = vec![tr("默认占位图", "Placeholder").to_string()];
                 options.extend(
                     self.entries.iter().filter(|e| e.image == self.design.flat).map(|e| e.file.clone()),
                 );
@@ -63,6 +63,41 @@ impl Nova {
                 self.spec().unwrap().parts.iter().map(|p| p.id.clone()).collect(),
                 Some(self.active),
             ),
+            Menu::Updates => {
+                let update = &self.updater;
+                let toggle = |v| if v { tr("已开启", "On") } else { tr("已关闭", "Off") };
+                let first = if update.busy() {
+                    &update.message
+                } else if update.ready() {
+                    tr("重启并升级", "Restart and update")
+                } else if let Some(r) = &update.available {
+                    &format!("{} v{}", tr("下载并校验", "Download and verify"), r.version)
+                } else {
+                    tr("检查更新", "Check for updates")
+                };
+                (
+                    tr("软件更新", "Software update"),
+                    vec![
+                        first.to_string(),
+                        format!(
+                            "{}   ·   {}",
+                            tr("启动时自动检查", "Check on startup"),
+                            toggle(update.enabled)
+                        ),
+                        format!(
+                            "{}   ·   {}",
+                            tr("退出时自动升级", "Install on quit"),
+                            toggle(update.automatic)
+                        ),
+                        format!(
+                            "{}   ·   v{}",
+                            tr("查看发布记录", "Release history"),
+                            env!("CARGO_PKG_VERSION")
+                        ),
+                    ],
+                    None,
+                )
+            }
             Menu::Language => (
                 "Language / 语言",
                 labels(&[tr("跟随系统", "System default"), "简体中文", "English"]),
@@ -77,6 +112,7 @@ impl Nova {
                     tr("打开示例 · 轨道防线", "Open Orbital Defense"),
                     tr("回到设计实验室", "Return to Design Lab"),
                     "Language / 语言",
+                    tr("软件更新…", "Software update…"),
                 ]),
                 None,
             ),
@@ -126,8 +162,19 @@ impl Nova {
                 ]),
                 None,
             ),
+            Menu::Package if self.nonbattle() => (
+                tr("打包当前游戏", "Build current game"),
+                labels(&[match std::env::consts::OS {
+                    "macos" => "macOS / Apple 芯片 .app",
+                    "windows" => "Windows / 本机 .zip",
+                    _ => "Linux / 本机 .zip",
+                }]),
+                None,
+            ),
             Menu::Package => (
-                if self.lib.0.join(crate::battle::LIVE).exists() {
+                if self.lib.0.join(crate::battle::LIVE).exists()
+                    || self.design.plan.as_ref().is_some_and(|p| p.game.is_some())
+                {
                     tr("打包应用 · 战斗关卡", "Build game")
                 } else {
                     tr("打包应用 · 交互式作品集", "Build interactive gallery")
@@ -270,6 +317,17 @@ impl Nova {
                 1 => self.blank()?,
                 _ => self.add(i - 2)?,
             },
+            Menu::Updates => {
+                anyhow::ensure!(
+                    !(self.updater.ready() && i == 0 && self.busy.is_some()),
+                    "{}",
+                    tr("请等待制作完成", "Wait for generation to finish")
+                );
+                self.updater.action(i)?;
+                if i != 3 {
+                    self.open_menu(Menu::Updates)
+                }
+            }
             Menu::Language => {
                 i18n::select(Language::OPTIONS[i])?;
                 self.status.clear();
@@ -288,6 +346,10 @@ impl Nova {
                 2 => self.start_survival(false)?,
                 3 => self.open_demo()?,
                 5 => self.open_menu(Menu::Language),
+                6 => {
+                    self.open_menu(Menu::Updates);
+                    self.updater.check();
+                }
                 _ => {
                     anyhow::ensure!(
                         self.busy.is_none(),
@@ -389,6 +451,7 @@ impl Nova {
                     "M7 4l12 8-12 8z",
                     "M4 11l8-7 8 7v9h-6v-6h-4v6H4z",
                     GLOBE,
+                    ROTATE,
                 ][i];
                 label = label.child(ico(glyph, 16., 0xb6bed5));
             }
@@ -451,7 +514,10 @@ impl Nova {
         let start = self.offset.min(n.saturating_sub(1) / page * page);
         let pages = n.div_ceil(page);
         let count = (n - start).min(page);
-        let height = 88. + count as f32 * 45. + if pages > 1 { 45. } else { 0. };
+        let height = 88.
+            + count as f32 * 45.
+            + if pages > 1 { 45. } else { 0. }
+            + if m == Menu::Updates { 32. } else { 0. };
         let mut sheet = pos((w - 392.) * 0.5, (h - height) * 0.5, 392., height)
             .bg(c(PANEL))
             .border_1()
@@ -468,6 +534,9 @@ impl Nova {
                 "close",
                 |_| Ok(()),
             )));
+        if m == Menu::Updates {
+            sheet = sheet.child(txt(short(&self.updater.message, 40), 12., LILAC, 500));
+        }
         for (i, name) in options.into_iter().enumerate().skip(start).take(count) {
             let selected = current == Some(i);
             let hint = match m {

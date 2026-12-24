@@ -102,7 +102,7 @@ pub fn call(a: &Adapter, model: &str, text: &str, probe: bool) -> Result<String>
     fs::create_dir_all(&folder)?;
     let mut cmd = Command::new(&a.command);
     cmd.args(&a.args);
-    invoke(cmd, &folder, text.into(), None, Some((model.into(), probe)))
+    invoke(cmd, &folder, text.into(), None, Some((model.into(), probe)), false)
 }
 pub fn exchange<R: BufRead, W: Write>(
     mut input: W,

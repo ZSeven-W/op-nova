@@ -296,10 +296,7 @@ pub fn read(lib: &Library, file: &str) -> Result<Option<Rules>> {
     Ok(Some(r))
 }
 pub fn current(lib: &Library) -> Result<Rules> {
-    if let Some(d) = read(lib, DRAFT)? {
-        return Ok(d);
-    }
-    Ok(read(lib, LIVE)?.unwrap_or_default())
+    Ok(crate::project::authored(lib)?.unwrap_or_default())
 }
 pub fn save(lib: &Library, file: &str, rules: &Rules, expected: Option<&Rules>) -> Result<()> {
     rules.validate(lib)?;
@@ -328,16 +325,31 @@ pub fn save(lib: &Library, file: &str, rules: &Rules, expected: Option<&Rules>) 
 pub fn brief(script: &Rules, request: &str, lib: &Library) -> Result<String> {
     let sprites = lib.list()?.into_iter().filter(|e| e.image).map(|e| e.file).collect::<Vec<_>>();
     let models = lib.list()?.into_iter().filter(|e| !e.image).map(|e| e.file).collect::<Vec<_>>();
-    Ok(format!(
-        "Write a tactical turn-based combat script. Reply only with a JSON object exactly matching this current schema, no tools or Markdown. Preserve unspecified settings. Use {} names (<=12 characters), 3 skills, 1-5 waves, 1-40 turns, hp in 1..999. damage, guard and heal each 0..300. Skill energy is a signed change -5..5, starts at 2, capped at 5, at least one skill must not cost energy. Enemies cycle their pattern array of 1..10 attacks of damage 0..300. Add rage 0..100 at half health. A kill cancels retaliation. Ensure a winning strategy. For background and sprite use an image filename in {sprites:?} or an empty string. For model choose an exact filename from {models:?}, or empty string for built-in.\nCurrent script: {}\nBrief: {request}",
-        tr("Chinese", "English"),
+    let language = tr("Chinese", "English");
+    let known = crate::project::authored(lib)?.is_some();
+    let base = if known {
         serde_json::to_string(script)?
+    } else {
+        r#"{"title":"游戏名","hero":"主角名","model":"","sprite":"","background":"","hp":100,"turns":15,"skills":[{"name":"技能名","damage":18,"guard":0,"heal":0,"energy":1}],"waves":[{"name":"敌人名","model":"","sprite":"","hp":60,"pattern":[6,12],"rage":5}]}"#.to_string()
+    };
+    let bound = crate::project::art(lib)?;
+    let intent = if known {
+        "Edit the current project rules to meet the request."
+    } else {
+        "Create original rules from the project brief. The schema is illustrative only. Replace every name and design all three distinct skills, enemy patterns and wave counts around this project."
+    };
+    Ok(format!(
+        "Write a tactical turn-based combat script. Reply only with a JSON object exactly matching this current schema, no tools or Markdown. {intent} Use {language} names (<=12 characters), 3 skills, 1-5 waves, 1-40 turns, hp in 1..999. damage, guard and heal each 0..300. Skill energy is a signed change -5..5, starts at 2, capped at 5, at least one skill must not cost energy. Enemies cycle their pattern array of 1..10 attacks of damage 0..300. Add rage 0..100 at half health. A kill cancels retaliation. Ensure a winning strategy. For background and sprite use an image filename in {sprites:?} or an empty string. For model choose an exact filename from {models:?}, or empty string for built-in.\nCurrent project asset roles: {bound:?}. Use these exact filenames when available.\nSchema or current rules: {base}\nBrief: {request}"
     ))
 }
 pub fn api(lib: &Library, args: &Value) -> Result<Value> {
     let mut r = current(lib)?;
     match args["op"].as_str().unwrap_or("get") {
-        "get" => return Ok(json!({"script":r,"applied":read(lib,LIVE)?.as_ref()==Some(&r)})),
+        "get" => {
+            return Ok(
+                json!({"script":r,"template":crate::project::authored(lib)?.is_none(),"applied":read(lib,LIVE)?.as_ref()==Some(&r)}),
+            );
+        }
         "draft" => {
             let updated = serde_json::from_value(args["script"].clone())?;
             save(lib, DRAFT, &updated, Some(&r))?;
@@ -364,6 +376,7 @@ pub struct Lab {
     pub state: State,
     pub wave: usize,
     pub skill: usize,
+    pub authored: bool,
     pub applied: bool,
     pub log: String,
     pub attack: Option<(Instant, usize)>,
@@ -382,6 +395,7 @@ impl Default for Lab {
             log: String::new(),
             attack: None,
             before_hit: None,
+            authored: false,
             applied: false,
             undo: vec![],
             redo: vec![],
@@ -397,8 +411,11 @@ impl Lab {
         self.before_hit = None;
     }
     pub fn load(&mut self, lib: &Library) -> Result<bool> {
-        let rules = current(lib)?;
-        let changed = self.script != rules;
+        let project = crate::project::authored(lib)?;
+        let changed = self.authored != project.is_some();
+        self.authored = project.is_some();
+        let rules = project.unwrap_or_default();
+        let changed = changed || self.script != rules;
         if changed {
             self.script = rules;
             self.reset();
@@ -414,6 +431,7 @@ impl Lab {
         let mut next = self.script.clone();
         change(&mut next);
         save(lib, DRAFT, &next, Some(&self.script))?;
+        self.authored = true;
         self.undo.push(self.script.clone());
         self.redo.clear();
         self.script = next;

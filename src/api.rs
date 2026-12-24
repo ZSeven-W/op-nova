@@ -15,20 +15,20 @@ pub fn schema() -> Vec<Value> {
         (
             "schedule",
             "Preview routing, configure rules, inspect history or run selected zero-based plan indices",
-            json!({"op":{"enum":["preview","configure","queue","batch","history"]},"kind":k,"rule":{"type":"object"},"disabled":{"type":"array","items":s},"retry":{"type":"boolean"},"workers":{"type":"integer","minimum":1,"maximum":3},"indices":{"type":"array","items":{"type":"integer","minimum":0}},"reference_image":{"type":"boolean"}}),
+            json!({"op":{"enum":["preview","configure","queue","batch","history"]},"kind":k,"rule":{"type":"object"},"disabled":{"type":"array","items":s},"retry":{"type":"boolean"},"workers":{"type":"integer","minimum":1,"maximum":routing::MAX_WORKERS},"indices":{"type":"array","items":{"type":"integer","minimum":0}},"reference_image":{"type":"boolean"}}),
             vec![],
         ),
         ("review", "Replay the current script and capture a local visual review report", json!({}), vec![]),
         ("acp", "List available and enabled local ACP clients", json!({}), vec![]),
         (
             "package",
-            "Package the applied battle or asset gallery for the selected target",
+            "Package the current desktop prototype, an applied battle or an asset gallery",
             json!({"target":{"type":"string","enum":crate::package::TARGETS},"name":s,"appid":s}),
             vec!["target"],
         ),
         (
             "game",
-            "Read, save or split the project-wide game description",
+            "Read a project, save its brief or generate a playable prototype and asset tasks",
             json!({"op":{"enum":["get","save","plan"]},"brief":s,"dimension":{"enum":["2D","3D"]}}),
             vec![],
         ),

@@ -18,7 +18,12 @@ mod library;
 mod native_export;
 mod package;
 mod platform;
+mod play;
+#[cfg(test)]
+mod play_tests;
 mod portable;
+mod program;
+mod project;
 mod review;
 mod routing;
 mod samples;
@@ -27,10 +32,22 @@ mod studio;
 mod survival;
 mod tools;
 mod ui;
+mod update;
 use anyhow::Result;
 use library::{Library, default_dir};
 fn main() -> Result<()> {
     let mut args = std::env::args().skip(1).collect::<Vec<_>>();
+    if args.first().is_some_and(|a| a == "--nova-install") {
+        return update::helper(&args[1..]);
+    }
+    if args.first().is_some_and(|a| a == "--nova-version" || a == "--version") {
+        println!("{}", env!("CARGO_PKG_VERSION"));
+        return Ok(());
+    }
+    if args.first().is_some_and(|a| a == "--check-update") {
+        println!("{}", update::latest()?.version);
+        return Ok(());
+    }
     if let Some(dir) = star_pack::game_resources(&std::env::current_exe()?) {
         i18n::init();
         return desktop::standalone(Library(dir), args.iter().any(|v| v == "--smoke-test"));
@@ -42,12 +59,15 @@ fn main() -> Result<()> {
         args.drain(..2);
     }
     let command = args.first().map(String::as_str).unwrap_or("gui");
-    if matches!(command, "gui" | "capture" | "review" | "survival" | "survival-frames" | "demo-frames") {
+    if matches!(
+        command,
+        "gui" | "play" | "capture" | "review" | "survival" | "survival-frames" | "demo-frames"
+    ) {
         i18n::init();
     }
     if matches!(command, "-h" | "--help" | "help") {
         println!(
-            "OP Nova {}\nUsage: op-nova [--project DIR] [gui | init | mcp | survival [--auto] | survival-export | demo [2D|3D] | COMMAND '[JSON object]']\n{}",
+            "OP Nova {}\nUsage: op-nova [--project DIR] [gui | play | init | mcp | survival [--auto] | survival-export | demo [2D|3D] | COMMAND '[JSON object]']\n{}",
             env!("CARGO_PKG_VERSION"),
             serde_json::to_string_pretty(&api::schema())?
         );
@@ -71,6 +91,7 @@ fn main() -> Result<()> {
             Ok(())
         }
         "mcp" => api::serve(&lib),
+        "play" => desktop::play(lib, args.iter().any(|a| a == "--smoke-test")),
         "gui" => desktop::run(lib, args.iter().any(|a| a == "--smoke-test")),
         "survival-frames" => survival::frames(lib),
         "survival-export" => {
