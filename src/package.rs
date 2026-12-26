@@ -130,12 +130,18 @@ pub fn build_with_appid(
     name: Option<&str>,
     appid: Option<&str>,
 ) -> Result<Value> {
+    if crate::publish::CHANNELS.contains(&target) {
+        return crate::publish::prepare(lib, target, name, appid);
+    }
     ensure!(TARGETS.contains(&target), "当前编辑器不支持此目标，请选择 {}", TARGETS.join("、"));
     let doc = crate::design::Design::load(lib)?;
     if let Some(plan) = doc.plan
         && let Some(game) = &plan.game
     {
         if !matches!(game, crate::play::Game::Battle { .. }) {
+            if target == "web" {
+                return crate::mini::build(lib, target, name, "");
+            }
             ensure!(target == std::env::consts::OS, "该原型目前支持本机桌面打包");
             let path = crate::star_pack::prototype(lib, plan)?;
             return Ok(json!({"path":path,"target":target,"prototype":true}));

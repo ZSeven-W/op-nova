@@ -28,7 +28,7 @@ pub struct Scene<'a> {
     pub flat: bool,
 }
 impl<'a> Scene<'a> {
-    fn load(lib: &Library, title: &'a str, script: Option<&'a Rules>) -> Result<Self> {
+    pub(crate) fn load(lib: &Library, title: &'a str, script: Option<&'a Rules>) -> Result<Self> {
         let flat = crate::design::flat(lib);
         let mut scene =
             Self { title, script, files: vec![], refs: vec![], flat, rows: vec![], solution: vec![] };
@@ -113,7 +113,7 @@ pub fn build(
 
 // Shapes are shared across all actors. Store each local vertex buffer once, then
 // instance it using the original transform, inverse transpose and material per part.
-fn compact(objects: &[Object3d], pool: &mut Vec<Vec<u8>>) -> Result<Value> {
+pub(crate) fn compact(objects: &[Object3d], pool: &mut Vec<Vec<u8>>) -> Result<Value> {
     let mut min = Vec3::splat(f32::INFINITY);
     let mut max = -min;
     let mut pieces = vec![];
@@ -170,7 +170,7 @@ fn compact(objects: &[Object3d], pool: &mut Vec<Vec<u8>>) -> Result<Value> {
         json!({"center":((min+max)*0.5).to_array(),"radius":(max-min).max_element().max(0.01)*0.5,"parts":pieces}),
     )
 }
-fn photo(src: &[u8], mini: bool, background: bool, dim: u32) -> Result<(String, Vec<u8>)> {
+pub(crate) fn photo(src: &[u8], mini: bool, background: bool, dim: u32) -> Result<(String, Vec<u8>)> {
     if !mini {
         return Ok((
             match image::guess_format(src)? {

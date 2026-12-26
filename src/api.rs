@@ -11,7 +11,14 @@ use std::io::{self, BufRead, Write};
 pub fn schema() -> Vec<Value> {
     let s = json!({"type":"string"});
     let k = json!({"type":"string","enum":KINDS});
+    let destinations = [crate::package::TARGETS, crate::publish::CHANNELS].concat();
     let defs = [
+        (
+            "publish",
+            "List game channels, prepare a local package, or upload exactly that build after explicit user confirmation. No public release.",
+            json!({"op":{"enum":["list","prepare","upload"]},"target":{"enum":crate::publish::CHANNELS},"appid":s,"dev_id":s,"version":s,"build":s,"confirm":{"type":"boolean"}}),
+            vec![],
+        ),
         (
             "schedule",
             "Preview routing, configure rules, inspect history or run selected zero-based plan indices",
@@ -23,7 +30,7 @@ pub fn schema() -> Vec<Value> {
         (
             "package",
             "Package the current desktop prototype, an applied battle or an asset gallery",
-            json!({"target":{"type":"string","enum":crate::package::TARGETS},"name":s,"appid":s}),
+            json!({"target":{"type":"string","enum":destinations},"name":s,"appid":s}),
             vec!["target"],
         ),
         (
@@ -85,6 +92,7 @@ pub fn call(lib: &Library, name: &str, args: &Value) -> Result<Value> {
     let kind = || routing::kind(s("kind")?);
     let mut settings = Settings::load()?;
     Ok(match name {
+        "publish" => crate::publish::api(lib, args)?,
         "schedule" => crate::dispatch::api(lib, settings, args)?,
         "package" => crate::package::build_with_appid(
             lib,

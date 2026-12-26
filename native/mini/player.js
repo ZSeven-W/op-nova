@@ -1,0 +1,323 @@
+// One loop for offline H5 and the WeChat Game host. No eval, network or DOM
+// shim. Keep input in the same logical coordinate system as the native engine.
+const W = data.portrait ? 720 : 1280,
+  H = data.portrait ? 1280 : 720;
+const makeCanvas = () => (host ? host.createCanvas() : document.createElement("canvas"));
+const canvas = host ? makeCanvas() : document.getElementById("play");
+const ctx = canvas.getContext("2d");
+const images = [],
+  input = { mx: W / 2, my: H / 2, dx: 0, dy: 0, fire: false, click: false, down: {}, hit: {} };
+let surface,
+  world,
+  portraitRenderer,
+  portraitCanvas,
+  step,
+  end,
+  last,
+  hidden = false,
+  scale,
+  left,
+  top,
+  touch;
+const decode = (s) =>
+  host && host.base64ToArrayBuffer
+    ? host.base64ToArrayBuffer(s)
+    : Uint8Array.from(atob(s), (c) => c.charCodeAt(0)).buffer;
+function resize() {
+  const m = host ? (host.getWindowInfo ? host.getWindowInfo() : host.getSystemInfoSync()) : null;
+  const w = host ? m.windowWidth : canvas.clientWidth,
+    h = host ? m.windowHeight : canvas.clientHeight;
+  const d = Math.min(2, (host ? m.pixelRatio : window.devicePixelRatio) || 1, 2048 / Math.max(w, h, 1));
+  if (canvas.width !== Math.round(w * d)) canvas.width = Math.round(w * d);
+  if (canvas.height !== Math.round(h * d)) canvas.height = Math.round(h * d);
+  const safe = m && m.safeArea;
+  const x = safe ? safe.left : 0,
+    y = safe ? safe.top : 0;
+  const width = safe ? Math.min(w - x, safe.width) : w,
+    height = safe ? Math.min(h - y, safe.height) : h;
+  scale = Math.min(width / W, height / H) || 1;
+  left = x + (width - W * scale) / 2;
+  top = y + (height - H * scale) / 2;
+  ctx.setTransform(d * scale, 0, 0, d * scale, left * d, top * d);
+  if (surface) {
+    const sw = Math.max(1, Math.round(W * d * scale)),
+      sh = Math.max(1, Math.round(H * d * scale));
+    if (surface.width !== sw) surface.width = sw;
+    if (surface.height !== sh) surface.height = sh;
+  }
+}
+function key(k, pressed) {
+  if (pressed) {
+    if (!input.down[k]) input.hit[k] = true;
+    input.down[k] = true;
+  } else delete input.down[k];
+}
+function clear() {
+  input.down = {};
+  input.hit = {};
+  input.fire = input.click = false;
+  input.dx = input.dy = 0;
+  touch = null;
+  last = null;
+}
+function start() {
+  clear();
+  end = null;
+  step = create() || level(data, runtime, W, H);
+}
+function pointer(p, press, release) {
+  const rect = host ? { left: 0, top: 0 } : canvas.getBoundingClientRect();
+  const x = ((p.clientX == null ? p.x : p.clientX) - rect.left - left) / scale;
+  const y = ((p.clientY == null ? p.y : p.clientY) - rect.top - top) / scale;
+  if (press && end) {
+    start();
+    return;
+  }
+  if (!press) {
+    input.dx += x - input.mx;
+    input.dy += y - input.my;
+  }
+  input.mx = x;
+  input.my = y;
+  if (press) {
+    input.click = true;
+    input.fire = true;
+  }
+  if (release) input.fire = false;
+}
+function background(value) {
+  hidden = value;
+  clear();
+}
+if (host) {
+  host.onTouchStart((e) => {
+    if (touch == null) {
+      const p = e.changedTouches[0];
+      touch = p.identifier;
+      pointer(p, true, false);
+    }
+  });
+  host.onTouchMove((e) => {
+    for (const p of e.changedTouches) if (p.identifier === touch) pointer(p, false, false);
+  });
+  host.onTouchEnd((e) => {
+    for (const p of e.changedTouches)
+      if (p.identifier === touch) {
+        pointer(p, false, true);
+        touch = null;
+      }
+  });
+  if (host.onTouchCancel) host.onTouchCancel(clear);
+  host.onHide(() => background(true));
+  host.onShow(() => {
+    background(false);
+    resize();
+  });
+  if (host.onWindowResize) host.onWindowResize(resize);
+} else {
+  document.title = data.title;
+  window.addEventListener("resize", resize);
+  document.addEventListener("visibilitychange", () => background(document.hidden));
+  window.addEventListener("blur", clear);
+  for (const type of ["keydown", "keyup"])
+    window.addEventListener(type, (e) => {
+      if (e.altKey || e.metaKey || e.ctrlKey) return;
+      const k = e.key === " " ? "space" : e.key.toLowerCase().replace(/^arrow/, "");
+      if (end && type === "keydown" && (k === "enter" || k === "r")) start();
+      else key(k, type === "keydown");
+      if (["space", "right", "left", "up", "down"].includes(k)) e.preventDefault();
+    });
+  canvas.onpointerdown = (e) => {
+    if (e.isPrimary) {
+      canvas.setPointerCapture(e.pointerId);
+      pointer(e, true, false);
+    }
+  };
+  canvas.onpointermove = (e) => {
+    if (e.isPrimary) pointer(e, false, false);
+  };
+  canvas.onpointerup = (e) => {
+    if (e.isPrimary) pointer(e, false, true);
+  };
+  canvas.onpointercancel = clear;
+}
+function rect(x, y, w, h, fill, r = 0) {
+  if (!(w > 0 && h > 0)) return;
+  ctx.fillStyle = fill;
+  r = Math.min(r, w / 2, h / 2);
+  if (r <= 0) {
+    ctx.fillRect(x, y, w, h);
+    return;
+  }
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+  ctx.fill();
+}
+function text(value, x, y, size, color, align) {
+  ctx.font = "600 " + size + "px sans-serif";
+  ctx.fillStyle = color;
+  ctx.textAlign = align;
+  ctx.textBaseline = "middle";
+  ctx.fillText(value, x, y);
+}
+function sprite(id, x, y, w, h, angle) {
+  if (!data.files[id] || !(w > 0 && h > 0)) return;
+  let image = images[id];
+  if (!image && data.files[id].mesh) {
+    if (!portraitRenderer) {
+      portraitCanvas = makeCanvas();
+      portraitCanvas.width = portraitCanvas.height = 512;
+      portraitRenderer = runtime.renderer(portraitCanvas, data, decode);
+    }
+    portraitRenderer.draw(id, angle + 0.49);
+    image = portraitCanvas;
+    angle = 0;
+  }
+  if (!image) return;
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(angle || 0);
+  ctx.drawImage(image, -w / 2, -h / 2, w, h);
+  ctx.restore();
+}
+function paint(commands, dt) {
+  rect(0, 0, W, H, "#0d1020");
+  let drawn = false;
+  for (const c of commands) {
+    const [kind, x, y, w, h, color, r] = c;
+    switch (kind) {
+      case "rect":
+        rect(x, y, w, h, color, r);
+        break;
+      case "gradient": {
+        const a = (c[7] * Math.PI) / 180,
+          dx = Math.cos(a),
+          dy = Math.sin(a),
+          d = (Math.abs(dx * w) + Math.abs(dy * h)) / 2;
+        const g = ctx.createLinearGradient(
+          x + w / 2 - dx * d,
+          y + h / 2 - dy * d,
+          x + w / 2 + dx * d,
+          y + h / 2 + dy * d
+        );
+        g.addColorStop(0, color);
+        g.addColorStop(1, r);
+        rect(x, y, w, h, g, c[8]);
+        break;
+      }
+      case "glow": {
+        if (w <= 0) break;
+        const g = ctx.createRadialGradient(x, y, 0, x, y, w);
+        g.addColorStop(0, h);
+        g.addColorStop(1, "rgba(0,0,0,0)");
+        rect(x - w, y - w, w * 2, w * 2, g);
+        break;
+      }
+      case "circle":
+      case "ring":
+        ctx.beginPath();
+        ctx.arc(x, y, Math.max(w, 0), 0, Math.PI * 2);
+        if (kind === "ring") {
+          ctx.lineWidth = color;
+          ctx.strokeStyle = h;
+          ctx.stroke();
+        } else {
+          ctx.fillStyle = h;
+          ctx.fill();
+        }
+        break;
+      case "line":
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+        ctx.lineTo(w, h);
+        ctx.strokeStyle = color;
+        ctx.lineWidth = r;
+        ctx.stroke();
+        break;
+      case "poly":
+        ctx.beginPath();
+        for (let i = 0; i + 1 < x.length; i += 2) ctx.lineTo(x[i], x[i + 1]);
+        ctx.closePath();
+        ctx.fillStyle = y;
+        ctx.fill();
+        break;
+      case "sprite":
+        sprite(data.roles[x], y, w, h, color, r);
+        break;
+      case "image":
+        sprite(x, y, w, h, color, r);
+        break;
+      case "camera":
+        if (drawn) break;
+        if (!world) {
+          surface = makeCanvas();
+          resize();
+          world = scene3D(surface, decode);
+        }
+        world(commands, c, dt);
+        ctx.drawImage(surface, 0, 0, W, H);
+        drawn = true;
+        break;
+    }
+  }
+  for (const c of commands) if (c[0] === "text") text(...c.slice(1));
+}
+function fail(err) {
+  if (!host) {
+    const msg = document.getElementById("status");
+    msg.hidden = false;
+    msg.textContent = "游戏加载失败 · " + err.message;
+  } else {
+    host.showModal({ title: "游戏加载失败", content: String(err.message), showCancel: false });
+  }
+}
+function tick(now) {
+  try {
+    if (!hidden && !end) {
+      const dt = last == null ? 1 / 60 : Math.min(0.05, Math.max(0.001, (now - last) / 1000));
+      last = now;
+      const [commands, result] = JSON.parse(step(dt, JSON.stringify(input)));
+      paint(commands, dt);
+      if (host && host.painted) host.painted();
+      end = result;
+      input.hit = {};
+      input.dx = input.dy = 0;
+      input.click = false;
+      if (end) {
+        rect(0, 0, W, H, "rgba(4,7,16,.72)");
+        text(end[0] ? "目标达成" : "挑战结束", W / 2, H / 2 - 74, 46, "#f7f9ff", "center");
+        const msg = String(end[1]);
+        text(msg, W / 2, H / 2, Math.min(26, (W - 60) / Math.max(1, msg.length)), "#e4e6f1", "center");
+        text("点击再玩一局", W / 2, H / 2 + 87, 27, "#75f0ca", "center");
+      }
+    }
+    requestAnimationFrame(tick);
+  } catch (e) {
+    fail(e);
+  }
+}
+resize();
+Promise.all(
+  data.files.map(
+    (file, i) =>
+      file.url &&
+      new Promise((ok, bad) => {
+        const im = host ? host.createImage() : new Image();
+        images[i] = im;
+        im.onload = () => ok();
+        im.onerror = () => bad(Error("无法读取 " + file.url));
+        im.src = file.url;
+      })
+  )
+)
+  .then(() => {
+    if (!host) document.getElementById("status").hidden = true;
+    start();
+    requestAnimationFrame(tick);
+  })
+  .catch(fail);

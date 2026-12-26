@@ -34,6 +34,7 @@ pub enum Menu {
     Mcp,
     Developer,
     Package,
+    Publish,
 }
 pub struct Nova {
     pub lib: Library,
@@ -68,6 +69,7 @@ pub struct Nova {
     pub batch_running: bool,
     pub discovery: crate::discovery::Discovery,
     pub menu: Option<Menu>,
+    pub publishing: crate::publish::Panel,
     pub menu_anchor: Option<Rect>,
     pub immersive: bool,
     pub controls_visible: bool,
@@ -122,6 +124,7 @@ impl Nova {
             batch_running: false,
             discovery: Default::default(),
             menu: None,
+            publishing: Default::default(),
             menu_anchor: None,
             immersive: false,
             controls_visible: true,
@@ -540,7 +543,11 @@ impl Nova {
             .is_some_and(|g| !matches!(g, crate::play::Game::Battle { .. }))
     }
     pub fn package(&mut self, i: usize) -> Result<()> {
-        let target = if self.nonbattle() { std::env::consts::OS } else { crate::package::TARGETS[i] };
+        let target = if self.nonbattle() {
+            if i == 0 { std::env::consts::OS } else { "web" }
+        } else {
+            crate::package::TARGETS[i]
+        };
         if self.mode == 3 {
             ensure!(
                 self.lab.applied,
@@ -660,6 +667,20 @@ impl Nova {
             self.batch_running = false;
             if self.panel.open {
                 self.refresh_dispatch();
+            }
+            if self.publishing.pending {
+                self.publishing.pending = false;
+                match result {
+                    Ok(v) => {
+                        self.publishing.message.clear();
+                        self.publishing.info = v;
+                    }
+                    Err(e) => {
+                        self.publishing.message = format!("{e:#}");
+                    }
+                }
+                self.open_menu(Menu::Publish);
+                return Ok(true);
             }
             let v = result?;
             self.menu = None;

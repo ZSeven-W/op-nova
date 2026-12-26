@@ -162,13 +162,17 @@ impl Nova {
                 ]),
                 None,
             ),
+            Menu::Publish => unreachable!(),
             Menu::Package if self.nonbattle() => (
                 tr("打包当前游戏", "Build current game"),
-                labels(&[match std::env::consts::OS {
-                    "macos" => "macOS / Apple 芯片 .app",
-                    "windows" => "Windows / 本机 .zip",
-                    _ => "Linux / 本机 .zip",
-                }]),
+                labels(&[
+                    match std::env::consts::OS {
+                        "macos" => "macOS / Apple 芯片 .app",
+                        "windows" => "Windows / 本机 .zip",
+                        _ => "Linux / 本机 .zip",
+                    },
+                    tr("Web / 离线网页 .zip", "Web / Offline site .zip"),
+                ]),
                 None,
             ),
             Menu::Package => (
@@ -236,6 +240,7 @@ impl Nova {
                     crate::platform::edit(file)?;
                 }
             }
+            Menu::Publish => unreachable!(),
             Menu::Package => self.package(i)?,
             Menu::Background => {
                 let name = if i == 0 {
@@ -505,6 +510,9 @@ impl Nova {
             .child(sheet)
     }
     pub(super) fn popup(&self, v: &Entity<Self>, m: Menu, w: f32, h: f32) -> Div {
+        if m == Menu::Publish {
+            return self.publish_panel(v, w, h);
+        }
         let (heading, options, current) = self.choices(m);
         let n = options.len();
         if let Some(anchor) = self.menu_anchor {
@@ -515,6 +523,7 @@ impl Nova {
         let pages = n.div_ceil(page);
         let count = (n - start).min(page);
         let height = 88.
+            + if m == Menu::Package { 49. } else { 0. }
             + count as f32 * 45.
             + if pages > 1 { 45. } else { 0. }
             + if m == Menu::Updates { 32. } else { 0. };
@@ -534,6 +543,24 @@ impl Nova {
                 "close",
                 |_| Ok(()),
             )));
+        if m == Menu::Package {
+            let platforms = chip(352., 43., ACTIVE)
+                .px(12.)
+                .justify_between()
+                .child(row().child(ico(SEND, 16., LILAC)).child(txt(
+                    tr("小游戏发布", "Game platforms"),
+                    14.,
+                    INK,
+                    650,
+                )))
+                .child(row().child(txt(tr("5 个平台", "5 channels"), 12., LILAC, 550)).child(ico(
+                    "M9 6l6 6-6 6",
+                    14.,
+                    LILAC,
+                )));
+            sheet = sheet
+                .child(action(platforms, v, "publish-center", |s| s.select_channel(s.publishing.selected)));
+        }
         if m == Menu::Updates {
             sheet = sheet.child(txt(short(&self.updater.message, 40), 12., LILAC, 500));
         }

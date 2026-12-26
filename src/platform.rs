@@ -142,6 +142,10 @@ pub fn command(exe: &Path, project: &Path) -> String {
 
 // Generated Web and Mini Program folders contain only regular files and directories.
 pub fn zip_tree(root: &Path, target: &Path) -> Result<()> {
+    zip_contents(root, target, false)
+}
+pub fn zip_contents(root: &Path, target: &Path, wrap: bool) -> Result<()> {
+    use anyhow::Context as _;
     use std::{fs, io};
     use zip::{ZipWriter, write::SimpleFileOptions};
     fn append(zip: &mut ZipWriter<fs::File>, root: &Path, dir: &Path) -> Result<()> {
@@ -164,7 +168,7 @@ pub fn zip_tree(root: &Path, target: &Path) -> Result<()> {
         Ok(())
     }
     let mut zip = ZipWriter::new(fs::File::create_new(target)?);
-    append(&mut zip, root, root)?;
+    append(&mut zip, if wrap { root.parent().context("Missing archive root")? } else { root }, root)?;
     zip.finish()?;
     Ok(())
 }

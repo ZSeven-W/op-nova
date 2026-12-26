@@ -3,7 +3,7 @@
 <p align="center">面向 2D 和 3D 游戏的 AI 原生游戏引擎。和 AI 在同一个项目里设计玩法、制作素材、试玩和打包。</p>
 
 <p align="center">
-  <a href="https://github.com/ZSeven-W/op-nova/releases/tag/v0.2.1">下载 v0.2.1</a> ·
+  <a href="https://github.com/ZSeven-W/op-nova/releases/tag/v0.3.0">下载 v0.3.0</a> ·
   <a href="README.en.md">English</a> ·
   <a href="examples/orbital-defense">示例工程</a> ·
   <a href="docs/scheduling.md">模型调度</a> ·
@@ -18,23 +18,23 @@
 
 ![在引擎内试玩《星潮突围》](docs/screenshots/survival.jpg)
 
-**v0.2.1 可以从描述生成可玩的游戏。** 写下玩家要做的事、世界规则与胜负条件，Nova 会设计操作、交互和关卡逻辑。你可以直接按 F5 试玩，再让 AI 补齐场景和角色。现有回合制项目和内置示例仍可打开。
+**v0.3.0 支持从设计到小游戏发布。** 写下玩家要做的事、世界规则与胜负条件，Nova 会设计操作、交互和关卡逻辑。你可以直接按 F5 试玩，再让 AI 补齐场景和角色。现有回合制项目和内置示例仍可打开。
 
-可视化编辑器、CLI 和 15 个 MCP 工具读写同一项目。可以为策划、生图、建模和战斗脚本[分别指定模型](docs/scheduling.md)。
+可视化编辑器、CLI 和 16 个 MCP 工具读写同一项目。可以为策划、生图、建模和战斗脚本[分别指定模型](docs/scheduling.md)。
 
 引擎用 Rust 编写。[Jian UI](https://github.com/ZSeven-W/jian) 提供编辑器界面和 3D 视口，[OP Studio](https://github.com/ZSeven-W/op-studio) 提供模型编辑与导出能力。
 
 **切换语言**　在启动页点击「语言」，或在项目菜单选择「Language / 语言」，即可切换并保存到本机。默认跟随系统，中文系统显示简体中文，其他系统显示英文。新建示例和内置 AI 提示会跟随所选语言，已有项目内容和文件名保持原样。
 
-## 下载 OP Nova 0.2.1
+## 下载 OP Nova 0.3.0
 
 | 电脑 | 编辑器本体 | 怎么启动 |
 | --- | --- | --- |
-| macOS 14+ · Apple 芯片 | [Mac ZIP](https://github.com/ZSeven-W/op-nova/releases/download/v0.2.1/OP-Nova-v0.2.1-macOS-arm64.zip) | 解压，把 OP Nova.app 拖到「应用程序」 |
-| Windows 10/11 · x64 | [Windows ZIP](https://github.com/ZSeven-W/op-nova/releases/download/v0.2.1/OP-Nova-v0.2.1-Windows-x64.zip) | 完整解压，保留 Resources 文件夹，双击 OP Nova.exe |
-| Linux · x86-64 | [Linux tar.gz](https://github.com/ZSeven-W/op-nova/releases/download/v0.2.1/OP-Nova-v0.2.1-Linux-x64.tar.gz) | 在图形桌面解压，进入 op-nova 文件夹运行 ./op-nova |
+| macOS 14+ · Apple 芯片 | [Mac ZIP](https://github.com/ZSeven-W/op-nova/releases/download/v0.3.0/OP-Nova-v0.3.0-macOS-arm64.zip) | 解压，把 OP Nova.app 拖到「应用程序」 |
+| Windows 10/11 · x64 | [Windows ZIP](https://github.com/ZSeven-W/op-nova/releases/download/v0.3.0/OP-Nova-v0.3.0-Windows-x64.zip) | 完整解压，保留 Resources 文件夹，双击 OP Nova.exe |
+| Linux · x86-64 | [Linux tar.gz](https://github.com/ZSeven-W/op-nova/releases/download/v0.3.0/OP-Nova-v0.3.0-Linux-x64.tar.gz) | 在图形桌面解压，进入 op-nova 文件夹运行 ./op-nova |
 
-[版本说明](docs/release-notes.md) · [构建源码](https://github.com/ZSeven-W/op-nova/releases/download/v0.2.1/OP-Nova-v0.2.1-source.tar.gz) · [SHA-256 校验文件](https://github.com/ZSeven-W/op-nova/releases/download/v0.2.1/SHA256SUMS)
+[版本说明](docs/release-notes.md) · [构建源码](https://github.com/ZSeven-W/op-nova/releases/download/v0.3.0/OP-Nova-v0.3.0-source.tar.gz) · [SHA-256 校验文件](https://github.com/ZSeven-W/op-nova/releases/download/v0.3.0/SHA256SUMS)
 
 Mac 版采用临时签名，未经 Apple 公证。Windows 版未签名。Linux 版以 Ubuntu 24.04 为构建环境，需要 Vulkan 或 OpenGL 驱动和中文字体。文件对话框使用 zenity，打开文件依赖 xdg-utils，剪贴板使用 wl-clipboard 或 xclip。
 
@@ -86,7 +86,7 @@ python3 scripts/record-demo.py --binary "out/OP Nova.app/Contents/MacOS/op-nova"
 1. 保持默认的 **自动**，写下一句话或粘贴参考图、视频，再点 **AI 生成游戏**。例如“护送商队穿越虫潮，每次过关都能改变路线和能力”。策划工具负责设计玩法、操作、胜负条件及美术任务。界面无需选择玩法类别。
 2. 点击顶部 **▷ F5** 或按 **F5** 试玩当前项目。**P** 暂停，**Esc** 返回。命令行可运行 `op-nova --project 项目目录 play`。
 3. 点 **生成美术** 预览任务和工具。确认开始后按角色绑定生成结果。独立任务支持 1–5 路并行，同一个工具也可以同时生成多项。每次调用可能使用服务额度。
-4. 新的脚本项目支持打包为当前桌面系统的独立应用。原有回合关卡请先在战斗页点击「应用脚本」，再使用下方跨端导出功能。
+4. 脚本项目支持本机桌面和离线 Web 打包，也能从「打包 → 小游戏发布」生成平台包。原有回合关卡请先在战斗页点击「应用脚本」，再使用下方跨端导出功能。
 
 项目的 `plan.json` 保存玩法和制作清单。脚本在 QuickJS 中运行，使用引擎提供的输入、绘图和结算接口。仅运行可信项目。设计变更后，旧脚本和示例关卡不会自动代替缺失的玩法。
 
@@ -142,7 +142,11 @@ python3 scripts/record-demo.py --binary "out/OP Nova.app/Contents/MacOS/op-nova"
 - **Web** 生成离线文件夹和 ZIP。把文件夹上传到静态服务器即可部署。3D 模型使用 WebGL 渲染。
 - **微信小程序** 生成原生 WXML、WXSS、JavaScript 和 WebGL 画布工程。工坊复用网格，压缩图片，并检查单包数据预算。导入、测试和提交由开发者完成。
 
-[查看导出指南](docs/exports.md) · [打包目标与依赖](#打包目标)
+### 小游戏发布
+
+在「打包 → 小游戏发布」选择抖音小站、小红书小工具、微信小游戏、B 站 Toy 或 TapTap 小游戏。先在本地生成 ZIP，再用已授权的官方 CLI 确认上传。微信小游戏和原来的微信小程序分别打包。小红书 CLI 未开放管理权限时，可用创作后台上传离线包。
+
+[查看平台接入、账号要求和验收范围](docs/game-platforms.md) · [查看导出指南](docs/exports.md) · [打包目标与依赖](#打包目标)
 
 ## 从源码构建
 
@@ -186,7 +190,7 @@ project="$projects/轨道防线"
 "$nova" --project "$project" gui
 ```
 
-运行 `"$nova" --help` 查看命令和 15 个 MCP 工具的参数。使用 `"$nova" --project "$project" mcp` 启动 stdio 服务，或在「开发者工具」里复制客户端配置。只向可信客户端开放项目，客户端能够写入项目和发起模型调用。
+`publish` 提供平台列表、打包和确认上传。运行 `"$nova" --help` 查看命令和 16 个 MCP 工具的参数。使用 `"$nova" --project "$project" mcp` 启动 stdio 服务，或在「开发者工具」里复制客户端配置。只向可信客户端开放项目，客户端能够写入项目和发起模型调用。
 
 ### 打包目标
 

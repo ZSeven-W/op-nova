@@ -1,0 +1,302 @@
+//! Build self-contained canvas games. Assets are addressed by role, never by an
+//! author-supplied destination path. Do not copy the workspace into the ZIP.
+use crate::{
+    battle, design,
+    library::{Library, stamp},
+    play::Game,
+    portable::{self, Content},
+};
+use anyhow::{Context, Result, bail, ensure};
+use base64::{Engine, engine::general_purpose::STANDARD};
+use serde_json::{Value, json};
+use std::{fs, path::Path};
+
+struct Assets {
+    files: Vec<Content>,
+    roles: std::collections::BTreeMap<String, usize>,
+    refs: Vec<usize>,
+    imported: std::collections::BTreeSet<usize>,
+}
+
+fn assets(lib: &Library, game: &Game, plan: Option<&design::Plan>) -> Result<Assets> {
+    if let Game::Battle { rules } = game {
+        let scene = portable::Scene::load(lib, &rules.title, Some(rules))?;
+        return Ok(Assets {
+            files: scene.files.into_iter().map(|(_, v)| v).collect(),
+            roles: Default::default(),
+            refs: scene.refs,
+            imported: Default::default(),
+        });
+    }
+    let mut out =
+        Assets { files: vec![], roles: Default::default(), refs: vec![], imported: Default::default() };
+    let entries = lib.list()?;
+    let mut seen = std::collections::BTreeMap::new();
+    for (role, file) in crate::project::art(lib)? {
+        if role.is_empty() || !plan.is_some_and(|p| p.tasks.iter().any(|t| crate::project::role(t) == role))
+        {
+            continue;
+        }
+        let entry = entries.iter().find(|e| e.file == file).context("项目引用的素材缺失")?;
+        let id = if let Some(id) = seen.get(&file) {
+            *id
+        } else {
+            let bytes = fs::read(lib.path(&file)?)?;
+            let asset = if entry.image {
+                Content::Picture(bytes)
+            } else if crate::imported::external(&file) {
+                Content::Model(crate::imported::load(&bytes)?.pieces)
+            } else {
+                Content::Model(
+                    crate::art::scene(&lib.model(&file)?, Default::default(), 1.).objects.clone(),
+                )
+            };
+            let id = out.files.len();
+            out.files.push(asset);
+            seen.insert(file, id);
+            id
+        };
+        if crate::imported::external(&entry.file) {
+            out.imported.insert(id);
+        }
+        out.roles.insert(role, id);
+    }
+    Ok(out)
+}
+
+// Bake the native skeleton into reusable local poses. A browser only advances
+// phase and transforms each rig, rather than shipping a duplicate IK solver.
+fn rig(armed: bool) -> Result<Value> {
+    let mut motion = crate::motion::Motion::default();
+    let mut cmd =
+        json!(["actor", "a", 0, 0, 0, 0, 1.82, 0, if armed { "rifle" } else { "none" }, false, "#00ff00"]);
+    let mut poses = vec![];
+    let mut parts = vec![];
+    for frame in 0..=16 {
+        if frame == 1 {
+            cmd[7] = json!(6.);
+            for _ in 0..60 {
+                motion.advance(std::slice::from_ref(&cmd), 1. / 60.)?;
+            }
+        }
+        motion.advance(std::slice::from_ref(&cmd), 1. / (2.28 * 16.))?;
+        let mut pose = vec![];
+        for o in motion.objects.iter() {
+            if frame == 0 {
+                let color = o.color;
+                parts.push(json!([o.mesh.positions().len() > 100, [color.r, color.g, color.b]]));
+            }
+            let m = o.transform.to_cols_array();
+            pose.push(
+                m.iter()
+                    .enumerate()
+                    .filter(|(i, _)| i % 4 != 3)
+                    .map(|(_, v)| (v * 10000.).round() as i32)
+                    .collect::<Vec<_>>(),
+            );
+        }
+        poses.push(pose);
+    }
+    Ok(json!({"parts":parts,"poses":poses}))
+}
+fn write_files(dir: &Path, data: &mut Value, assets: &Assets, limit: u64) -> Result<()> {
+    let mut pool = vec![];
+    let mut files = vec![];
+    for (i, asset) in assets.files.iter().enumerate() {
+        files.push(match asset {
+            Content::Model(parts) => {
+                let scale = if assets.imported.contains(&i) { 258 } else { 200 };
+                json!({"mesh":portable::compact(parts,&mut pool)?,"scale":scale})
+            }
+            Content::Picture(_) => json!({}),
+        });
+    }
+    data["files"] = json!(files);
+    data["shapes"] = json!(pool.into_iter().map(|s| STANDARD.encode(s)).collect::<Vec<_>>());
+    for max_edge in [1536, 1080, 832, 624, 480, 320] {
+        let mut size = 0;
+        for (i, asset) in assets.files.iter().enumerate() {
+            let Content::Picture(bytes) = asset else { continue };
+            let (ext, pixels) = portable::photo(bytes, true, false, max_edge)?;
+            let name = format!("asset{i}.{ext}");
+            if let Some(old) = data["files"][i]["url"].as_str()
+                && old != name
+                && dir.join(old).exists()
+            {
+                fs::remove_file(dir.join(old))?
+            }
+            size += pixels.len() as u64;
+            fs::write(dir.join(&name), pixels)?;
+            data["files"][i]["url"] = json!(name);
+        }
+        if size + serde_json::to_vec(data)?.len() as u64 + 150000 < limit {
+            break;
+        }
+    }
+    Ok(())
+}
+
+pub fn build(lib: &Library, target: &str, name: Option<&str>, appid: &str) -> Result<Value> {
+    let wx = target == "wxgame";
+    let doc = design::Design::load(lib)?;
+    ensure!(!lib.0.join("plan.json").exists() || doc.plan.is_some(), "设计已更改，请先重新生成游戏");
+    let plan = doc.plan.as_ref();
+    let game = match plan.and_then(|p| p.game.as_ref()) {
+        Some(g) if !matches!(g, Game::Battle { .. }) => {
+            g.validate(lib)?;
+            g.clone()
+        }
+        _ => {
+            let live = battle::read(lib, battle::LIVE)?.context("请先生成游戏或应用战斗脚本")?;
+            ensure!(crate::project::authored(lib)?.as_ref() == Some(&live), "请先应用当前战斗脚本");
+            Game::Battle { rules: Box::new(live) }
+        }
+    };
+    let title = name.or_else(|| plan.map(|p| p.title.as_str())).unwrap_or_else(|| match &game {
+        Game::Battle { rules } => &rules.title,
+        _ => "OP Nova",
+    });
+    ensure!(crate::play::valid(title, 120), "游戏名称无效");
+    let dir = lib.0.join("Builds").join(format!("{target}-{}", stamp()));
+    let folder = dir.join("game");
+    fs::create_dir_all(&folder)?;
+    let assets = assets(lib, &game, plan)?;
+    let mut data = json!({"title":title,"roles":assets.roles,"refs":assets.refs});
+    let mut program = String::from("null");
+    let (portrait, dimension) = match &game {
+        Game::Script { program: p } => {
+            let art = assets.roles.keys().map(|k| (k.clone(), String::new())).collect();
+            program = p.source(&art)?;
+            let dim = p.dimension()?;
+            if dim == "3D" {
+                data["rigs"] = json!([rig(false)?, rig(true)?]);
+            }
+            data["controls"] = json!(p.controls);
+            (p.portrait, dim)
+        }
+        Game::Battle { rules } => {
+            // Package uses numeric asset indices, never the author's local filenames.
+            let mut rules = rules.clone();
+            rules.model.clear();
+            rules.background.clear();
+            rules.sprite.clear();
+            for wave in &mut rules.waves {
+                wave.model.clear();
+                wave.sprite.clear();
+            }
+            data["rules"] = json!(rules);
+            (true, design::dimension(lib))
+        }
+        _ => {
+            data["board"] = json!(game);
+            (true, "2D")
+        }
+    };
+    data["portrait"] = json!(portrait);
+    let mib = 1024 * 1024;
+    let limit = match target {
+        "wxgame" => 4 * mib,
+        "douyin" => 50 * mib - 1,
+        "xiaohongshu" => 10 * mib,
+        "btoy" => 50_000_000,
+        _ => 128 * mib,
+    };
+    write_files(&folder, &mut data, &assets, limit)?;
+    let env = if wx {
+        ensure!(
+            appid.is_empty()
+                || appid.len() == 18
+                    && appid.starts_with("wx")
+                    && appid[2..].bytes().all(|b| b.is_ascii_hexdigit()),
+            "微信小游戏 AppID 无效"
+        );
+        fs::write(
+            folder.join("game.json"),
+            serde_json::to_vec(&json!({"deviceOrientation":if portrait{"portrait"}else{"landscape"}}))?,
+        )?;
+        fs::write(
+            folder.join("project.config.json"),
+            serde_json::to_vec_pretty(
+                &json!({"compileType":"game","appid":appid,"projectname":"OP-Nova","setting":{"es6":true,"minified":true,"urlCheck":true}}),
+            )?,
+        )?;
+        "wx,require('./runtime.js')"
+    } else {
+        fs::write(folder.join("index.html"), include_bytes!("../native/mini/index.html"))?;
+        fs::write(folder.join("game.css"), include_bytes!("../native/mini/game.css"))?;
+        "null,window.NovaRuntime"
+    };
+    fs::write(folder.join("runtime.js"), include_bytes!("../native/runtime.js"))?;
+    let payload =
+        serde_json::to_string(&data)?.replace('\u{2028}', "\\u2028").replace('\u{2029}', "\\u2029");
+    let js = format!(
+        "(function(host, runtime, data, create){{\n'use strict';\n{}\n{}\n{}\n}})({env},{payload},function(){{return ({program});}});",
+        include_str!("../native/mini/scene.js"),
+        include_str!("../native/mini/levels.js"),
+        include_str!("../native/mini/player.js")
+    );
+    fs::write(folder.join("game.js"), js)?;
+    let sizes =
+        fs::read_dir(&folder)?.map(|e| Ok(e?.metadata()?.len())).collect::<std::io::Result<Vec<_>>>()?;
+    let raw = sizes.iter().sum::<u64>();
+    if wx && raw > limit {
+        bail!("微信小游戏主包超出 4 MiB，请精简资源或网格")
+    }
+    if target == "xiaohongshu" {
+        ensure!(raw <= 30 * mib && sizes.len() <= 2000, "小红书离线包展开后超过预算")
+    }
+    if target == "btoy" {
+        ensure!(folder.join("index.html").metadata()?.len() <= 1_000_000, "Toy 入口超过 1 MB")
+    }
+    let path = dir.join(format!("{target}.zip"));
+    crate::platform::zip_contents(&folder, &path, target == "taptap")?;
+    let bytes = path.metadata()?.len();
+    ensure!(bytes <= limit, "{target} 压缩包超过 {} 字节，请精简资源", limit);
+    let info = json!({
+        "target":target,"name":title,"path":path,"folder":folder,
+        "bytes":bytes,"unpacked_bytes":raw,"entries":sizes.len(),"assets":assets.files.len(),
+        "dimension":dimension,"portrait":portrait,"battle":matches!(game,Game::Battle{..})
+    });
+    fs::write(dir.join("build.json"), serde_json::to_vec_pretty(&info)?)?;
+    Ok(info)
+}
+
+// Convert the verified H5 staging copy. The Douyin SDK comes from the
+// installed CLI on the creator's machine and is never bundled with Nova.
+pub(crate) fn douyin_source(stage: &Path, portrait: bool) -> Result<()> {
+    let dir = stage.join("game");
+    let sample = stage.join("template");
+    fs::copy(sample.join("douyin-interact-bridge-sdk.js"), dir.join("douyin-interact-bridge-sdk.js"))?;
+    let orientation = if portrait { "portrait" } else { "landscape" };
+    let entry = format!(
+        r#"<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="openplay-orientation" content="{orientation}">
+<title>OP Nova</title><link rel="stylesheet" href="game.css">
+<script src="douyin-interact-bridge-sdk.js"></script></head><body>
+<main><canvas id="play"></canvas></main><script type="module" src="main.js"></script></body></html>"#
+    );
+    fs::write(dir.join("index.html"), entry)?;
+    fs::write(
+        dir.join("openplay.json"),
+        serde_json::to_vec(&json!({
+            "detailEntry":"scenes/detail.js","orientation":orientation,"feedOrientation":"portrait",
+            "customDetailEntryButton":false
+        }))?,
+    )?;
+    fs::create_dir(dir.join("scenes"))?;
+    fs::write(dir.join("scenes/feed.js"), include_bytes!("../native/mini/feed.mjs"))?;
+    fs::write(dir.join("scenes/detail.js"), include_bytes!("../native/mini/detail.mjs"))?;
+    fs::write(dir.join("main.js"), include_bytes!("../native/mini/douyin.mjs"))?;
+    let js = fs::read_to_string(dir.join("game.js"))?;
+    let core = js.replacen("})(null,window.NovaRuntime,", "})(host,runtime,", 1);
+    ensure!(core != js, "抖音入口不匹配");
+    fs::write(dir.join("core.js"), format!("export default function play(host,runtime){{\n{core}\n}}"))?;
+    fs::remove_file(dir.join("game.js"))?;
+    let runtime = include_str!("../native/runtime.js");
+    fs::write(
+        dir.join("runtime.js"),
+        format!("const module={{exports:{{}}}};\n{runtime}\nexport default module.exports;"),
+    )?;
+    Ok(())
+}

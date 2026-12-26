@@ -40,11 +40,12 @@ with tempfile.TemporaryDirectory() as wd:
             return data['result']
     assert send(1,'initialize',protocolVersion='2025-06-18')['serverInfo']['name']=='op-nova'
     send(None,'notifications/initialized')
-    assert len(send(2,'tools/list')['tools'])==15
+    tools = send(2,'tools/list')['tools']
+    assert len(tools)==16 and any(t['name']=='publish' for t in tools)
     patch={'file':sample,'part':'target','patch':{'color':'#3050ee'}}
     assert not send(3,'tools/call',name='patch',arguments=patch).get('isError',False)
     assert call('inspect',file=sample)['parts'][0]['color']=='#3050ee'
     assert send(4,'tools/call',name='patch',arguments=dict(patch,patch={'at':[99999,0,0]}))['isError']
     assert Path(call('export',file=sample)['path']).read_bytes().startswith(b'glTF')
     p.stdin.close(); assert p.wait(timeout=3)==0
-    print("MCP server handshake, fifteen tools, named edits, validation and CLI roundtrip OK")
+    print("MCP server handshake, sixteen tools, named edits, validation and CLI roundtrip OK")

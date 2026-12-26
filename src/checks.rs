@@ -83,6 +83,29 @@ fn interactive_workspace() -> Result<()> {
     click(&mut host, "package".into())?;
     snap(&mut host, "package")?;
     assert!(host.read_entity(&view, |s| s.menu == Some(Menu::Package)));
+    click(&mut host, "publish-center".into())?;
+    snap(&mut host, "publish")?;
+    assert!(host.read_entity(&view, |s| s.menu == Some(Menu::Publish)));
+    for i in 0..crate::publish::CHANNELS.len() {
+        click(&mut host, ("publish-channel", i).into())?;
+        assert_eq!(host.read_entity(&view, |s| s.publishing.selected), i);
+    }
+    snap(&mut host, "publish-tap")?;
+    click(&mut host, "channel-build".into())?;
+    for _ in 0..600 {
+        if !host.read_entity(&view, |s| s.publishing.pending) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        host.update_entity(&view, |s, _| s.tick()).unwrap();
+    }
+    host.read_entity(&view, |s| {
+        assert_eq!(s.publishing.info["state"], "prepared", "{}", s.publishing.message);
+        assert_eq!(s.publishing.info["target"], "taptap");
+        assert!(s.publishing.info.get("receipt").is_none());
+    });
+    snap(&mut host, "publish-package")?;
+    click(&mut host, "publish-back".into())?;
     click(&mut host, "close".into())?;
     click(&mut host, ("mode", 2).into())?;
     click(&mut host, "routing".into())?;

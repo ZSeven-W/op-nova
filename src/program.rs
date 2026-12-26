@@ -27,6 +27,13 @@ impl Program {
     pub fn size(&self) -> (f32, f32) {
         if self.portrait { (H, W) } else { (W, H) }
     }
+    pub fn source(&self, art: &BTreeMap<String, String>) -> Result<String> {
+        Ok(include_str!("game_bridge.js")
+            .replace("__NOVA_W__", &self.size().0.to_string())
+            .replace("__NOVA_H__", &self.size().1.to_string())
+            .replace("__NOVA_ASSETS__", &serde_json::to_string(&art.keys().collect::<Vec<_>>())?)
+            .replace("__NOVA_PROGRAM__", &self.code))
+    }
     pub fn check(&self) -> Result<()> {
         use crate::play::valid;
         ensure!(
@@ -125,11 +132,7 @@ impl Machine {
             n > 4096 || (n > 128 && Instant::now() >= limit.get())
         })));
         let ctx = Context::full(&runtime).map_err(|e| anyhow::anyhow!("{e}"))?;
-        let source = include_str!("game_bridge.js")
-            .replace("__NOVA_W__", &spec.size().0.to_string())
-            .replace("__NOVA_H__", &spec.size().1.to_string())
-            .replace("__NOVA_ASSETS__", &serde_json::to_string(&art.keys().collect::<Vec<_>>())?)
-            .replace("__NOVA_PROGRAM__", &spec.code);
+        let source = spec.source(art)?;
         ctx.with(|cx| -> Result<()> {
             let function: Function = cx.eval(source).catch(&cx).map_err(js_err)?;
             cx.globals().set("__step", function).catch(&cx).map_err(js_err)?;

@@ -17,6 +17,7 @@ test "$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist
 lipo "$bin" -verify_arch arm64
 test -s "$app/Contents/Resources/NovaPlayer-linux-x64"
 python3 scripts/integration.py "$bin"
+python3 scripts/check-publish.py "$bin"
 python3 scripts/check-dispatch.py "$bin"
 node scripts/check-runtime.cjs "$bin"
 codesign --verify --strict --deep "$app"

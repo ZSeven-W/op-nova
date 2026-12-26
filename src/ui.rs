@@ -20,6 +20,8 @@ mod dispatch_ui;
 mod menus;
 #[path = "play_ui.rs"]
 mod play_ui;
+#[path = "publish_ui.rs"]
+mod publish_ui;
 use dispatch_ui::{ROUTE, settings_button};
 #[path = "preview.rs"]
 mod preview;
@@ -287,7 +289,20 @@ impl Nova {
                     .right(18.)
                     .gap(12.)
                     .child(settings_button(v, false))
-                    .child(run_button(v, "run-game")),
+                    .child(run_button(v, "run-game"))
+                    .when(self.design.plan.as_ref().is_some_and(|p| p.game.is_some()), |d| {
+                        d.child(menu(
+                            subtle(row().h(34.).px(7.)).child(ico(CUBE, 16., INK)).child(txt(
+                                tr("打包", "Build"),
+                                13.,
+                                INK,
+                                550,
+                            )),
+                            v,
+                            "package",
+                            Menu::Package,
+                        ))
+                    }),
             );
         }
         if self.mode == 0 && !self.design_ready {

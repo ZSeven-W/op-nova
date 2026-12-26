@@ -1,47 +1,45 @@
-## OP Nova · 星启 0.2.1
+## OP Nova · 星启 0.3.0
 
-### 一句话和一张截图就能开始
+### 把试玩过的游戏打包到五个平台
 
-- **图片和视频参考。** 粘贴剪贴板图片、复制的视频文件或拖入素材。生成时，支持视觉输入的策划工具接收处理后的图片和每段视频最多四张关键帧。原视频和音频不发送给模型。macOS 优先使用系统解码，其他桌面平台需安装 FFmpeg 和 ffprobe。
-- **内置三维人形动作。** 角色可在横移和变向时交替落脚、抬膝并转移重心。持枪、瞄准和后坐可以独立于腿部动作。旧项目中的静态人物图片可通过 `g.actor` 迁移。
-- **自动选择 2D 或 3D。** 支持横屏与 9:16 竖屏。原生 3D 视口使用透视相机、几何体、导入模型、光照、雾和阴影，二维标记可与三维坐标对齐。
-- **兼容性修复。** 老版本回合制项目可在 2D 与 3D 之间切换后继续导出。脚本执行预算同时考虑实际运行量和耗时，避免桌面被挂起时误判超时。
+打开项目，按 **F5** 试玩，再点 **打包 → 小游戏发布**。选择平台并点「本地打包」，就能看到产物大小、屏幕方向和 ZIP 文件。检查内容后，可选择「确认上传」。编辑器会调用本机已授权的官方工具，正式发布仍由创作者在平台完成。
 
-### 从游戏描述到可玩的项目
+[五个平台接入文档](https://github.com/ZSeven-W/op-nova/blob/v0.3.0/docs/game-platforms.md) · [查看发布面板](https://github.com/ZSeven-W/op-nova/blob/v0.3.0/docs/screenshots/game-platforms.png)
 
-写下玩家在世界里做什么，点击「AI 生成游戏」，然后按 **F5**。Nova 会把交互、规则、目标与美术任务拆开设计。比如护送商队需要拦截虫群、走位和成长，空间站撤离需要第一人称视野和资源管理，双路推塔需要双方兵线、技能和建筑。这些是实际测试过的创意示例，生成结果取决于描述和所配置的模型。
+| 平台 | 这个版本能做什么 |
+| --- | --- |
+| 抖音小站 | 生成 H5 源包。授权后用官方模板接入 SDK，适配信息流点按和详情页拖动，通过转换检查后上传新草稿。平台工具可能触发首屏校验。 |
+| 小红书小工具 | 生成根目录带 index.html 的离线 ZIP。支持管理能力的 CLI 可预检并上传，返回文件 ID。公开版 CLI 0.2.2 在测试中未开放此能力，请在创作服务平台手动上传。 |
+| 微信小游戏 | 生成独立的 game.js 工程。配置小游戏 AppID 和版本号后，通过微信开发者工具上传开发版。原有微信小程序目标继续保留。 |
+| B 站 Toy | 上传并生成仅凭链接访问的预览，供创作者确认内容。 |
+| TapTap 小游戏 | 按 H5 包结构导出，保留横竖屏设置。使用 AppID 和 Dev ID 预检并创建开发版本。 |
 
-- **运行当前项目。** 顶部播放键、F5 和 `op-nova --project DIR play` 指向同一项目。脚本游戏可按 P 暂停，F5 重开，Esc 返回编辑器。旧项目缺少可运行内容时会提示继续制作。
-- **画面与操作。** 试玩界面减少常驻控件，将操作提示收进暂停面板。脚本支持渐变、光晕、半透明面板、精灵和模型。图片生成前可先用简化图形测试玩法。
-- **美术可独立制作。** 「生成美术」列出角色和场景，按用途绑定成品。默认 2 路并行，可在队列调整到 1–5 路。同一工具支持同时制作多个独立任务。脚本依赖素材时会等待素材阶段结束。使用外部工具可能产生费用。
-- **独立应用。** 新脚本、地图与剧情项目支持当前桌面平台打包。已应用的回合制关卡保留原有跨平台导出流程。独立游戏无需模型账号，导出内容不包含任务提示词与调度记录。
-- **编辑器升级。** 完整安装的编辑器默认检查 GitHub 正式版。通过项目菜单下载、校验后重启，或选择退出时自动安装。校验使用 CI 发布的 SHA-256 清单，升级时保留旧应用备份。0.1.x 需手动升级一次。
+### 运行时和创作工具
 
-新脚本通过 QuickJS 执行，仅提供游戏输入和绘图等接口。请只打开可信项目。旧回合制草稿与示例工程保留原文件。自定义策划工具如只返回任务清单，仍需补充玩法才能运行。
+- 实时脚本游戏新增离线 Web 导出。Canvas 2D 和 WebGL 共用逻辑坐标，支持触控、鼠标和键盘输入。键盘专用玩法仍需作者设计触控操作。
+- 3D 角色按移动速度迈步，支持侧移、瞄准与开火。移动端使用从桌面骨骼烘焙的姿势，光照和动作细节可能因设备而异。
+- 编辑器、CLI 和 MCP 共用发布流程。新增 `publish` 工具，可列出平台、生成本地包和确认上传。上传前核对平台、构建编号和 SHA-256，单个构建只允许尝试一次。遇到超时请先检查平台记录。
+- 作品包包含运行代码和玩法素材。只运行、上传可信项目。检查平台资格、素材授权和真机交互后再发布。
 
-### Visual references and 3D
+### 验证范围与升级
 
-Paste images and video files into the brief. Vision-capable planners receive still images and up to four ordered frames per clip. macOS uses native decoding, with FFmpeg and ffprobe needed for other platforms or unsupported codecs. Auto chooses 2D or depth-tested 3D, with portrait and landscape support. This release also restores dimension switching for older battle exports and adjusts script execution budgets for suspended desktops.
+《云桥火线》在浏览器和微信小游戏接口模拟环境中都跑到了终点。TapTap 官方 CLI 对样包的离线预检通过。CI 使用模拟上传工具，不使用创作者账号。平台账号实传、真机验收和审核结果仍需在对应平台确认。
 
-The new `g.actor` API drives a native 3D humanoid with independent gait, aim and recoil. Use a stable actor ID and specify ground speed on scrolling tracks. Existing static sprites retain their original behavior.
+可从「项目 → 软件更新」检查稳定版。使用 0.1.x 的用户请手动下载下方安装包。建议先备份项目。
 
-### From a brief to a playable game
+### What's new
 
-Describe the player’s actions and goals. Nova designs the mechanics, controls, win conditions and art tasks. The team tested different briefs for convoy defense, a first-person extraction mission and a two-lane siege. Results depend on the configured model.
+Use **Build → Game platforms** to prepare local packages for Douyin, RedNote MiniTool, WeChat Games, Bilibili Toy and TapTap H5. Inspect the ZIP before confirming an upload with the platform CLI. Toy returns a preview. WeChat and TapTap create development builds. Douyin requires SDK conversion and may start first-screen checks. Use Creator Center when the installed RedNote CLI lacks upload access.
 
-- Play the open project with **F5** or `op-nova --project DIR play`. Pause a scripted game with **P** and return with **Esc**.
-- Generate art from the design screen or battle editor. Check providers before starting. Independent jobs share 1–5 execution slots, including jobs on a single provider.
-- Build scripted games for the current desktop OS. The existing cross-platform exporter remains available for applied turn-based battles and galleries.
-- Use **Project → Software update** to check stable releases, download and verify an update, or opt into installation on quit. A system curl and a writable installation folder are required. Users on 0.1.x should install this release manually.
-- The embedded QuickJS runtime executes project code with bounded memory and frame time. Only run projects from trusted sources.
+Scripted games now export to offline Web with touch input, Canvas 2D, WebGL and baked character poses. The new `publish` CLI and MCP tool binds an upload to a verified build. CI exercises the upload flow with local stand-ins. No live account uploads or physical-device approvals are implied.
 
 ### Downloads · 下载
 
 | Platform | Archive | Getting started |
 | --- | --- | --- |
-| macOS 14+ · Apple silicon | OP-Nova-v0.2.1-macOS-arm64.zip | Move OP Nova.app to Applications. Ad hoc signed, no Apple notarization. 解压后移至「应用程序」，临时签名，未经 Apple 公证。 |
-| Windows 10/11 · x64 | OP-Nova-v0.2.1-Windows-x64.zip | Extract the entire ZIP and run OP Nova.exe. Unsigned. 完整解压，保留 Resources 文件夹，运行 OP Nova.exe。程序未签名。 |
-| Linux · x86-64 | OP-Nova-v0.2.1-Linux-x64.tar.gz | Run `./op-nova` from the extracted op-nova directory. 在图形桌面解压并运行，构建环境为 Ubuntu 24.04。 |
+| macOS 14+ · Apple silicon | OP-Nova-v0.3.0-macOS-arm64.zip | Move OP Nova.app to Applications. Ad hoc signed, no Apple notarization. 解压后移至「应用程序」，临时签名，未经 Apple 公证。 |
+| Windows 10/11 · x64 | OP-Nova-v0.3.0-Windows-x64.zip | Extract the entire ZIP and run OP Nova.exe. Unsigned. 完整解压，保留 Resources 文件夹，运行 OP Nova.exe。程序未签名。 |
+| Linux · x86-64 | OP-Nova-v0.3.0-Linux-x64.tar.gz | Run `./op-nova` from the extracted op-nova directory. 在图形桌面解压并运行，构建环境为 Ubuntu 24.04。 |
 
 Linux requires a Vulkan or OpenGL driver. Install CJK fonts for Chinese, zenity for file dialogs, xdg-utils to open files and wl-clipboard or xclip for the clipboard.
 

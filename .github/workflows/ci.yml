@@ -28,6 +28,7 @@ jobs:
         run: |
           node --check native/browser/play.js
           node --check native/wechat/play.js
+          for script in native/mini/*.js native/mini/*.mjs; do node --check "$script"; done
           node scripts/verify-templates.cjs
           python3 -m compileall -q scripts
           for script in scripts/*.sh native/*.sh; do bash -n "$script"; done
@@ -101,6 +102,7 @@ jobs:
       - name: Build, unpack and run the editor and Linux games
         run: |
           scripts/bundle-linux.sh
+          python3 scripts/check-publish.py target/release/op-nova
           xvfb-run -a -s "-screen 0 1600x1000x24" python3 scripts/check-linux.py
           printf %s "$GITHUB_SHA" > out/linux/LINUX_COMMIT
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -199,6 +201,8 @@ jobs:
         run: |
           $bin = "out/windows/OP Nova/OP Nova.exe"
           node scripts/check-runtime.cjs "$bin"
+          if ($LASTEXITCODE -ne 0) {exit $LASTEXITCODE}
+          python scripts/check-publish.py "$bin"
           if ($LASTEXITCODE -ne 0) {exit $LASTEXITCODE}
           python scripts/build-samples.py --binary "$bin" --output out/fixtures --gallery
           if ($LASTEXITCODE -ne 0) {exit $LASTEXITCODE}
