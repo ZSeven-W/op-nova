@@ -3,7 +3,7 @@
 <p align="center">面向 2D 和 3D 游戏的 AI 原生游戏引擎。和 AI 在同一个项目里设计玩法、制作素材、试玩和打包。</p>
 
 <p align="center">
-  <a href="https://github.com/ZSeven-W/op-nova/releases/tag/v0.3.0">下载 v0.3.0</a> ·
+  <a href="https://github.com/ZSeven-W/op-nova/releases/tag/v0.3.1">下载 v0.3.1</a> ·
   <a href="README.en.md">English</a> ·
   <a href="examples/orbital-defense">示例工程</a> ·
   <a href="docs/scheduling.md">模型调度</a> ·
@@ -18,7 +18,7 @@
 
 ![在引擎内试玩《星潮突围》](docs/screenshots/survival.jpg)
 
-**v0.3.0 支持从设计到小游戏发布。** 写下玩家要做的事、世界规则与胜负条件，Nova 会设计操作、交互和关卡逻辑。你可以直接按 F5 试玩，再让 AI 补齐场景和角色。现有回合制项目和内置示例仍可打开。
+**v0.3.1 支持从设计到小游戏发布。** 写下玩家要做的事、世界规则与胜负条件，Nova 会设计操作、交互和关卡逻辑。你可以直接按 F5 试玩，再让 AI 补齐场景和角色。现有回合制项目和内置示例仍可打开。
 
 可视化编辑器、CLI 和 16 个 MCP 工具读写同一项目。可以为策划、生图、建模和战斗脚本[分别指定模型](docs/scheduling.md)。
 
@@ -28,15 +28,15 @@
 
 [查看语言列表与命令行用法](docs/languages.md) · [小游戏平台接入指南](docs/game-platforms.md)
 
-## 下载 OP Nova 0.3.0
+## 下载 OP Nova 0.3.1
 
 | 电脑 | 编辑器本体 | 怎么启动 |
 | --- | --- | --- |
-| macOS 14+ · Apple 芯片 | [Mac ZIP](https://github.com/ZSeven-W/op-nova/releases/download/v0.3.0/OP-Nova-v0.3.0-macOS-arm64.zip) | 解压，把 OP Nova.app 拖到「应用程序」 |
-| Windows 10/11 · x64 | [Windows ZIP](https://github.com/ZSeven-W/op-nova/releases/download/v0.3.0/OP-Nova-v0.3.0-Windows-x64.zip) | 完整解压，保留 Resources 文件夹，双击 OP Nova.exe |
-| Linux · x86-64 | [Linux tar.gz](https://github.com/ZSeven-W/op-nova/releases/download/v0.3.0/OP-Nova-v0.3.0-Linux-x64.tar.gz) | 在图形桌面解压，进入 op-nova 文件夹运行 ./op-nova |
+| macOS 14+ · Apple 芯片 | [Mac ZIP](https://github.com/ZSeven-W/op-nova/releases/download/v0.3.1/OP-Nova-v0.3.1-macOS-arm64.zip) | 解压，把 OP Nova.app 拖到「应用程序」 |
+| Windows 10/11 · x64 | [Windows ZIP](https://github.com/ZSeven-W/op-nova/releases/download/v0.3.1/OP-Nova-v0.3.1-Windows-x64.zip) | 完整解压，保留 Resources 文件夹，双击 OP Nova.exe |
+| Linux · x86-64 | [Linux tar.gz](https://github.com/ZSeven-W/op-nova/releases/download/v0.3.1/OP-Nova-v0.3.1-Linux-x64.tar.gz) | 在图形桌面解压，进入 op-nova 文件夹运行 ./op-nova |
 
-[版本说明](docs/release-notes.md) · [构建源码](https://github.com/ZSeven-W/op-nova/releases/download/v0.3.0/OP-Nova-v0.3.0-source.tar.gz) · [SHA-256 校验文件](https://github.com/ZSeven-W/op-nova/releases/download/v0.3.0/SHA256SUMS)
+[版本说明](docs/release-notes.md) · [构建源码](https://github.com/ZSeven-W/op-nova/releases/download/v0.3.1/OP-Nova-v0.3.1-source.tar.gz) · [SHA-256 校验文件](https://github.com/ZSeven-W/op-nova/releases/download/v0.3.1/SHA256SUMS)
 
 Mac 版采用临时签名，未经 Apple 公证。Windows 版未签名。Linux 版以 Ubuntu 24.04 为构建环境，需要 Vulkan 或 OpenGL 驱动和中文字体。文件对话框使用 zenity，打开文件依赖 xdg-utils，剪贴板使用 wl-clipboard 或 xclip。
 
@@ -103,6 +103,8 @@ python3 scripts/record-demo.py --binary "out/OP Nova.app/Contents/MacOS/op-nova"
 ### 角色运动
 
 让角色边走边射，Nova 可用[内置人形动作](docs/movement.md)分别驱动脚步、转身、瞄准和后坐。脚本通过 `g.actor` 提供角色位置和地面相对速度。
+
+从 v0.3.1 开始，脚本可以直接绘制圆柱、圆锥、立体圆环和空心 HUD 边框。用 [g.unprojectY](docs/geometry.md) 把触摸或鼠标位置映射到世界中的水平面。支持 WebGL2 和深度缓冲的导出游戏会自动显示方向光软阴影。
 
 ### 软件更新
 

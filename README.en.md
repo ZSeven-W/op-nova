@@ -1,7 +1,7 @@
 <p align="center"><img src="assets/nova.png" alt="OP Nova" width="104"></p>
 <h1 align="center">OP Nova · 星启</h1>
 <p align="center">An AI-native game engine for 2D and 3D games, from the first gameplay idea to a playable export.</p>
-<p align="center"><a href="https://github.com/ZSeven-W/op-nova/releases/tag/v0.3.0">Download v0.3.0</a> · <a href="README.md">简体中文</a> · <a href="examples/orbital-defense">Example project</a> · <a href="LICENSE">MIT</a></p>
+<p align="center"><a href="https://github.com/ZSeven-W/op-nova/releases/tag/v0.3.1">Download v0.3.1</a> · <a href="README.md">简体中文</a> · <a href="examples/orbital-defense">Example project</a> · <a href="LICENSE">MIT</a></p>
 
 <p align="center">
   <a href="https://github.com/ZSeven-W/op-nova/actions/workflows/ci.yml"><img alt="Build and test" src="https://github.com/ZSeven-W/op-nova/actions/workflows/ci.yml/badge.svg?branch=main"></a>
@@ -11,7 +11,7 @@
 
 ![OP Nova's English start screen](docs/screenshots/start-en.png)
 
-**Describe what players do and press F5 to play.** OP Nova 0.3.0 generates project-specific rules, controls and artwork tasks. Build a convoy escort, a first-person extraction game or a two-lane siege from the same editor. The editor supports 18 interface languages.
+**Describe what players do and press F5 to play.** OP Nova 0.3.1 generates project-specific rules, controls and artwork tasks. Build a convoy escort, a first-person extraction game or a two-lane siege from the same editor. The editor supports 18 interface languages.
 
 You work in the visual editor. AI agents use the CLI or one of 16 MCP tools to work on the same project. Start with a game brief, let an agent break it into tasks, and choose different models for planning, art, 3D modeling and combat rules. Generate assets in parallel, edit the results and playtest a draft before applying it.
 
@@ -23,11 +23,11 @@ OP Nova is written in Rust. [Jian UI](https://github.com/ZSeven-W/jian) renders 
 
 | Host | Download | Start |
 | --- | --- | --- |
-| Apple silicon · macOS 14+ | [Mac ZIP](https://github.com/ZSeven-W/op-nova/releases/download/v0.3.0/OP-Nova-v0.3.0-macOS-arm64.zip) | Move OP Nova.app to Applications. The build is ad-hoc signed and has not been notarized. |
-| Windows 10/11 x64 | [Windows ZIP](https://github.com/ZSeven-W/op-nova/releases/download/v0.3.0/OP-Nova-v0.3.0-Windows-x64.zip) | Extract the entire archive and launch OP Nova.exe. It is unsigned. |
-| Linux x86-64 | [Linux tar.gz](https://github.com/ZSeven-W/op-nova/releases/download/v0.3.0/OP-Nova-v0.3.0-Linux-x64.tar.gz) | Extract and run ./op-nova from the op-nova directory on a graphical desktop. |
+| Apple silicon · macOS 14+ | [Mac ZIP](https://github.com/ZSeven-W/op-nova/releases/download/v0.3.1/OP-Nova-v0.3.1-macOS-arm64.zip) | Move OP Nova.app to Applications. The build is ad-hoc signed and has not been notarized. |
+| Windows 10/11 x64 | [Windows ZIP](https://github.com/ZSeven-W/op-nova/releases/download/v0.3.1/OP-Nova-v0.3.1-Windows-x64.zip) | Extract the entire archive and launch OP Nova.exe. It is unsigned. |
+| Linux x86-64 | [Linux tar.gz](https://github.com/ZSeven-W/op-nova/releases/download/v0.3.1/OP-Nova-v0.3.1-Linux-x64.tar.gz) | Extract and run ./op-nova from the op-nova directory on a graphical desktop. |
 
-[Source for this build](https://github.com/ZSeven-W/op-nova/releases/download/v0.3.0/OP-Nova-v0.3.0-source.tar.gz) · [SHA-256 checksums](https://github.com/ZSeven-W/op-nova/releases/download/v0.3.0/SHA256SUMS)
+[Source for this build](https://github.com/ZSeven-W/op-nova/releases/download/v0.3.1/OP-Nova-v0.3.1-source.tar.gz) · [SHA-256 checksums](https://github.com/ZSeven-W/op-nova/releases/download/v0.3.1/SHA256SUMS)
 
 Linux builds target Ubuntu 24.04. Install a graphics driver, CJK fonts, zenity, xdg-utils and either wl-clipboard or xclip.
 
@@ -82,6 +82,8 @@ Leave the dimension on **Auto** to infer 2D or a depth-tested 3D scene. Portrait
 ### Character motion
 
 The [built-in character rig](docs/movement.md) uses individual foot contacts, knee bends, independent aiming and recoil. Use `g.actor` with a stable ID and pass the ground speed for scrolling tracks.
+
+[Script geometry and pointer picking](docs/geometry.md) cover cylinders, cones, hollow rings, HUD outlines and aiming at a horizontal plane. Web exports use soft directional shadows on compatible WebGL2 devices.
 
 ### Upgrading from OP Forge
 
