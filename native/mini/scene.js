@@ -1,58 +1,173 @@
 // Depth-tested layer between the backdrop and HUD. It uses the same logical
-// focal length and axes as gfx.project in the game bridge.
+// focal length and axes as gfx.project in the game bridge. Uses WebGL2 PCF
+// soft directional shadows when supported, falling back cleanly to WebGL1.
 function scene3D(canvas, decode) {
-  const gl = canvas.getContext("webgl", { alpha: true, antialias: true, preserveDrawingBuffer: true });
-  if (!gl) throw Error("设备未提供 WebGL，无法运行 3D 游戏");
-  const program = gl.createProgram();
-  function shader(type, source) {
-    const sh = gl.createShader(type);
-    gl.shaderSource(sh, source);
-    gl.compileShader(sh);
-    if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) throw Error(gl.getShaderInfoLog(sh));
-    gl.attachShader(program, sh);
-    gl.deleteShader(sh);
+  const opts = { alpha: true, antialias: true, preserveDrawingBuffer: true };
+  let gl;
+  try {
+    gl = canvas.getContext("webgl2", opts);
+  } catch {
+    // Some mini game hosts throw for unknown contexts instead of returning null.
+    gl = null;
   }
-  shader(
-    gl.VERTEX_SHADER,
-    `
-    attribute vec3 pos,normal,tint;
-    uniform mat4 root,part;
-    uniform vec3 eye,side,up,forward,base;
-    uniform vec2 lens;
-    varying vec3 N,C;
-    varying float Z;
-    void main(){
-      mat4 m=root*part;
-      vec3 q=(m*vec4(pos,1.)).xyz-eye;
-      float z=dot(q,forward);
-      gl_Position=vec4(dot(q,side)*lens.x,dot(q,up)*lens.y,1.00004667*z-.07000163,z);
-      mat3 a=mat3(m);
-      N=normalize(mat3(cross(a[1],a[2]),cross(a[2],a[0]),cross(a[0],a[1]))*normal);
-      C=base*tint;
-      Z=z;
-    }`
+  const isGL2 = !!gl;
+  if (!gl) gl = canvas.getContext("webgl", opts);
+  if (!gl) throw Error("设备未提供 WebGL，无法运行 3D 游戏");
+
+  function linkProgram(vsSrc, fsSrc) {
+    const prog = gl.createProgram();
+    for (const [type, src] of [
+      [gl.VERTEX_SHADER, vsSrc],
+      [gl.FRAGMENT_SHADER, fsSrc],
+    ]) {
+      const sh = gl.createShader(type);
+      gl.shaderSource(sh, src);
+      gl.compileShader(sh);
+      if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) throw Error(gl.getShaderInfoLog(sh));
+      gl.attachShader(prog, sh);
+      gl.deleteShader(sh);
+    }
+    gl.linkProgram(prog);
+    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw Error(gl.getProgramInfoLog(prog));
+    return prog;
+  }
+
+  let shadowProg = null,
+    shadowFBO = null,
+    shadowTex = null;
+  const SHADOW_SIZE = 1024;
+  if (isGL2) {
+    shadowProg = linkProgram(
+      `#version 300 es
+      layout(location=0) in vec3 pos;
+      uniform mat4 root,part;
+      uniform vec3 lEye,lSide,lUp,lFwd;
+      uniform float lSpan;
+      void main(){
+        vec3 wp=(root*part*vec4(pos,1.)).xyz-lEye;
+        gl_Position=vec4(dot(wp,lSide)/lSpan,dot(wp,lUp)/lSpan,(dot(wp,lFwd)-52.)/50.,1.);
+      }`,
+      `#version 300 es
+      precision mediump float;
+      void main(){}`
+    );
+    shadowTex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, shadowTex);
+    gl.texImage2D(
+      gl.TEXTURE_2D,
+      0,
+      gl.DEPTH_COMPONENT24,
+      SHADOW_SIZE,
+      SHADOW_SIZE,
+      0,
+      gl.DEPTH_COMPONENT,
+      gl.UNSIGNED_INT,
+      null
+    );
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    shadowFBO = gl.createFramebuffer();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, shadowFBO);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, shadowTex, 0);
+    gl.drawBuffers([gl.NONE]);
+    gl.readBuffer(gl.NONE);
+    if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) {
+      gl.deleteFramebuffer(shadowFBO);
+      gl.deleteTexture(shadowTex);
+      gl.deleteProgram(shadowProg);
+      shadowFBO = shadowTex = shadowProg = null;
+    }
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  }
+
+  const program = linkProgram(
+    shadowFBO
+      ? `#version 300 es
+      layout(location=0) in vec3 pos;
+      layout(location=1) in vec3 normal;
+      layout(location=2) in vec3 tint;
+      uniform mat4 root,part;
+      uniform vec3 eye,side,up,forward,base,lEye,lSide,lUp,lFwd;
+      uniform vec2 lens;
+      uniform float lSpan;
+      out vec3 N,C,LND;
+      out float Z;
+      void main(){
+        mat4 m=root*part;
+        vec3 wp=(m*vec4(pos,1.)).xyz;
+        vec3 q=wp-eye;
+        float z=dot(q,forward);
+        gl_Position=vec4(dot(q,side)*lens.x,dot(q,up)*lens.y,1.00004667*z-.07000163,z);
+        mat3 a=mat3(m);
+        N=normalize(mat3(cross(a[1],a[2]),cross(a[2],a[0]),cross(a[0],a[1]))*normal);
+        vec3 lq=wp-lEye;
+        LND=vec3(dot(lq,lSide)/lSpan,dot(lq,lUp)/lSpan,(dot(lq,lFwd)-52.)/50.)*0.5+0.5;
+        C=base*tint;
+        Z=z;
+      }`
+      : `
+      attribute vec3 pos,normal,tint;
+      uniform mat4 root,part;
+      uniform vec3 eye,side,up,forward,base;
+      uniform vec2 lens;
+      varying vec3 N,C;
+      varying float Z;
+      void main(){
+        mat4 m=root*part;
+        vec3 q=(m*vec4(pos,1.)).xyz-eye;
+        float z=dot(q,forward);
+        gl_Position=vec4(dot(q,side)*lens.x,dot(q,up)*lens.y,1.00004667*z-.07000163,z);
+        mat3 a=mat3(m);
+        N=normalize(mat3(cross(a[1],a[2]),cross(a[2],a[0]),cross(a[0],a[1]))*normal);
+        C=base*tint;
+        Z=z;
+      }`,
+    shadowFBO
+      ? `#version 300 es
+      precision highp float;
+      uniform vec3 sun,haze;
+      uniform float ambient,farFog;
+      uniform highp sampler2D shadowMap;
+      in vec3 N,C,LND;
+      in float Z;
+      out vec4 fragColor;
+      float pcf(vec3 p,vec3 n,vec3 l){
+        if(p.z<0.||p.z>1.||p.x<0.002||p.x>0.998||p.y<0.002||p.y>0.998)return 0.;
+        float bias=max(0.003*(1.-dot(n,l)),0.001);
+        float sh=0.,tx=1./${SHADOW_SIZE}.;
+        for(int x=-1;x<=1;x++)for(int y=-1;y<=1;y++){
+          sh+=(p.z-bias>texture(shadowMap,p.xy+vec2(x,y)*tx).r)?1.:0.;
+        }
+        return (sh/9.)*0.42;
+      }
+      void main(){
+        vec3 n=normalize(N),l=normalize(sun);
+        float d=max(0.,dot(n,l));
+        float sh=pcf(LND,n,l);
+        vec3 c=C*(ambient+(1.1-ambient)*d*(1.-sh));
+        float f=farFog>0.?smoothstep(0.32*farFog,farFog,Z):0.;
+        fragColor=vec4(mix(c,haze,f),1.);
+      }`
+      : `
+      precision mediump float;
+      uniform vec3 sun,haze;
+      uniform float ambient,farFog;
+      varying vec3 N,C;
+      varying float Z;
+      void main(){
+        float d=max(0.,dot(normalize(N),normalize(sun)));
+        vec3 c=C*(ambient+(1.1-ambient)*d);
+        float f=farFog>0.?smoothstep(0.32*farFog,farFog,Z):0.;
+        gl_FragColor=vec4(mix(c,haze,f),1.);
+      }`
   );
-  shader(
-    gl.FRAGMENT_SHADER,
-    `
-    precision mediump float;
-    uniform vec3 sun,haze;
-    uniform float ambient,farFog;
-    varying vec3 N,C;
-    varying float Z;
-    void main(){
-      float d=max(0.,dot(normalize(N),normalize(sun)));
-      vec3 c=C*(ambient+(1.1-ambient)*d);
-      float f=farFog>0.?smoothstep(0.32*farFog,farFog,Z):0.;
-      gl_FragColor=vec4(mix(c,haze,f),1.);
-    }`
-  );
-  gl.linkProgram(program);
-  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw Error(gl.getProgramInfoLog(program));
   gl.useProgram(program);
   gl.enable(gl.DEPTH_TEST);
   gl.depthFunc(gl.LEQUAL);
   const loc = {},
+    shLoc = shadowProg ? {} : null,
     shapes = new Map(),
     actors = new Map();
   for (const k of [
@@ -68,8 +183,18 @@ function scene3D(canvas, decode) {
     "haze",
     "farFog",
     "base",
+    "lEye",
+    "lSide",
+    "lUp",
+    "lFwd",
+    "lSpan",
+    "shadowMap",
   ])
     loc[k] = gl.getUniformLocation(program, k);
+  if (shLoc) {
+    for (const k of ["root", "part", "lEye", "lSide", "lUp", "lFwd", "lSpan"])
+      shLoc[k] = gl.getUniformLocation(shadowProg, k);
+  }
   for (const k of ["pos", "normal", "tint"]) {
     loc[k] = gl.getAttribLocation(program, k);
     gl.enableVertexAttribArray(loc[k]);
@@ -119,10 +244,18 @@ function scene3D(canvas, decode) {
     gl.bufferData(type, items, gl.STATIC_DRAW);
     return b;
   }
-  function primitive(ball) {
+  function uploadPrimitive(a, idx) {
+    return {
+      v: buffer(gl.ARRAY_BUFFER, new Float32Array(a)),
+      i: buffer(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(idx)),
+      count: idx.length,
+      type: gl.UNSIGNED_SHORT,
+    };
+  }
+  function primitive(kind) {
     const a = [],
       idx = [];
-    if (ball) {
+    if (kind === "sphere") {
       for (let j = 0; j <= 10; j++)
         for (let i = 0; i <= 16; i++) {
           const u = (i * Math.PI) / 8,
@@ -132,6 +265,96 @@ function scene3D(canvas, decode) {
           const k = j * 17 + i;
           if (j < 10 && i < 16) idx.push(k, k + 1, k + 17, k + 17, k + 1, k + 18);
         }
+    } else if (kind === "cylinder") {
+      const seg = 20;
+      for (let i = 0; i <= seg; i++) {
+        const ang = (i * Math.PI * 2) / seg,
+          c = Math.cos(ang),
+          s = Math.sin(ang);
+        a.push(c * 0.5, 0.5, s * 0.5, c, 0, s, c * 0.5, -0.5, s * 0.5, c, 0, s);
+      }
+      for (let i = 0; i < seg; i++) {
+        const k = i * 2;
+        idx.push(k, k + 2, k + 1, k + 1, k + 2, k + 3);
+      }
+      for (const [y, ny] of [
+        [0.5, 1],
+        [-0.5, -1],
+      ]) {
+        const center = a.length / 6;
+        a.push(0, y, 0, 0, ny, 0);
+        for (let i = 0; i <= seg; i++) {
+          const ang = (i * Math.PI * 2) / seg;
+          a.push(Math.cos(ang) * 0.5, y, Math.sin(ang) * 0.5, 0, ny, 0);
+        }
+        for (let i = 0; i < seg; i++)
+          idx.push(
+            center,
+            ny > 0 ? center + 2 + i : center + 1 + i,
+            ny > 0 ? center + 1 + i : center + 2 + i
+          );
+      }
+    } else if (kind === "cone") {
+      const seg = 18,
+        slope = 1 / Math.sqrt(1.25);
+      for (let i = 0; i <= seg; i++) {
+        const ang = (i * Math.PI * 2) / seg,
+          c = Math.cos(ang),
+          s = Math.sin(ang);
+        const nx = c * slope,
+          ny = 0.5 * slope,
+          nz = s * slope;
+        a.push(0, 0.5, 0, nx, ny, nz, c * 0.5, -0.5, s * 0.5, nx, ny, nz);
+      }
+      for (let i = 0; i < seg; i++) {
+        const k = i * 2;
+        idx.push(k, k + 3, k + 1);
+      }
+      const center = a.length / 6;
+      a.push(0, -0.5, 0, 0, -1, 0);
+      for (let i = 0; i <= seg; i++) {
+        const ang = (i * Math.PI * 2) / seg;
+        a.push(Math.cos(ang) * 0.5, -0.5, Math.sin(ang) * 0.5, 0, -1, 0);
+      }
+      for (let i = 0; i < seg; i++) idx.push(center, center + 1 + i, center + 2 + i);
+    } else if (kind === "ring3d") {
+      const seg = 28,
+        inner = 0.78;
+      for (const [y, ny] of [
+        [0.5, 1],
+        [-0.5, -1],
+      ]) {
+        const base = a.length / 6;
+        for (let i = 0; i <= seg; i++) {
+          const ang = (i * Math.PI * 2) / seg,
+            c = Math.cos(ang),
+            s = Math.sin(ang);
+          a.push(c, y, s, 0, ny, 0, c * inner, y, s * inner, 0, ny, 0);
+        }
+        for (let i = 0; i < seg; i++) {
+          const k = base + i * 2;
+          if (ny < 0) idx.push(k, k + 2, k + 1, k + 1, k + 2, k + 3);
+          else idx.push(k, k + 1, k + 2, k + 1, k + 3, k + 2);
+        }
+      }
+      // Match the native ring's outer and inner walls, including face orientation.
+      for (const [radius, sign] of [
+        [1, 1],
+        [inner, -1],
+      ]) {
+        const base = a.length / 6;
+        for (let i = 0; i <= seg; i++) {
+          const ang = (i * Math.PI * 2) / seg,
+            c = Math.cos(ang),
+            s = Math.sin(ang);
+          for (const y of [0.5, -0.5]) a.push(c * radius, y, s * radius, c * sign, 0, s * sign);
+        }
+        for (let i = 0; i < seg; i++) {
+          const k = base + i * 2;
+          if (sign > 0) idx.push(k, k + 2, k + 1, k + 1, k + 2, k + 3);
+          else idx.push(k, k + 1, k + 2, k + 1, k + 3, k + 2);
+        }
+      }
     } else {
       for (let axis = 0; axis < 3; axis++)
         for (const sign of [-1, 1]) {
@@ -144,24 +367,22 @@ function scene3D(canvas, decode) {
             p[(axis + 2) % 3] = i & 2 ? 1 : -1;
             a.push(...p.map((x) => x * 0.5), ...normal);
           }
-          idx.push(k, k + 1, k + 2, k + 2, k + 1, k + 3);
+          idx.push(k, k + 2, k + 1, k + 1, k + 2, k + 3);
         }
     }
-    return {
-      v: buffer(gl.ARRAY_BUFFER, new Float32Array(a)),
-      i: buffer(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(idx)),
-      count: idx.length,
-      type: gl.UNSIGNED_SHORT,
-    };
+    return uploadPrimitive(a, idx);
   }
-  const cube = primitive(false),
-    ball = primitive(true);
+  const cube = primitive("box"),
+    ball = primitive("sphere"),
+    cyl = primitive("cylinder"),
+    cone = primitive("cone"),
+    ring = primitive("ring3d");
   function mesh(id) {
     if (!shapes.has(id)) {
       const bytes = decode(data.shapes[id]),
         n = new DataView(bytes).getUint32(0, true),
         size = n > 65535 ? 4 : 2;
-      if (size === 4 && !gl.getExtension("OES_element_index_uint")) throw Error("请精简模型网格");
+      if (size === 4 && !isGL2 && !gl.getExtension("OES_element_index_uint")) throw Error("请精简模型网格");
       const start = 4 + n * 20;
       shapes.set(id, {
         v: buffer(gl.ARRAY_BUFFER, new Uint8Array(bytes, 4, 20 * n)),
@@ -173,14 +394,16 @@ function scene3D(canvas, decode) {
     }
     return shapes.get(id);
   }
-  let active;
-  function draw(shape, part, tone) {
-    if (active !== shape) {
-      active = shape;
-      gl.bindBuffer(gl.ARRAY_BUFFER, shape.v);
-      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, shape.i);
-      const stride = shape.packed ? 20 : 24;
-      gl.vertexAttribPointer(loc.pos, 3, gl.FLOAT, false, stride, 0);
+  let active,
+    depthPass = false;
+  function bindShape(shape) {
+    if (active === shape) return;
+    active = shape;
+    gl.bindBuffer(gl.ARRAY_BUFFER, shape.v);
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, shape.i);
+    const stride = shape.packed ? 20 : 24;
+    gl.vertexAttribPointer(loc.pos, 3, gl.FLOAT, false, stride, 0);
+    if (!depthPass) {
       gl.vertexAttribPointer(loc.normal, 3, shape.packed ? gl.BYTE : gl.FLOAT, !!shape.packed, stride, 12);
       if (shape.packed) {
         gl.enableVertexAttribArray(loc.tint);
@@ -190,28 +413,41 @@ function scene3D(canvas, decode) {
         gl.vertexAttrib3f(loc.tint, 1, 1, 1);
       }
     }
-    gl.uniformMatrix4fv(loc.part, false, part);
-    gl.uniform3fv(loc.base, rgb(tone));
+  }
+  function draw(shape, part, tone) {
+    bindShape(shape);
+    if (depthPass) {
+      gl.uniformMatrix4fv(shLoc.part, false, part);
+    } else {
+      gl.uniformMatrix4fv(loc.part, false, part);
+      gl.uniform3fv(loc.base, rgb(tone));
+    }
     gl.drawElements(gl.TRIANGLES, shape.count, shape.type, 0);
   }
-  function actor(c, dt) {
+  function setRoot(m) {
+    gl.uniformMatrix4fv(depthPass ? shLoc.root : loc.root, false, m);
+  }
+  function actorPose(c, dt, advance) {
     const [, id, x, y, z, yaw, height, run, weapon, fire, tone] = c;
     const size = Math.max(0.25, Math.min(8, height)) / 1.82;
-    const a = actors.get(id) || { x, z, phase: 0 };
-    const dx = x - a.x,
-      dz = z - a.z;
-    const speed = Math.min(
-      12,
-      Math.hypot(dx / dt - run * Math.sin(yaw), dz / dt - run * Math.cos(yaw)) / size
-    );
-    a.phase = (a.phase + dt * Math.min(3.1, 0.78 + speed * 0.25) * Math.min(1, speed / 1.25)) % 1;
-    a.x = x;
-    a.z = z;
-    actors.set(id, a);
+    const a = actors.get(id) || { x, z, phase: 0, speed: 0, lean: 0 };
+    if (advance) {
+      const dx = x - a.x,
+        dz = z - a.z;
+      const speed = Math.min(
+        12,
+        Math.hypot(dx / dt - run * Math.sin(yaw), dz / dt - run * Math.cos(yaw)) / size
+      );
+      a.phase = (a.phase + dt * Math.min(3.1, 0.78 + speed * 0.25) * Math.min(1, speed / 1.25)) % 1;
+      a.speed = speed;
+      a.lean = Math.max(-0.2, Math.min(0.2, (-dx / dt) * 0.025));
+      a.x = x;
+      a.z = z;
+      actors.set(id, a);
+    }
     const rig = data.rigs[weapon === "rifle" ? 1 : 0],
-      pose = rig.poses[speed > 0.16 ? 1 + Math.floor(16 * a.phase) : 0];
-    const lean = Math.max(-0.2, Math.min(0.2, (-dx / dt) * 0.025));
-    gl.uniformMatrix4fv(loc.root, false, matrix(x, y, z, size, size, size, yaw, 0, lean));
+      pose = rig.poses[a.speed > 0.16 ? 1 + Math.floor(16 * a.phase) : 0];
+    setRoot(matrix(x, y, z, size, size, size, yaw, 0, a.lean));
     for (let i = 0; i < pose.length; i++) {
       const [round, color] = rig.parts[i],
         m = pose[i].map((v) => v / 10000);
@@ -221,45 +457,95 @@ function scene3D(canvas, decode) {
         color[0] === 0 && color[1] === 1 && color[2] === 0 ? tone : color
       );
     }
-    if (weapon === "rifle" && fire) draw(ball, matrix(0.148, 1.38, -1.39, 0.07, 0.065, 0.17), "#ffbc37");
+    if (!depthPass && weapon === "rifle" && fire)
+      draw(ball, matrix(0.148, 1.38, -1.39, 0.07, 0.065, 0.17), "#ffbc37");
+  }
+  function emitGeometry(commands, dt, advance) {
+    const live = new Set();
+    setRoot(identity);
+    for (const c of commands) {
+      const k = c[0];
+      if (k === "box") draw(cube, matrix(...c.slice(1, 7), ...c.slice(8)), c[7]);
+      else if (k === "sphere" && c[4] > 0) draw(ball, matrix(c[1], c[2], c[3], c[4], c[4], c[4]), c[5]);
+      else if (k === "cylinder" && c[4] > 0 && c[5] > 0)
+        draw(cyl, matrix(c[1], c[2], c[3], c[4] * 2, c[5], c[4] * 2, c[7], c[8], c[9]), c[6]);
+      else if (k === "cone" && c[4] > 0 && c[5] > 0)
+        draw(cone, matrix(c[1], c[2], c[3], c[4] * 2, c[5], c[4] * 2, c[7], c[8], c[9]), c[6]);
+      else if (k === "ring3d" && c[4] > 0 && c[5] > 0)
+        draw(ring, matrix(c[1], c[2], c[3], c[4], c[5], c[4], c[7], c[8], c[9]), c[6]);
+      else if (k === "actor") {
+        live.add(c[1]);
+        actorPose(c, dt, advance);
+        setRoot(identity);
+      } else if (k === "model") {
+        const model = data.files[data.roles[c[1]]];
+        if (!model || !model.mesh) continue;
+        const sc = c[5] / model.scale;
+        setRoot(matrix(c[2], c[3], c[4], sc, sc, sc, c[6], c[7], c[8]));
+        for (const p of model.mesh.parts) draw(mesh(p[0]), p[1], p[3]);
+        setRoot(identity);
+      }
+    }
+    if (advance) for (const id of actors.keys()) if (!live.has(id)) actors.delete(id);
   }
   return function paint(commands, camera, dt) {
     const [, x, y, z, tx, ty, tz, fov] = camera;
     const forward = unit([tx - x, ty - y, tz - z]),
       side = cross(forward, Math.abs(forward[1]) > 0.999 ? [0, 0, -1] : [0, 1, 0]);
     const lens = 1 / Math.tan((Math.max(18, Math.min(110, fov)) * Math.PI) / 360);
+    const light = commands.find((c) => c[0] === "light") || ["light", -0.5, 0.9, 0.4, 0.44, "#8898b3", 0];
+    const sunDir = unit(light.slice(1, 4));
+    const useShadow = !!(isGL2 && shadowFBO && shadowProg);
+    const lFwd = [-sunDir[0], -sunDir[1], -sunDir[2]];
+    const lSide = cross(lFwd, Math.abs(lFwd[1]) > 0.999 ? [0, 0, -1] : [0, 1, 0]);
+    const lUp = cross(lSide, lFwd);
+    const lEye = [tx + sunDir[0] * 48, ty + sunDir[1] * 48, tz + sunDir[2] * 48];
+    const lSpan = Math.max(12, Math.min(34, Math.hypot(tx - x, ty - y, tz - z) * 0.95));
+
+    if (useShadow) {
+      depthPass = true;
+      active = null;
+      gl.bindFramebuffer(gl.FRAMEBUFFER, shadowFBO);
+      gl.viewport(0, 0, SHADOW_SIZE, SHADOW_SIZE);
+      gl.clear(gl.DEPTH_BUFFER_BIT);
+      gl.useProgram(shadowProg);
+      gl.disableVertexAttribArray(loc.normal);
+      gl.disableVertexAttribArray(loc.tint);
+      gl.uniform3fv(shLoc.lEye, lEye);
+      gl.uniform3fv(shLoc.lSide, lSide);
+      gl.uniform3fv(shLoc.lUp, lUp);
+      gl.uniform3fv(shLoc.lFwd, lFwd);
+      gl.uniform1f(shLoc.lSpan, lSpan);
+      emitGeometry(commands, dt, true);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.enableVertexAttribArray(loc.normal);
+      depthPass = false;
+    }
+
+    active = null;
     gl.viewport(0, 0, canvas.width, canvas.height);
     gl.clearColor(0, 0, 0, 0);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    gl.useProgram(program);
     gl.uniform3f(loc.eye, x, y, z);
     gl.uniform3fv(loc.forward, forward);
     gl.uniform3fv(loc.side, side);
     gl.uniform3fv(loc.up, cross(side, forward));
     gl.uniform2f(loc.lens, (lens * canvas.height) / canvas.width, lens);
-    const light = commands.find((c) => c[0] === "light") || ["light", -0.5, 0.9, 0.4, 0.44, "#8898b3", 0];
-    gl.uniform3fv(loc.sun, light.slice(1, 4));
+    gl.uniform3fv(loc.sun, sunDir);
     gl.uniform1f(loc.ambient, light[4]);
     gl.uniform3fv(loc.haze, rgb(light[5]));
     gl.uniform1f(loc.farFog, light[6]);
-    const live = new Set();
-    gl.uniformMatrix4fv(loc.root, false, identity);
-    for (const c of commands) {
-      if (c[0] === "box") draw(cube, matrix(...c.slice(1, 7), ...c.slice(8)), c[7]);
-      if (c[0] === "sphere") draw(ball, matrix(c[1], c[2], c[3], c[4], c[4], c[4]), c[5]);
-      if (c[0] === "actor") {
-        live.add(c[1]);
-        actor(c, dt);
-        gl.uniformMatrix4fv(loc.root, false, identity);
-      }
-      if (c[0] === "model") {
-        const model = data.files[data.roles[c[1]]];
-        if (!model || !model.mesh) continue;
-        const k = c[5] / model.scale;
-        gl.uniformMatrix4fv(loc.root, false, matrix(c[2], c[3], c[4], k, k, k, c[6], c[7], c[8]));
-        for (const p of model.mesh.parts) draw(mesh(p[0]), p[1], p[3]);
-        gl.uniformMatrix4fv(loc.root, false, identity);
-      }
+    if (useShadow) {
+      gl.uniform3fv(loc.lEye, lEye);
+      gl.uniform3fv(loc.lSide, lSide);
+      gl.uniform3fv(loc.lUp, lUp);
+      gl.uniform3fv(loc.lFwd, lFwd);
+      gl.uniform1f(loc.lSpan, lSpan);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, shadowTex);
+      gl.uniform1i(loc.shadowMap, 0);
     }
-    for (const id of actors.keys()) if (!live.has(id)) actors.delete(id);
+    emitGeometry(commands, dt, !useShadow);
   };
 }

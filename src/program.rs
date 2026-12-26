@@ -63,10 +63,12 @@ impl Program {
                 &run.motion.objects,
             )?;
         }
-        let objects = run
-            .commands
-            .iter()
-            .any(|c| matches!(c[0].as_str(), Some("box" | "sphere" | "model" | "actor")));
+        let objects = run.commands.iter().any(|c| {
+            matches!(
+                c[0].as_str(),
+                Some("box" | "sphere" | "cylinder" | "cone" | "ring3d" | "model" | "actor")
+            )
+        });
         ensure!(
             camera == objects,
             crate::i18n::tr(
@@ -192,8 +194,11 @@ impl Machine {
                 bail!(crate::i18n::tr("绘制指令无效", "Invalid draw command"))
             };
             let valid = match kind {
-                "camera" | "box" | "sphere" | "model" | "light" | "actor" => true,
-                "rect" | "line" | "sprite" => c[1].is_number() || kind == "sprite" && c[1].is_string(),
+                "camera" | "box" | "sphere" | "cylinder" | "cone" | "ring3d" | "model" | "light"
+                | "actor" => true,
+                "rect" | "strokeRect" | "line" | "sprite" => {
+                    c[1].is_number() || kind == "sprite" && c[1].is_string()
+                }
                 "circle" | "ring" | "poly" | "text" | "gradient" | "glow" => true,
                 _ => false,
             };
@@ -272,6 +277,65 @@ mod tests {
         assert_eq!(machine.end, Some((true, "done".into())));
         Ok(())
     }
+    #[test]
+    fn extended_3d_primitives_stroke_rect_and_unproject() -> Result<()> {
+        let spec = Program {
+            portrait: false,
+            goal: "3D primitives".into(),
+            controls: "Mouse".into(),
+            systems: vec!["3D diorama".into()],
+            code: r##"
+            function frame(dt,i,g){
+                g.camera(0,12,12,0,0,0,48);
+                g.light(-0.5,0.9,0.4,0.45,"#182032",60);
+                g.cylinder(0,0.5,0,1.2,1.0,"#3ad480",0,0,0);
+                g.cone(2,0.8,0,0.7,1.4,"#28804a",0,0,0);
+                g.ring3d(-2,0.1,0,1.5,0.08,"#ffd026",0,0,0);
+                const hit = g.unprojectY(640,360,0);
+                g.strokeRect(10,10,120,40,"#00c6ff",8,2);
+                g.text(hit.x.toFixed(1)+","+hit.z.toFixed(1),20,30,16,"#ffffff","left");
+            }"##
+            .into(),
+        };
+        assert_eq!(spec.dimension()?, "3D");
+        spec.probe()?;
+        let machine = Machine::new(&spec, &Default::default())?;
+        let scene = crate::space::build(&machine.commands, &BTreeMap::new(), 16. / 9., &[])?;
+        assert_eq!(scene.objects.len(), 3);
+        assert_eq!(machine.commands.last().unwrap()[0], "text");
+        assert_eq!(machine.commands.last().unwrap()[1], "0.0,0.0");
+        Ok(())
+    }
+    #[test]
+    fn ground_pick_round_trip_and_misses() -> Result<()> {
+        for portrait in [true, false] {
+            let spec = Program {
+                portrait,
+                goal: "Pick".into(),
+                controls: "Pointer".into(),
+                systems: vec!["3D".into()],
+                code: r##"
+                function frame(dt,i,g){
+                    if(g.unprojectY(50,60)!==null)throw Error("no camera");
+                    g.camera(4,7,10,0,1,0,60);
+                    const p=g.project(-1,2,3),hit=g.unprojectY(p.x,p.y,2);
+                    if(!hit || Math.abs(hit.x+1)>1e-6 || Math.abs(hit.z-3)>1e-6)throw Error("bad hit");
+                    if(g.unprojectY(p.x,p.y,10)!==null)throw Error("behind camera");
+                    g.camera(0,1,1,0,1,0);
+                    if(g.unprojectY(g.width/2,g.height/2)!==null)throw Error("parallel");
+                    g.strokeRect(0,0,24,16,"#ffffff");
+                }"##
+                .into(),
+            };
+            let run = Machine::new(&spec, &Default::default())?;
+            assert_eq!(
+                run.commands.last().unwrap(),
+                &serde_json::json!(["strokeRect", 0, 0, 24, 16, "#ffffff", 0, 2])
+            );
+        }
+        Ok(())
+    }
+
     #[test]
     fn script_budget_and_host_boundary() {
         for src in [

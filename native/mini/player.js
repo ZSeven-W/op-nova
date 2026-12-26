@@ -141,6 +141,15 @@ if (host) {
   };
   canvas.onpointercancel = clear;
 }
+function roundPath(x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+}
 function rect(x, y, w, h, fill, r = 0) {
   if (!(w > 0 && h > 0)) return;
   ctx.fillStyle = fill;
@@ -149,14 +158,20 @@ function rect(x, y, w, h, fill, r = 0) {
     ctx.fillRect(x, y, w, h);
     return;
   }
-  ctx.beginPath();
-  ctx.moveTo(x + r, y);
-  ctx.arcTo(x + w, y, x + w, y + h, r);
-  ctx.arcTo(x + w, y + h, x, y + h, r);
-  ctx.arcTo(x, y + h, x, y, r);
-  ctx.arcTo(x, y, x + w, y, r);
-  ctx.closePath();
+  roundPath(x, y, w, h, r);
   ctx.fill();
+}
+function strokeRect(x, y, w, h, color, r = 0, width = 2) {
+  if (!(w > 0 && h > 0)) return;
+  ctx.strokeStyle = color;
+  ctx.lineWidth = Math.max(0.3, Math.min(128, width));
+  r = Math.min(r || 0, w / 2, h / 2);
+  if (r <= 0) {
+    ctx.strokeRect(x, y, w, h);
+    return;
+  }
+  roundPath(x, y, w, h, r);
+  ctx.stroke();
 }
 function text(value, x, y, size, color, align) {
   ctx.font = "600 " + size + "px sans-serif";
@@ -193,6 +208,9 @@ function paint(commands, dt) {
     switch (kind) {
       case "rect":
         rect(x, y, w, h, color, r);
+        break;
+      case "strokeRect":
+        strokeRect(x, y, w, h, color, r, c[7]);
         break;
       case "gradient": {
         const a = (c[7] * Math.PI) / 180,
