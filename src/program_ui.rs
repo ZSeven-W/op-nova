@@ -115,6 +115,14 @@ impl Element for Canvas {
                         color(&v[5]),
                     );
                 }
+                "strokeRect" if n(3) > 0. && n(4) > 0. => {
+                    p.stroke_round_rect(
+                        Rect { origin: pos(1), size: P::new(n(3), n(4)) },
+                        n(6).clamp(0., n(3).min(n(4)) * 0.5),
+                        color(&v[5]),
+                        width(7),
+                    );
+                }
                 "line" => p.stroke_line(pos(1), pos(3), color(&v[5]), width(6)),
                 "circle" | "ring" if n(3) > 0. => {
                     let radius = n(3);

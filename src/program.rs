@@ -57,10 +57,12 @@ impl Program {
                 &run.motion.objects,
             )?;
         }
-        let objects = run
-            .commands
-            .iter()
-            .any(|c| matches!(c[0].as_str(), Some("box" | "sphere" | "model" | "actor")));
+        let objects = run.commands.iter().any(|c| {
+            matches!(
+                c[0].as_str(),
+                Some("box" | "sphere" | "cylinder" | "cone" | "ring3d" | "model" | "actor")
+            )
+        });
         ensure!(camera == objects, "3D 场景的首帧需要同时设置相机和几何体");
         Ok(if camera { "3D" } else { "2D" })
     }
@@ -171,8 +173,11 @@ impl Machine {
         for c in &commands {
             let Some(kind) = c.get(0).and_then(Value::as_str) else { bail!("绘制指令无效") };
             let valid = match kind {
-                "camera" | "box" | "sphere" | "model" | "light" | "actor" => true,
-                "rect" | "line" | "sprite" => c[1].is_number() || kind == "sprite" && c[1].is_string(),
+                "camera" | "box" | "sphere" | "cylinder" | "cone" | "ring3d" | "model" | "light"
+                | "actor" => true,
+                "rect" | "strokeRect" | "line" | "sprite" => {
+                    c[1].is_number() || kind == "sprite" && c[1].is_string()
+                }
                 "circle" | "ring" | "poly" | "text" | "gradient" | "glow" => true,
                 _ => false,
             };
@@ -246,6 +251,35 @@ mod tests {
         machine.input.key("space", true);
         machine.step(0.01)?;
         assert_eq!(machine.end, Some((true, "done".into())));
+        Ok(())
+    }
+    #[test]
+    fn extended_3d_primitives_stroke_rect_and_unproject() -> Result<()> {
+        let spec = Program {
+            portrait: false,
+            goal: "3D primitives".into(),
+            controls: "Mouse".into(),
+            systems: vec!["3D diorama".into()],
+            code: r##"
+            function frame(dt,i,g){
+                g.camera(0,12,12,0,0,0,48);
+                g.light(-0.5,0.9,0.4,0.45,"#182032",60);
+                g.cylinder(0,0.5,0,1.2,1.0,"#3ad480",0,0,0);
+                g.cone(2,0.8,0,0.7,1.4,"#28804a",0,0,0);
+                g.ring3d(-2,0.1,0,1.5,0.08,"#ffd026",0,0,0);
+                const hit = g.unprojectY(640,360,0);
+                g.strokeRect(10,10,120,40,"#00c6ff",8,2);
+                g.text(hit.x.toFixed(1)+","+hit.z.toFixed(1),20,30,16,"#ffffff","left");
+            }"##
+            .into(),
+        };
+        assert_eq!(spec.dimension()?, "3D");
+        spec.probe()?;
+        let machine = Machine::new(&spec, &Default::default())?;
+        let scene = crate::space::build(&machine.commands, &BTreeMap::new(), 16. / 9., &[])?;
+        assert_eq!(scene.objects.len(), 3);
+        assert_eq!(machine.commands.last().unwrap()[0], "text");
+        assert_eq!(machine.commands.last().unwrap()[1], "0.0,0.0");
         Ok(())
     }
     #[test]

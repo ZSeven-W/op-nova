@@ -35,6 +35,110 @@ pub(crate) fn primitive(ball: bool) -> Mesh3d {
         })
         .clone()
 }
+fn cylinder_mesh() -> Mesh3d {
+    static CYL: OnceLock<Mesh3d> = OnceLock::new();
+    CYL.get_or_init(|| {
+        const SEG: u32 = 20;
+        let mut pos = vec![];
+        let mut norm = vec![];
+        let mut idx = vec![];
+        for i in 0..=SEG {
+            let (s, c) = (std::f32::consts::TAU * i as f32 / SEG as f32).sin_cos();
+            pos.push([c * 0.5, 0.5, s * 0.5]);
+            norm.push([c, 0., s]);
+            pos.push([c * 0.5, -0.5, s * 0.5]);
+            norm.push([c, 0., s]);
+        }
+        for i in 0..SEG {
+            let a = i * 2;
+            idx.extend([a, a + 1, a + 2, a + 2, a + 1, a + 3]);
+        }
+        for (y, ny) in [(0.5_f32, 1.0_f32), (-0.5_f32, -1.0_f32)] {
+            let center = pos.len() as u32;
+            pos.push([0., y, 0.]);
+            norm.push([0., ny, 0.]);
+            for i in 0..=SEG {
+                let (s, c) = (std::f32::consts::TAU * i as f32 / SEG as f32).sin_cos();
+                pos.push([c * 0.5, y, s * 0.5]);
+                norm.push([0., ny, 0.]);
+            }
+            for i in 0..SEG {
+                if ny > 0. {
+                    idx.extend([center, center + 1 + i + 1, center + 1 + i]);
+                } else {
+                    idx.extend([center, center + 1 + i, center + 1 + i + 1]);
+                }
+            }
+        }
+        Mesh3d::new(pos, idx).unwrap().with_normals(norm).unwrap()
+    })
+    .clone()
+}
+fn cone_mesh() -> Mesh3d {
+    static CONE: OnceLock<Mesh3d> = OnceLock::new();
+    CONE.get_or_init(|| {
+        const SEG: u32 = 18;
+        let mut pos = vec![];
+        let mut norm = vec![];
+        let mut idx = vec![];
+        let slope = 1.0_f32 / (1.0_f32 + 0.25_f32).sqrt();
+        for i in 0..=SEG {
+            let (s, c) = (std::f32::consts::TAU * i as f32 / SEG as f32).sin_cos();
+            let n = [c * slope, 0.5 * slope, s * slope];
+            pos.push([0., 0.5, 0.]);
+            norm.push(n);
+            pos.push([c * 0.5, -0.5, s * 0.5]);
+            norm.push(n);
+        }
+        for i in 0..SEG {
+            let a = i * 2;
+            idx.extend([a, a + 1, a + 3]);
+        }
+        let center = pos.len() as u32;
+        pos.push([0., -0.5, 0.]);
+        norm.push([0., -1., 0.]);
+        for i in 0..=SEG {
+            let (s, c) = (std::f32::consts::TAU * i as f32 / SEG as f32).sin_cos();
+            pos.push([c * 0.5, -0.5, s * 0.5]);
+            norm.push([0., -1., 0.]);
+        }
+        for i in 0..SEG {
+            idx.extend([center, center + 1 + i, center + 1 + i + 1]);
+        }
+        Mesh3d::new(pos, idx).unwrap().with_normals(norm).unwrap()
+    })
+    .clone()
+}
+fn ring3d_mesh() -> Mesh3d {
+    static RING: OnceLock<Mesh3d> = OnceLock::new();
+    RING.get_or_init(|| {
+        const SEG: u32 = 28;
+        const INNER: f32 = 0.78;
+        let mut pos = vec![];
+        let mut norm = vec![];
+        let mut idx = vec![];
+        for (y, ny) in [(0.5_f32, 1.0_f32), (-0.5_f32, -1.0_f32)] {
+            let base = pos.len() as u32;
+            for i in 0..=SEG {
+                let (s, c) = (std::f32::consts::TAU * i as f32 / SEG as f32).sin_cos();
+                pos.push([c, y, s]);
+                norm.push([0., ny, 0.]);
+                pos.push([c * INNER, y, s * INNER]);
+                norm.push([0., ny, 0.]);
+            }
+            for i in 0..SEG {
+                let a = base + i * 2;
+                if ny > 0. {
+                    idx.extend([a, a + 2, a + 1, a + 1, a + 2, a + 3]);
+                } else {
+                    idx.extend([a, a + 1, a + 2, a + 1, a + 3, a + 2]);
+                }
+            }
+        }
+        Mesh3d::new(pos, idx).unwrap().with_normals(norm).unwrap()
+    })
+    .clone()
+}
 pub fn build(
     commands: &[Value],
     assets: &BTreeMap<String, Media>,
@@ -87,6 +191,33 @@ pub fn build(
                     transform,
                     color(&v[if ball { 5 } else { 7 }]),
                 ));
+            }
+            Some("cylinder" | "cone" | "ring3d") => {
+                let r = number(&v[4]);
+                let h = number(&v[5]);
+                let is_ring = v[0] == "ring3d";
+                let scale = if is_ring { Vec3::new(r, h, r) } else { Vec3::new(r * 2., h, r * 2.) };
+                if scale.min_element() <= 0. {
+                    continue;
+                }
+                let rot = Quat::from_euler(EulerRot::YXZ, number(&v[7]), number(&v[8]), number(&v[9]));
+                let transform = Mat4::from_scale_rotation_translation(scale, rot, vec3(v, 1));
+                let mesh = match v[0].as_str() {
+                    Some("cylinder") => cylinder_mesh(),
+                    Some("cone") => cone_mesh(),
+                    _ => ring3d_mesh(),
+                };
+                triangles += mesh.indices().len() / 3;
+                scene.objects.push(Object3d::new(
+                    scene.objects.len() as u64,
+                    mesh,
+                    transform,
+                    color(&v[6]),
+                ));
+                ensure!(
+                    scene.objects.len() <= 4096 && triangles <= 3_000_000,
+                    "3D scene exceeds geometry budget"
+                );
             }
             Some("model") => {
                 let key = v[1].as_str().unwrap_or("");
