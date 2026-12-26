@@ -30,6 +30,7 @@ jobs:
           node --check native/wechat/play.js
           for script in native/mini/*.js native/mini/*.mjs; do node --check "$script"; done
           node scripts/verify-templates.cjs
+          python3 scripts/check-locales.py
           python3 -m compileall -q scripts
           for script in scripts/*.sh native/*.sh; do bash -n "$script"; done
   win32:

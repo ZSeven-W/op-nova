@@ -151,7 +151,7 @@ impl Nova {
                                 );
                                 s.lab.edit(&s.lib, |r| {
                                     let mut e = r.waves[wave].clone();
-                                    e.name = tr_format!("守卫 {}", "Guard {}", r.waves.len() + 1);
+                                    e.name = tr_format!("守卫 {0}", "Guard {0}", r.waves.len() + 1);
                                     r.waves.push(e)
                                 })?;
                                 s.lab.wave = s.lab.script.waves.len() - 1;
@@ -214,8 +214,8 @@ impl Nova {
             }))
             .child(txt(
                 tr_format!(
-                    "循环攻击   {}",
-                    "Pattern   {}",
+                    "循环攻击   {0}",
+                    "Pattern   {0}",
                     e.pattern.iter().map(|v| v.to_string()).collect::<Vec<_>>().join("  ›  ")
                 ),
                 12.,
@@ -309,7 +309,7 @@ impl Nova {
                     .justify_between()
                     .child(txt(tr("敌方下击", "Next hit"), 13., MUTED, 500))
                     .child(txt(
-                        tr_format!("{} 伤害", "{} damage", b.script.threat(b.state)),
+                        tr_format!("{0} 伤害", "{0} damage", b.script.threat(b.state)),
                         14.,
                         RED,
                         650,
@@ -318,8 +318,8 @@ impl Nova {
             .child(line(inner))
             .child(txt(
                 tr_format!(
-                    "在 {} 回合内击破 {} 波敌人",
-                    "{} turns to clear {} waves",
+                    "在 {0} 回合内击破 {1} 波敌人",
+                    "{0} turns to clear {1} waves",
                     b.script.turns,
                     b.script.waves.len()
                 ),
@@ -436,7 +436,7 @@ impl Nova {
                                     .plan
                                     .as_ref()
                                     .map(|p| short(&p.title, 20))
-                                    .unwrap_or_else(|| "我的对战".into());
+                                    .unwrap_or_else(|| crate::i18n::tr("我的对战", "My battle").into());
                                 let mut rules = crate::project::duel(&title);
                                 crate::project::fill_art(&s.lib, &mut rules)?;
                                 battle::save(&s.lib, DRAFT, &rules, Some(&s.lab.script))?;
@@ -455,7 +455,7 @@ impl Nova {
         let x = if focus { w * 0.07 } else { left + 36. };
         let width = if focus { w * 0.86 } else { w - left - right - 72. };
         let bottom = h - if focus { 24. } else { 142. };
-        let placeholder = r.title != "轨道防线";
+        let placeholder = r.title != tr("轨道防线", "Orbital Defense");
         let mut d = div()
             .size_full()
             .bg(c(0x11182c))
@@ -621,8 +621,8 @@ impl Nova {
             )
             .child(txt(
                 tr_format!(
-                    "第 {} / {} 波     ·     回合 {} / {}",
-                    "Wave {}/{}   ·   Turn {}/{}",
+                    "第 {0} / {1} 波     ·     回合 {2} / {3}",
+                    "Wave {0}/{1}   ·   Turn {2}/{3}",
                     t.wave + 1,
                     r.waves.len(),
                     t.turn.min(r.turns),
@@ -678,8 +678,8 @@ impl Nova {
             .child(hp_bar(x + width * 0.57, y + 56., width * 0.43, &enemy.name, t.enemy, enemy.hp, RED));
         let info = if finish == 0 {
             tr_format!(
-                "能量   {} / 5       敌方下击   {} 伤害",
-                "Energy   {} / 5       Next hit   {} damage",
+                "能量   {0} / 5       敌方下击   {1} 伤害",
+                "Energy   {0} / 5       Next hit   {1} damage",
                 t.energy,
                 r.threat(t)
             )
@@ -720,7 +720,7 @@ impl Nova {
                 .border_color(c(if ready { tint } else { LINE }))
                 .child(txt(label, 15., if ready { tint } else { MUTED }, 650))
                 .child(txt(
-                    tr_format!("{effects}  能量{:+}", "{effects}  EN{:+}", s.energy),
+                    tr_format!("{0}  能量{1}", "{0}  EN{1}", effects, format_args!("{:+}", s.energy)),
                     12.,
                     if ready { INK } else { MUTED },
                     500,
@@ -756,8 +756,8 @@ impl Nova {
                     ))
                     .child(txt(
                         tr_format!(
-                            "{} 回合    ·    剩余生命 {}",
-                            "Turn {}    ·    {} HP left",
+                            "{0} 回合    ·    剩余生命 {1}",
+                            "Turn {0}    ·    {1} HP left",
                             t.turn.min(r.turns),
                             t.hp
                         ),

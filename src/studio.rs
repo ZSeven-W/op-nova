@@ -641,8 +641,9 @@ impl Nova {
             dirty = true;
             if let Err(e) = result {
                 self.note(tr_format!(
-                    "{e} · 可重新刷新或手动输入模型 ID",
-                    "{e} · Refresh or enter a model ID"
+                    "{0} · 可重新刷新或手动输入模型 ID",
+                    "{0} · Refresh or enter a model ID",
+                    e
                 ));
             }
         }
@@ -721,7 +722,10 @@ impl Nova {
             } else if v.get("battle").is_some() {
                 self.mode(3)?;
                 self.lab.reset();
-                self.note("已生成战斗草稿 · F5 运行，确认后可应用脚本");
+                self.note(crate::i18n::tr(
+                    "已生成战斗草稿 · F5 运行，确认后可应用脚本",
+                    "Battle draft ready. Press F5 to play, then apply the script.",
+                ));
             } else if let Some(file) = v["review"].as_str() {
                 crate::platform::open(file)?;
                 self.note(if v["solved"] == true {
@@ -732,8 +736,8 @@ impl Nova {
             } else if let Some(path) = v["path"].as_str() {
                 crate::platform::reveal(path)?;
                 self.note(tr_format!(
-                    "打包完成 · {}",
-                    "Build complete · {}",
+                    "打包完成 · {0}",
+                    "Build complete · {0}",
                     v["target"].as_str().unwrap_or("")
                 ))
             } else if let Some(file) = v["file"].as_str() {

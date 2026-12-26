@@ -289,22 +289,27 @@ impl Element for CardArt {
 
 fn metric(id: usize, n: u32) -> String {
     match id {
-        0 => tr_format!("每轮弹数    {}   →   {}", "Shots per volley    {}   →   {}", 1 + 2 * n, 3 + 2 * n),
-        1 => tr_format!("环绕飞刃    {}   →   {}", "Blades    {}   →   {}", 2 * n, 2 + 2 * n),
+        0 => tr_format!(
+            "每轮弹数    {0}   →   {1}",
+            "Shots per volley    {0}   →   {1}",
+            1 + 2 * n,
+            3 + 2 * n
+        ),
+        1 => tr_format!("环绕飞刃    {0}   →   {1}", "Blades    {0}   →   {1}", 2 * n, 2 + 2 * n),
         2 => tr_format!(
-            "最大目标    {}   →   {}",
-            "Targets    {}   →   {}",
+            "最大目标    {0}   →   {1}",
+            "Targets    {0}   →   {1}",
             if n == 0 { 0 } else { 2 + n * 2 },
             4 + 2 * n
         ),
         3 => tr_format!(
-            "吸附半径    {}   →   {}",
-            "Pickup radius    {}   →   {}",
+            "吸附半径    {0}   →   {1}",
+            "Pickup radius    {0}   →   {1}",
             193 + 100 * n,
             293 + 100 * n
         ),
-        4 => tr_format!("单发伤害    {}   →   {}", "Damage    {}   →   {}", 11 + 4 * n, 15 + 4 * n),
-        _ => tr_format!("单次减伤    {}   →   {}", "Armor    {}   →   {}", 2 * n, 2 * n + 2),
+        4 => tr_format!("单发伤害    {0}   →   {1}", "Damage    {0}   →   {1}", 11 + 4 * n, 15 + 4 * n),
+        _ => tr_format!("单次减伤    {0}   →   {1}", "Armor    {0}   →   {1}", 2 * n, 2 * n + 2),
     }
 }
 fn strip(width: f32, ratio: f32, col: u32) -> Div {
@@ -420,7 +425,7 @@ impl Nova {
             d = d.child(pos(w - 217., 22., 201., 38.).child(toolbar));
         }
         d = d.child(pos(w - 222., 70., 193., 31.).justify_end().child(txt(
-            tr_format!("击破   {:03}", "Kills   {:03}", g.kills),
+            tr_format!("击破   {0}", "Kills   {0}", format_args!("{:03}", g.kills)),
             15.,
             INK,
             640,
@@ -509,7 +514,11 @@ impl Nova {
             for (i, title, value) in [
                 (0, tr("飞行速度", "Flight speed"), format!("{:.0}", g.cfg.speed)),
                 (1, tr("敌群密度", "Enemy density"), format!("{:.1} ×", g.cfg.density)),
-                (2, tr("首领出现", "Boss arrival"), tr_format!("{:.0} 秒", "{:.0} s", g.cfg.boss_after)),
+                (
+                    2,
+                    tr("首领出现", "Boss arrival"),
+                    tr_format!("{0} 秒", "{0} s", format_args!("{:.0}", g.cfg.boss_after)),
+                ),
             ] {
                 let mut line = row().w(378.).justify_between().child(txt(title, 15., INK, 580));
                 let mut opts = row();
@@ -573,7 +582,7 @@ impl Nova {
                         Ok(()) => {
                             tr("打包完成，已打开所在目录", "Build complete. Output folder opened.").into()
                         }
-                        Err(e) => tr_format!("打包失败 · {e}", "Build failed · {e}"),
+                        Err(e) => tr_format!("打包失败 · {0}", "Build failed · {0}", e),
                     };
                     g.flash = 3.;
                     g.editing = false;
@@ -593,9 +602,9 @@ impl Nova {
                     .child(txt(title, 30., if g.ended < 0 { RED } else { AQUA }, 750))
                     .child(txt(
                         tr_format!(
-                            "生存 {:.1} 秒   /   击破 {}   /   LV. {}",
-                            "{:.1} s survived   /   {} kills   /   LV. {}",
-                            g.now,
+                            "生存 {0} 秒   /   击破 {1}   /   LV. {2}",
+                            "{0} s survived   /   {1} kills   /   LV. {2}",
+                            format_args!("{:.1}", g.now),
                             g.kills,
                             g.level
                         ),

@@ -71,7 +71,14 @@ pub fn probe() -> Model3d {
     .into_iter()
     .enumerate()
     {
-        k.face(&tr_format!("镜头环 {:02}", "Lens ring {:02}", i + 1), Cylinder, z, d, h, c);
+        k.face(
+            &tr_format!("镜头环 {0}", "Lens ring {0}", format_args!("{:02}", i + 1)),
+            Cylinder,
+            z,
+            d,
+            h,
+            c,
+        );
     }
     k.p(tr("光学玻璃", "Optical glass"), Sphere, [0, 0, 91], [97, 97, 34], 0x09132a);
     for (r, z, c) in [

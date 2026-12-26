@@ -79,7 +79,7 @@ impl Nova {
         if let Some(m) = self.spec() {
             scene = scene.child(
                 row().absolute().right(18.).bottom(10.).gap(5.).child(ico(LAYERS, 14., MUTED)).child(txt(
-                    tr_format!("{} 个部件", "{} parts", m.parts.len()),
+                    tr_format!("{0} 个部件", "{0} parts", m.parts.len()),
                     12.,
                     MUTED,
                     500,

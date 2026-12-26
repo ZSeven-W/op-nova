@@ -26,19 +26,21 @@ pub fn review(lib: &Library) -> Result<Value> {
     let win = studio.lab.script.result(studio.lab.state) == 1;
     let mut shots = vec![];
     let title = tr("战斗验收", "Battle review");
-    let lang = tr("zh-CN", "en");
+    let lang = crate::i18n::resolved().code();
     let css = r#"<style>body{max-width:1060px;margin:40px auto;background:#0f1020;color:#e9e7ff;font:16px system-ui}img{max-width:100%;border-radius:16px}section{margin:32px 0}button,textarea,select{font:inherit;color:inherit;background:#292841;border:1px solid #57577a;padding:10px;border-radius:8px}textarea{width:74%;vertical-align:middle}button{cursor:pointer;background:#7149c9}p{color:#b5b2d6}</style>"#;
     let mut body = format!(
         r#"<!doctype html><html lang="{lang}"><meta charset="utf-8"><title>OP Nova · {title}</title>{css}<h1>{title}</h1>"#
     );
+    body.push_str("<p>");
     body.push_str(&tr_format!(
-        "<p>{} · {} · 检查 {} 个状态 · 技能序列 {:?}</p>",
-        "<p>{} · {} · {} states checked · Skill sequence {:?}</p>",
+        "{0} · {1} · 检查 {2} 个状态 · 技能序列 {3}",
+        "{0} · {1} · {2} states checked · Skill sequence {3}",
         design::dimension(lib),
         if win { tr("已通关", "Won") } else { tr("未找到通关路线", "No winning path") },
         graph.rows.len(),
-        graph.path
+        format_args!("{:?}", graph.path)
     ));
+    body.push_str("</p>");
     for (w, h) in [(1100, 704), (1600, 900)] {
         let mut host = WgpuWindowHost::new_offscreen(w, h, 1.)?;
         let state = Nova::new(lib.clone())?;
@@ -70,7 +72,7 @@ pub fn review(lib: &Library) -> Result<Value> {
             } else {
                 tr("换波", "Next wave")
             };
-            let wave = tr_format!("第 {} 波", "Wave {}", step.wave + 1);
+            let wave = tr_format!("第 {0} 波", "Wave {0}", step.wave + 1);
             let pending = tr("待检查", "Pending");
             let pass = tr("通过", "Pass");
             let revise = tr("返工", "Revise");

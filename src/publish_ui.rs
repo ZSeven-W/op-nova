@@ -191,7 +191,7 @@ impl Nova {
             tr("不会自动提审或公开发布", "No automatic release or review submission.")
         };
         body = body.child(pos(0., 211., 418., 22.).child(txt(
-            short(note, if note.is_ascii() { 60 } else { 31 }),
+            note,
             12.,
             if state.message.is_empty() { MUTED } else { 0xff999f },
             500,

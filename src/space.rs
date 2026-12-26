@@ -51,7 +51,10 @@ pub fn build(
                 let eye = vec3(v, 1);
                 let target = vec3(v, 4);
                 let dir = (target - eye).normalize_or_zero();
-                ensure!(dir != Vec3::ZERO, "Camera position and target must differ");
+                ensure!(
+                    dir != Vec3::ZERO,
+                    crate::i18n::tr("相机位置和目标点不能相同", "Camera position and target must differ")
+                );
                 let up = if dir.y.abs() > 0.999 { Vec3::NEG_Z } else { Vec3::Y };
                 scene.camera = Camera3d {
                     eye,
@@ -107,7 +110,7 @@ pub fn build(
                     scene.objects.push(object);
                     ensure!(
                         scene.objects.len() <= 4096 && triangles <= 3_000_000,
-                        "3D scene exceeds geometry budget"
+                        crate::i18n::tr("3D 场景的几何体过多", "3D scene exceeds geometry budget")
                     );
                 }
             }
@@ -116,7 +119,7 @@ pub fn build(
     }
     ensure!(
         scene.camera.view_projection(aspect).is_some() && !scene.objects.is_empty(),
-        "Empty or invalid 3D view"
+        crate::i18n::tr("3D 视图为空或无效", "Empty or invalid 3D view")
     );
     scene.shadow = scene.camera.fitted_shadow(aspect, scene.light_direction, 45., 2048);
     Ok(scene)

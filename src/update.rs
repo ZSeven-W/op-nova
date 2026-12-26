@@ -51,7 +51,7 @@ fn parse(text: &str, suffix: &str) -> Result<Release> {
                 && found.is_none()
                 && digest.len() == 64
                 && digest.bytes().all(|b| b.is_ascii_hexdigit()),
-            "Invalid release manifest"
+            crate::i18n::tr("版本清单无效", "Invalid release manifest")
         );
         found = Some(Release { version, asset: asset.into(), digest: digest.to_ascii_lowercase() });
     }
@@ -59,8 +59,10 @@ fn parse(text: &str, suffix: &str) -> Result<Release> {
 }
 fn fetch(url: &str, file: Option<&Path>) -> Result<Vec<u8>> {
     #[cfg(target_os = "windows")]
-    let curl = PathBuf::from(std::env::var_os("SystemRoot").context("Missing SystemRoot")?)
-        .join("System32/curl.exe");
+    let curl = PathBuf::from(
+        std::env::var_os("SystemRoot").context(crate::i18n::tr("缺少 SystemRoot", "Missing SystemRoot"))?,
+    )
+    .join("System32/curl.exe");
     #[cfg(not(target_os = "windows"))]
     let curl = if Path::new("/usr/bin/curl").exists() { "/usr/bin/curl" } else { "/bin/curl" };
     let mut cmd = Command::new(curl);
@@ -105,7 +107,7 @@ pub fn latest() -> Result<Release> {
 }
 fn verify(path: &Path, expected: &str) -> Result<()> {
     let mut hash = Sha256::new();
-    ensure!(path.metadata()?.len() <= MAX_BYTES, "Update too large");
+    ensure!(path.metadata()?.len() <= MAX_BYTES, crate::i18n::tr("更新包过大", "Update too large"));
     io::copy(&mut File::open(path)?, &mut hash)?;
     ensure!(
         format!("{:x}", hash.finalize()) == expected,
@@ -117,7 +119,10 @@ fn verify(path: &Path, expected: &str) -> Result<()> {
 fn installed() -> Result<PathBuf> {
     let (_, name, bin) = layout()?;
     let exe = std::env::current_exe()?.canonicalize()?;
-    let root = exe.ancestors().nth(Path::new(bin).components().count()).context("Missing app folder")?;
+    let root = exe
+        .ancestors()
+        .nth(Path::new(bin).components().count())
+        .context(crate::i18n::tr("缺少应用目录", "Missing app folder"))?;
     ensure!(
         root.ends_with(name)
             && root.join(bin) == exe
@@ -140,36 +145,42 @@ fn unpack(path: &Path, dest: &Path) -> Result<PathBuf> {
             ensure!(
                 f.path()?.starts_with(root)
                     && (f.header().entry_type().is_dir() || f.header().entry_type().is_file()),
-                "Unexpected tar entry"
+                crate::i18n::tr("不支持的归档条目", "Unexpected tar entry")
             );
             size = size.saturating_add(f.size());
-            ensure!(size <= MAX_BYTES && f.unpack_in(dest)?, "Unsafe archive entry");
+            ensure!(
+                size <= MAX_BYTES && f.unpack_in(dest)?,
+                crate::i18n::tr("归档条目不安全", "Unsafe archive entry")
+            );
         }
     } else {
         let mut archive = zip::ZipArchive::new(File::open(path)?)?;
-        ensure!(archive.len() < 4096, "Too many archive entries");
+        ensure!(archive.len() < 4096, crate::i18n::tr("归档条目过多", "Too many archive entries"));
         for i in 0..archive.len() {
             let mut f = archive.by_index(i)?;
-            let relative = f.enclosed_name().context("Unsafe update path")?;
+            let relative =
+                f.enclosed_name().context(crate::i18n::tr("更新路径不安全", "Unsafe update path"))?;
             if relative.starts_with("__MACOSX") {
                 continue;
             }
-            ensure!(relative.starts_with(root), "Unexpected update path");
+            ensure!(relative.starts_with(root), crate::i18n::tr("更新路径异常", "Unexpected update path"));
             size = size.saturating_add(f.size());
-            ensure!(size <= MAX_BYTES, "Expanded update too large");
+            ensure!(size <= MAX_BYTES, crate::i18n::tr("更新解压后过大", "Expanded update too large"));
             let output = dest.join(&relative);
             if f.is_dir() {
                 fs::create_dir_all(&output)?;
                 continue;
             }
-            fs::create_dir_all(output.parent().context("Invalid archive path")?)?;
+            fs::create_dir_all(
+                output.parent().context(crate::i18n::tr("归档路径无效", "Invalid archive path"))?,
+            )?;
             if f.is_symlink() {
                 #[cfg(target_os = "macos")]
                 if relative == Path::new("OP Nova.app/Contents/MacOS/op-forge") {
                     std::os::unix::fs::symlink("op-nova", output)?;
                     continue;
                 }
-                bail!("Unexpected symbolic link")
+                bail!(crate::i18n::tr("归档含有符号链接", "Unexpected symbolic link"))
             }
             let mut out = File::create_new(&output)?;
             io::copy(&mut f, &mut out)?;
@@ -181,7 +192,7 @@ fn unpack(path: &Path, dest: &Path) -> Result<PathBuf> {
         }
     }
     let new = dest.join(root);
-    ensure!(new.join(bin).is_file(), "Missing editor executable");
+    ensure!(new.join(bin).is_file(), crate::i18n::tr("缺少编辑器程序", "Missing editor executable"));
     #[cfg(target_os = "macos")]
     ensure!(
         Command::new("/usr/bin/codesign")
@@ -189,7 +200,7 @@ fn unpack(path: &Path, dest: &Path) -> Result<PathBuf> {
             .arg(&new)
             .status()?
             .success(),
-        "Invalid app signature"
+        crate::i18n::tr("应用签名无效", "Invalid app signature")
     );
     Ok(new)
 }
@@ -204,9 +215,15 @@ impl Drop for Staged {
     }
 }
 fn stage(release: Release) -> Result<Staged> {
-    ensure!(release.version > Version::parse(env!("CARGO_PKG_VERSION"))?, "Already current");
+    ensure!(
+        release.version > Version::parse(env!("CARGO_PKG_VERSION"))?,
+        crate::i18n::tr("已是最新版本", "Already current")
+    );
     let app = installed()?;
-    let directory = app.parent().context("Missing parent")?.join(format!(".nova-update-{}", stamp()));
+    let directory = app
+        .parent()
+        .context(crate::i18n::tr("缺少上级目录", "Missing parent"))?
+        .join(format!(".nova-update-{}", stamp()));
     fs::create_dir(&directory)
         .context(tr("应用目录不可写，请手动下载更新", "App folder is read-only. Download manually."))?;
     let staged = Staged { directory, release };
@@ -222,15 +239,18 @@ fn stage(release: Release) -> Result<Staged> {
     ensure!(
         probe.status.success()
             && String::from_utf8_lossy(&probe.stdout).trim() == staged.release.version.to_string(),
-        "Editor version mismatch"
+        crate::i18n::tr("编辑器版本不匹配", "Editor version mismatch")
     );
     Ok(staged)
 }
 fn replace(target: &Path, new: &Path, backup: &Path, restart: impl FnOnce() -> Result<()>) -> Result<()> {
-    ensure!(!backup.exists() && new.is_dir() && target.is_dir(), "Invalid upgrade folders");
+    ensure!(
+        !backup.exists() && new.is_dir() && target.is_dir(),
+        crate::i18n::tr("升级目录无效", "Invalid upgrade folders")
+    );
     fs::rename(target, backup)?;
     if let Err(e) = fs::rename(new, target) {
-        fs::rename(backup, target).context("Restore previous app")?;
+        fs::rename(backup, target).context(crate::i18n::tr("恢复原应用", "Restore previous app"))?;
         return Err(e.into());
     }
     if let Err(e) = restart() {
@@ -244,18 +264,21 @@ fn replace(target: &Path, new: &Path, backup: &Path, restart: impl FnOnce() -> R
 // copy of the installed editor waits outside the app folder before swapping.
 pub fn helper(args: &[String]) -> Result<()> {
     let exe = std::env::current_exe()?.canonicalize()?;
-    let stage = exe.parent().context("No update directory")?;
+    let stage = exe.parent().context(crate::i18n::tr("找不到更新目录", "No update directory"))?;
     ensure!(
         exe.file_stem().is_some_and(|n| n == "nova-updater")
             && stage.file_name().is_some_and(|n| n.to_string_lossy().starts_with(".nova-update-")),
-        "Unexpected update helper"
+        crate::i18n::tr("更新助手异常", "Unexpected update helper")
     );
-    let parent = stage.parent().context("No app parent")?;
+    let parent = stage.parent().context(crate::i18n::tr("缺少应用上级目录", "No app parent"))?;
     let (_, dir, bin) = layout()?;
     let target = parent.join(dir);
     let new = stage.join(dir);
     let backup = parent.join(format!(".nova-backup-{}", stamp()));
-    ensure!(new.join(bin).is_file() && target.join(bin).is_file(), "Missing editor");
+    ensure!(
+        new.join(bin).is_file() && target.join(bin).is_file(),
+        crate::i18n::tr("缺少编辑器", "Missing editor")
+    );
     std::env::set_current_dir(parent)?;
     for i in 0..60 {
         std::thread::sleep(Duration::from_millis(250));
@@ -348,7 +371,7 @@ impl Updater {
         let result = match rx.try_recv() {
             Ok(v) => v,
             Err(mpsc::TryRecvError::Empty) => return false,
-            Err(_) => Err(anyhow::anyhow!("Update worker stopped")),
+            Err(_) => Err(anyhow::anyhow!(crate::i18n::tr("更新进程已停止", "Update worker stopped"))),
         };
         self.receiver = None;
         match result {

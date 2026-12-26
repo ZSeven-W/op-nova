@@ -88,7 +88,9 @@ pub fn schema() -> Vec<Value> {
     defs.into_iter().map(|(name,desc,props,req)|json!({"name":name,"description":desc,"inputSchema":{"type":"object","properties":props,"required":req,"additionalProperties":false}})).collect()
 }
 pub fn call(lib: &Library, name: &str, args: &Value) -> Result<Value> {
-    let s = |key: &str| args[key].as_str().with_context(|| format!("需要字符串 {key}"));
+    let s = |key: &str| {
+        args[key].as_str().with_context(|| tr_format!("需要字符串 {0}", "Expected a string for {0}", key))
+    };
     let kind = || routing::kind(s("kind")?);
     let mut settings = Settings::load()?;
     Ok(match name {
@@ -116,7 +118,7 @@ pub fn call(lib: &Library, name: &str, args: &Value) -> Result<Value> {
                 "get" => {
                     json!({"brief":doc.text,"plan":doc.plan,"dimension":crate::design::dimension(lib)})
                 }
-                _ => bail!("未知游戏设计操作"),
+                _ => bail!(crate::i18n::tr("未知游戏设计操作", "Unknown design action")),
             }
         }
         "assets" => json!({"project":lib.0,"assets":lib.list()?}),
@@ -154,7 +156,7 @@ pub fn call(lib: &Library, name: &str, args: &Value) -> Result<Value> {
             if let Some(rev) = args["revision"].as_str() {
                 anyhow::ensure!(
                     lib.list()?.iter().any(|e| e.file == file && e.revision == rev),
-                    "素材版本已变化"
+                    crate::i18n::tr("素材版本已变化", "Asset version changed")
                 )
             }
             let mut m = old.clone();
@@ -164,7 +166,7 @@ pub fn call(lib: &Library, name: &str, args: &Value) -> Result<Value> {
         }
         "generate" => generate(lib, &settings, kind()?, s("prompt")?, args["source"].as_str())?,
         "export" => json!({"path":lib.export(s("file")?)?}),
-        _ => bail!("未知命令 {name}"),
+        _ => bail!(tr_format!("未知命令 {0}", "Unknown command {0}", name)),
     })
 }
 fn handle(lib: &Library, msg: Value) -> Option<Value> {

@@ -29,7 +29,7 @@ pub struct Project {
     pub art: std::collections::BTreeMap<String, String>,
 }
 pub fn prototype(lib: &Library, plan: crate::design::Plan) -> Result<PathBuf> {
-    let game = plan.game.context("请先生成游戏")?;
+    let game = plan.game.context(crate::i18n::tr("请先生成游戏", "Generate a game first"))?;
     game.validate(lib)?;
     let title = plan.title;
     let filename = title.chars().filter(|c| c.is_alphanumeric() || *c == '-').take(32).collect::<String>();
@@ -46,9 +46,15 @@ pub fn prototype(lib: &Library, plan: crate::design::Plan) -> Result<PathBuf> {
     });
     bundle(lib, "NovaGame", name, |resources| {
         for (k, v) in &mut data.art {
-            ensure!(entries.iter().any(|e| e.file == *v), "缺少素材 {v}");
+            ensure!(
+                entries.iter().any(|e| e.file == *v),
+                tr_format!("缺少素材 {0}", "Missing asset {0}", v)
+            );
             let src = lib.path(v)?;
-            let ext = src.extension().and_then(|s| s.to_str()).context("无效素材")?;
+            let ext = src
+                .extension()
+                .and_then(|s| s.to_str())
+                .context(crate::i18n::tr("无效素材", "Invalid asset"))?;
             *v = format!("art-{k}.{ext}");
             fs::copy(src, resources.join(v))?;
         }
@@ -108,8 +114,7 @@ fn bundle(
             .replace(
                 "studio.opnova.starsurge",
                 if stem == "NovaGame" { "studio.opnova.project" } else { "studio.opnova.starsurge" },
-            )
-            .replace("星潮突围", title),
+            ),
         )?;
         let result = std::process::Command::new("/usr/bin/codesign")
             .args(["--force", "--sign", "-"])

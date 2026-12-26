@@ -62,8 +62,8 @@ fn player(dir: &Path) -> Result<Vec<u8>> {
     ensure!(
         result.status.success(),
         tr_format!(
-            "Windows 导出需要 Zig 0.15.2，查看 {}",
-            "Windows export needs Zig 0.15.2. See {}",
+            "Windows 导出需要 Zig 0.15.2，查看 {0}",
+            "Windows export needs Zig 0.15.2. See {0}",
             dir.join("build.log").display()
         )
     );
@@ -148,6 +148,13 @@ pub fn build(scene: &Scene, dir: &Path, linux: bool) -> Result<PathBuf> {
                 put(&mut out, 1)?;
                 out.write_all(&crate::package::pack_geometry(parts.clone())?)?;
             }
+        }
+    }
+    if crate::i18n::resolved() != crate::i18n::Language::Chinese {
+        let labels = crate::export_i18n::desktop_labels();
+        put(&mut out, labels.len() as i32)?;
+        for text in labels {
+            string(&mut out, text)?
         }
     }
     out.write_all(&(player.len() as u64).to_le_bytes())?;

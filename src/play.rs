@@ -54,13 +54,13 @@ pub fn valid(s: &str, n: usize) -> bool {
 impl Game {
     pub fn label(&self) -> &'static str {
         match self {
-            Self::Script { .. } => "实时玩法",
-            Self::Battle { .. } => "回合对战",
-            Self::Story { .. } => "分支剧情",
+            Self::Script { .. } => crate::i18n::tr("实时玩法", "Real-time game"),
+            Self::Battle { .. } => crate::i18n::tr("回合对战", "Turn-based combat"),
+            Self::Story { .. } => crate::i18n::tr("分支剧情", "Branching story"),
             Self::World { mode, .. } => match mode {
-                Mode::Collect => "探索收集",
-                Mode::Deliver => "往返投递",
-                Mode::Push => "推箱解谜",
+                Mode::Collect => crate::i18n::tr("探索收集", "Collect"),
+                Mode::Deliver => crate::i18n::tr("往返投递", "Deliver"),
+                Mode::Push => crate::i18n::tr("推箱解谜", "Push boxes"),
             },
         }
     }
@@ -69,11 +69,20 @@ impl Game {
             Self::Script { program } => program.probe()?,
             Self::Battle { rules } => {
                 rules.validate(lib)?;
-                ensure!(rules.as_ref() != &Rules::default(), "请根据描述设计一份新关卡");
-                ensure!(!rules.compile()?.path.is_empty(), "生成的关卡无法通关，请重新生成");
+                ensure!(
+                    rules.as_ref() != &Rules::default(),
+                    crate::i18n::tr("请根据描述设计一份新关卡", "Design a new level for this brief")
+                );
+                ensure!(
+                    !rules.compile()?.path.is_empty(),
+                    crate::i18n::tr("生成的关卡无法通关，请重新生成", "Unwinnable level. Try again.")
+                );
             }
             Self::Story { scenes } => {
-                ensure!((3..=24).contains(&scenes.len()), "剧情需要 3–24 幕");
+                ensure!(
+                    (3..=24).contains(&scenes.len()),
+                    crate::i18n::tr("剧情需要 3–24 幕", "A story needs 3–24 scenes")
+                );
                 for s in scenes {
                     ensure!(
                         valid(&s.title, 24)
@@ -81,7 +90,7 @@ impl Game {
                             && s.choices.len() <= 4
                             && (!s.win || s.choices.is_empty())
                             && s.choices.iter().all(|a| valid(&a.label, 28) && a.to < scenes.len()),
-                        "剧情内容或跳转无效"
+                        crate::i18n::tr("剧情内容或跳转无效", "Invalid story or transition")
                     );
                 }
                 let mut reached = HashSet::new();
@@ -95,13 +104,25 @@ impl Game {
                     reached.len() == scenes.len()
                         && scenes.iter().any(|s| s.win)
                         && scenes.iter().any(|s| s.choices.len() >= 2),
-                    "需要可达的分支和成功结局"
+                    crate::i18n::tr(
+                        "需要可达的分支和成功结局",
+                        "Make all scenes reachable with a winning ending"
+                    )
                 );
             }
             Self::World { hero, item, .. } => {
-                ensure!(valid(hero, 14) && valid(item, 10), "请缩短主角或物品名称");
+                ensure!(
+                    valid(hero, 14) && valid(item, 10),
+                    crate::i18n::tr("请缩短主角或物品名称", "Shorten the hero or item name")
+                );
                 let b = Board::new(self)?;
-                ensure!(b.solvable(), "地图无法在指定步数内通关，请重试或简化地图");
+                ensure!(
+                    b.solvable(),
+                    crate::i18n::tr(
+                        "地图无法在指定步数内通关，请重试或简化地图",
+                        "Move limit too low. Simplify the map."
+                    )
+                );
             }
         }
         Ok(())
@@ -128,13 +149,18 @@ pub struct Board {
 }
 impl Board {
     pub fn new(game: &Game) -> Result<Self> {
-        let Game::World { mode, map, limit, .. } = game else { bail!("缺少地图") };
-        ensure!((3..=10).contains(&map.len()) && (1..=300).contains(limit), "地图高度或步数无效");
+        let Game::World { mode, map, limit, .. } = game else {
+            bail!(crate::i18n::tr("缺少地图", "Missing map"))
+        };
+        ensure!(
+            (3..=10).contains(&map.len()) && (1..=300).contains(limit),
+            crate::i18n::tr("地图高度或步数无效", "Invalid height or move limit")
+        );
         let width = map[0].len();
         ensure!(
             (4..=16).contains(&width)
                 && map.iter().all(|r| r.len() == width && r.bytes().all(|v| b".#@*E+".contains(&v))),
-            "地图宽度或符号无效"
+            crate::i18n::tr("地图宽度或符号无效", "Invalid map width or symbols")
         );
         let cells = map.concat().into_bytes();
         let find =
@@ -151,7 +177,7 @@ impl Board {
                 } else {
                     (1..=8).contains(&total) && exits == 1 && goals == 0
                 },
-            "请检查起点、目标和物品数量"
+            crate::i18n::tr("请检查起点、目标和物品数量", "Check the start, exit and item count")
         );
         let start = Position { at: start[0], items, carrying: false };
         Ok(Self {

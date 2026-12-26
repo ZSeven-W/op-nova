@@ -11,13 +11,13 @@
 
 ![OP Nova's English start screen](docs/screenshots/start-en.png)
 
-**Describe what players do and press F5 to play.** OP Nova 0.3.0 generates project-specific rules, controls and artwork tasks. Build a convoy escort, a first-person extraction game or a two-lane siege from the same editor. English and Simplified Chinese are available in the language menu.
+**Describe what players do and press F5 to play.** OP Nova 0.3.0 generates project-specific rules, controls and artwork tasks. Build a convoy escort, a first-person extraction game or a two-lane siege from the same editor. The editor supports 18 interface languages.
 
 You work in the visual editor. AI agents use the CLI or one of 16 MCP tools to work on the same project. Start with a game brief, let an agent break it into tasks, and choose different models for planning, art, 3D modeling and combat rules. Generate assets in parallel, edit the results and playtest a draft before applying it.
 
 OP Nova is written in Rust. [Jian UI](https://github.com/ZSeven-W/jian) renders the editor and 3D viewport. [OP Studio](https://github.com/ZSeven-W/op-studio) supplies model editing and GLB export.
 
-**Switch languages** using **Language** on the start screen or **Language / 语言** in the project menu. **System default** uses Simplified Chinese for Chinese system languages and English otherwise. The editor saves the choice locally and switches immediately. New examples and built-in AI instructions follow this setting. Existing project text and filenames stay as you wrote them.
+**Switch languages** from the start screen or project menu. Choose one of [18 languages](docs/languages.md) or use the system default. New examples, AI output instructions and bundled player labels follow this setting. Switching languages leaves existing project text, scripts and filenames unchanged.
 
 ## Get the editor
 
@@ -61,7 +61,7 @@ project="$projects/轨道防线"
 "$nova" --project "$project" gui
 ```
 
-The CLI demo keeps its original Chinese project name for script compatibility. Open the example from the English editor for the [English brief and task list](examples/orbital-defense/plan.en.json).
+The CLI uses the saved language when available. Set `OP_NOVA_LANG=zh-CN` for scripts that expect the original Chinese project name. Open the example from the English editor for the [English brief and task list](examples/orbital-defense/plan.en.json).
 
 Compare the [game brief](examples/orbital-defense/game.md), [battle rules](examples/orbital-defense/battle.json) and [winning sequence](examples/orbital-defense/solution.json). The sample ends in victory on turn 11 with 33 HP. Try lowering the turn limit from 18 to 10 and run the solver again. Can you still defend the station?
 

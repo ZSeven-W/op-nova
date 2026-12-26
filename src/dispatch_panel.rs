@@ -200,8 +200,8 @@ impl Nova {
         }
         self.refresh_dispatch();
         self.note(tr_format!(
-            "已完成 {} / {} 项 · 已完成的任务自动取消勾选",
-            "Completed {} / {} · Finished tasks are now unchecked",
+            "已完成 {0} / {1} 项 · 已完成的任务自动取消勾选",
+            "Completed {0} / {1} · Finished tasks are now unchecked",
             v["completed"],
             v["total"]
         ));

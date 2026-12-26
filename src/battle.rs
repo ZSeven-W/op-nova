@@ -141,7 +141,7 @@ impl Rules {
             if !file.is_empty() {
                 ensure!(
                     lib.list()?.iter().any(|e| e.image && e.file == *file),
-                    tr_format!("缺少精灵图 {file}", "Missing sprite: {file}")
+                    tr_format!("缺少精灵图 {0}", "Missing sprite: {0}", file)
                 );
             }
         }
@@ -291,7 +291,7 @@ pub fn read(lib: &Library, file: &str) -> Result<Option<Rules>> {
     let bytes = fs::read(lib.path(file)?)?;
     ensure!(bytes.len() < 100000, tr("脚本过大", "Script too large"));
     let r: Rules = serde_json::from_slice(&bytes)
-        .with_context(|| tr_format!("检查 {file} 格式", "Check the format of {file}"))?;
+        .with_context(|| tr_format!("检查 {0} 格式", "Check the format of {0}", file))?;
     r.validate(lib)?;
     Ok(Some(r))
 }
@@ -325,7 +325,7 @@ pub fn save(lib: &Library, file: &str, rules: &Rules, expected: Option<&Rules>) 
 pub fn brief(script: &Rules, request: &str, lib: &Library) -> Result<String> {
     let sprites = lib.list()?.into_iter().filter(|e| e.image).map(|e| e.file).collect::<Vec<_>>();
     let models = lib.list()?.into_iter().filter(|e| !e.image).map(|e| e.file).collect::<Vec<_>>();
-    let language = tr("Chinese", "English");
+    let language = crate::i18n::language();
     let known = crate::project::authored(lib)?.is_some();
     let base = if known {
         serde_json::to_string(script)?
@@ -357,7 +357,7 @@ pub fn api(lib: &Library, args: &Value) -> Result<Value> {
         }
         "apply" => save(lib, LIVE, &r, Some(&r))?,
         "simulate" => (),
-        _ => bail!("未知脚本操作"),
+        _ => bail!(crate::i18n::tr("未知脚本操作", "Unknown battle action")),
     }
     let graph = r.compile()?;
     let mut state = r.start();
@@ -365,7 +365,11 @@ pub fn api(lib: &Library, args: &Value) -> Result<Value> {
         for i in moves {
             state = r.step(
                 state,
-                i.as_u64().filter(|v| (1..=3).contains(v)).context("使用 1–3 指定技能")? as usize - 1,
+                i.as_u64()
+                    .filter(|v| (1..=3).contains(v))
+                    .context(crate::i18n::tr("使用 1–3 指定技能", "Choose a skill from 1 to 3"))?
+                    as usize
+                    - 1,
             )?;
         }
     }
@@ -465,13 +469,14 @@ impl Lab {
         let reply = if new.wave != old.wave || new.enemy == 0 {
             tr("击破", "Destroyed").into()
         } else {
-            tr_format!("承伤 {}", "Took {}", (self.script.threat(old) - skill.guard).max(0))
+            tr_format!("承伤 {0}", "Took {0}", (self.script.threat(old) - skill.guard).max(0))
         };
         self.log = tr_format!(
-            "{}  ·  伤害 {}  /  {reply}",
-            "{}  ·  Dealt {}  /  {reply}",
+            "{0}  ·  伤害 {1}  /  {2}",
+            "{0}  ·  Dealt {1}  /  {2}",
             skill.name,
-            old.enemy.min(skill.damage)
+            old.enemy.min(skill.damage),
+            reply
         );
         self.before_hit = Some(old);
         self.attack = Some((Instant::now(), i));

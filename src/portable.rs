@@ -59,7 +59,7 @@ impl<'a> Scene<'a> {
                     };
                     ensure!(
                         !objects.is_empty(),
-                        tr_format!("模型 {name} 没有可见部件", "Model {name} has no visible parts")
+                        tr_format!("模型 {0} 没有可见部件", "Model {0} has no visible parts", name)
                     );
                     Content::Model(objects)
                 };
@@ -212,7 +212,10 @@ fn javascript(scene: &Scene, dir: &Path, mini: bool, appid: Option<&str>) -> Res
     let shapes: Vec<_> = pool.iter().map(|b| STANDARD.encode(b)).collect();
     let mut data =
         json!({"title":scene.title,"rules":scene.script,"refs":scene.refs,"files":files,"shapes":shapes});
-    fs::write(folder.join("runtime.js"), include_str!("../native/runtime.js"))?;
+    fs::write(
+        folder.join("runtime.js"),
+        crate::export_i18n::template(include_str!("../native/runtime.js")),
+    )?;
     if mini {
         let appid = appid
             .map(String::from)
@@ -242,14 +245,26 @@ fn javascript(scene: &Scene, dir: &Path, mini: bool, appid: Option<&str>) -> Res
         )?;
         let page = folder.join("pages/play");
         fs::create_dir_all(&page)?;
-        fs::write(page.join("play.js"), include_str!("../native/wechat/play.js"))?;
+        fs::write(
+            page.join("play.js"),
+            crate::export_i18n::template(include_str!("../native/wechat/play.js")),
+        )?;
         fs::write(page.join("play.json"), r#"{"disableScroll":true}"#)?;
-        fs::write(page.join("play.wxml"), include_str!("../native/wechat/play.wxml"))?;
+        fs::write(
+            page.join("play.wxml"),
+            crate::export_i18n::template(include_str!("../native/wechat/play.wxml")),
+        )?;
         fs::write(page.join("play.wxss"), include_str!("../native/wechat/play.wxss"))?;
     } else {
-        fs::write(folder.join("index.html"), include_str!("../native/browser/index.html"))?;
+        fs::write(
+            folder.join("index.html"),
+            crate::export_i18n::template(include_str!("../native/browser/index.html")),
+        )?;
         fs::write(folder.join("screen.css"), include_str!("../native/browser/screen.css"))?;
-        fs::write(folder.join("play.js"), include_str!("../native/browser/play.js"))?;
+        fs::write(
+            folder.join("play.js"),
+            crate::export_i18n::template(include_str!("../native/browser/play.js")),
+        )?;
     }
     let mut size = 0;
     for dim in [624, 480, 344, 256] {
@@ -282,9 +297,9 @@ fn javascript(scene: &Scene, dir: &Path, mini: bool, appid: Option<&str>) -> Res
     ensure!(
         !mini || size < 1_850_000,
         tr_format!(
-            "小程序数据约 {:.2} MiB，超过工坊的单包预算。请精简网格或减少大图。",
-            "Mini Program exceeds the package budget at {:.2} MiB. Simplify meshes or reduce image sizes.",
-            size as f64 / 1048576.
+            "小程序数据约 {0} MiB，超过工坊的单包预算。请精简网格或减少大图。",
+            "Mini Program exceeds the package budget at {0} MiB. Simplify meshes or reduce image sizes.",
+            format_args!("{:.2}", size as f64 / 1048576.)
         )
     );
     let zip = dir.join(format!("{base}.zip"));

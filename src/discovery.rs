@@ -113,7 +113,7 @@ fn query(name: &str) -> Result<Choices> {
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
-        .with_context(|| tr_format!("未找到 {exe}", "Could not find {exe}"))?;
+        .with_context(|| tr_format!("未找到 {0}", "Could not find {0}", exe))?;
     let mut input = proc.stdin.take().unwrap();
     if name == "Claude Code" {
         writeln!(
@@ -132,13 +132,13 @@ fn query(name: &str) -> Result<Choices> {
     let start = Instant::now();
     loop {
         if let Some(status) = proc.try_wait()? {
-            ensure!(status.success(), tr_format!("请检查 {exe} 登录状态", "Check sign-in for {exe}"));
+            ensure!(status.success(), tr_format!("请检查 {0} 登录状态", "Check sign-in for {0}", exe));
             break;
         }
         if start.elapsed().as_secs() >= 25 {
             let _ = proc.kill();
             let _ = proc.wait();
-            anyhow::bail!(tr_format!("读取 {exe} 模型超时", "Reading models from {exe} timed out"))
+            anyhow::bail!(tr_format!("读取 {0} 模型超时", "Reading models from {0} timed out", exe))
         }
         thread::sleep(Duration::from_millis(60))
     }
@@ -169,7 +169,7 @@ pub fn refresh(name: &str) -> Result<Choices> {
     }
     ensure!(
         !list.is_empty(),
-        tr_format!("{name} 未返回可选模型，请检查登录状态", "No models from {name}. Check sign-in.")
+        tr_format!("{0} 未返回可选模型，请检查登录状态", "No models from {0}. Check sign-in.", name)
     );
     atomic(&cache_path(name), &serde_json::to_vec(&list)?)?;
     Ok(list)
@@ -186,15 +186,15 @@ pub fn display(name: &str, id: &str) -> String {
         return if list.is_empty() {
             tr("默认模型", "Default model").into()
         } else {
-            tr_format!("自动选择  ·  {} 个模型", "Auto  ·  {} models", list.len())
+            tr_format!("自动选择  ·  {0} 个模型", "Auto  ·  {0} models", list.len())
         };
     }
     let label = list.into_iter().find(|v| v.0 == id).map(|v| v.1).unwrap_or_else(|| id.into());
     if name == "DSH"
-        && crate::i18n::english()
+        && crate::i18n::resolved() != crate::i18n::Language::Chinese
         && let Some(base) = label.strip_suffix(" · 账号")
     {
-        return format!("{base} · Account");
+        return format!("{base} · {}", tr("账号", "Account"));
     }
     label
 }

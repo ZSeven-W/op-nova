@@ -88,7 +88,7 @@ fn new_design_cannot_run_last_project_or_sample_and_old_draft_survives() -> Resu
     for n in [0, 1, 2] {
         app.local_plan(n)?;
         app.start_game()?;
-        assert_eq!(app.session.as_ref().unwrap().game.label(), project::LOCAL[n]);
+        assert_eq!(app.session.as_ref().unwrap().game.label(), project::local_modes()[n]);
         app.stop_game()?;
     }
     let mut old = project::duel("旧关卡");

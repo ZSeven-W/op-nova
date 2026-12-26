@@ -766,3 +766,62 @@ fn language_picker() -> Result<()> {
     snap(&mut host, "en-game-package")?;
     Ok(())
 }
+#[test]
+fn all_language_surfaces() -> Result<()> {
+    use crate::i18n::{self, Language};
+    if std::env::var_os("OP_NOVA_LOCALE_TEST").is_none() {
+        let root = std::env::temp_dir().join(format!("nova-i18n-{}", stamp()));
+        fs::create_dir_all(&root)?;
+        let result = std::process::Command::new(std::env::current_exe()?)
+            .args(["--exact", "checks::all_language_surfaces", "--nocapture"])
+            .env("OP_NOVA_LOCALE_TEST", "1")
+            .env("OP_NOVA_HOME", &root)
+            .env("HOME", &root)
+            .env("USERPROFILE", &root)
+            .output()?;
+        fs::remove_dir_all(&root)?;
+        assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+        return Ok(());
+    }
+    let root = crate::tools::support();
+    let mut host = WgpuWindowHost::new_offscreen(1100, 704, 1.)?;
+    let mut app = Nova::new(Library::open(&root.join("Game"), true)?)?;
+    app.title_inset = 78.;
+    let v = host.new_entity(|_| app);
+    host.mount_root_view(&v);
+    let snap = |h: &mut WgpuWindowHost, tag: &str| -> Result<()> {
+        let (_, pixels) = h.render_offscreen_rgba8()?;
+        if let Ok(d) = std::env::var("OP_NOVA_QA") {
+            fs::create_dir_all(&d)?;
+            image::save_buffer(
+                format!("{d}/locale-{tag}.png"),
+                &pixels,
+                1100,
+                704,
+                image::ColorType::Rgba8,
+            )?;
+        }
+        Ok(())
+    };
+    for (i, &language) in Language::OPTIONS.iter().enumerate().skip(1) {
+        host.update_entity(&v, |s, cx| {
+            s.open_menu(Menu::Language);
+            cx.notify()
+        });
+        if i == 2 {
+            snap(&mut host, "picker")?;
+        } else {
+            let _ = host.render_offscreen_rgba8()?;
+        }
+        let r = host.window().element_bounds(&("option", i).into()).expect("language button");
+        assert!(host.click(r.origin + r.size * 0.5));
+        assert_eq!(i18n::current(), language);
+        snap(&mut host, language.code())?;
+        host.update_entity(&v, |s, cx| {
+            s.select_channel(i % 5).unwrap();
+            cx.notify()
+        });
+        snap(&mut host, &format!("{}-publish", language.code()))?;
+    }
+    Ok(())
+}

@@ -38,7 +38,10 @@ pub fn list(lib: &Library) -> Result<Vec<Item>> {
     if !path.exists() {
         return Ok(vec![]);
     }
-    ensure!(!path.is_symlink() && path.metadata()?.len() < 32768, "Invalid reference list");
+    ensure!(
+        !path.is_symlink() && path.metadata()?.len() < 32768,
+        crate::i18n::tr("参考资料清单无效", "Invalid reference list")
+    );
     let items: Vec<Item> = serde_json::from_slice(&fs::read(path)?)?;
     ensure!(
         items.len() <= MAX
@@ -46,7 +49,7 @@ pub fn list(lib: &Library) -> Result<Vec<Item>> {
                 && a.id.len() < 80
                 && a.id.bytes().all(|b| b.is_ascii_digit() || b == b'-')
                 && (1..=4).contains(&a.frames)),
-        "Invalid reference list"
+        crate::i18n::tr("参考资料清单无效", "Invalid reference list")
     );
     Ok(items)
 }
@@ -191,7 +194,8 @@ fn prepare(dir: &Path, src: Source) -> Result<Item> {
         Source::Pixels(w, h, data) => {
             ensure!(u64::from(w) * u64::from(h) <= 48_000_000, "Clipboard image too large");
             let img = image::DynamicImage::ImageRgba8(
-                image::RgbaImage::from_raw(w, h, data).context("Invalid clipboard image")?,
+                image::RgbaImage::from_raw(w, h, data)
+                    .context(crate::i18n::tr("剪贴板图片无效", "Invalid clipboard image"))?,
             );
             img.save(folder.join("original.png"))?;
             img

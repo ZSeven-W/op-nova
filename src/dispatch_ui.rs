@@ -123,7 +123,7 @@ impl Nova {
                     .pl(8.)
                     .child(div().size(7.).rounded_full().bg(c(if found > 0 { GREEN } else { AMBER })))
                     .child(txt(
-                        tr_format!("已发现 {found} 个执行工具", "Tools found: {found}"),
+                        tr_format!("已发现 {0} 个执行工具", "Tools found: {0}", found),
                         12.,
                         MUTED,
                         500,
@@ -227,8 +227,8 @@ impl Nova {
                         .child(txt(
                             if rest > 0 {
                                 tr_format!(
-                                    "备选  ·  {}",
-                                    "Fallback  ·  {}",
+                                    "备选  ·  {0}",
+                                    "Fallback  ·  {0}",
                                     route
                                         .candidates
                                         .iter()
@@ -240,8 +240,8 @@ impl Nova {
                                 )
                             } else if !route.skipped.is_empty() {
                                 tr_format!(
-                                    "已跳过 {} 个不可用选项",
-                                    "Unavailable options skipped: {}",
+                                    "已跳过 {0} 个不可用选项",
+                                    "Unavailable options skipped: {0}",
                                     route.skipped.len()
                                 )
                             } else {
@@ -376,7 +376,7 @@ impl Nova {
                 .w(w)
                 .h(34.)
                 .justify_between()
-                .child(txt(tr_format!("优先顺序  ·  {count}", "Priority  ·  {count}"), 13., MUTED, 560))
+                .child(txt(tr_format!("优先顺序  ·  {0}", "Priority  ·  {0}", count), 13., MUTED, 560))
                 .child(action(
                     subtle(row().px(8.).h(30.)).child(ico(ROTATE, 14., LILAC)).child(txt(
                         tr("恢复自动", "Reset to auto"),
@@ -582,7 +582,7 @@ impl Nova {
                 .child(div().w(55.).child(txt(crate::i18n::status(dev.backend), 12., MUTED, 500)))
                 .child(div().w(88.).child(txt(
                     if dev.count > 0 {
-                        tr_format!("{} 个模型", "{} models", dev.count)
+                        tr_format!("{0} 个模型", "{0} models", dev.count)
                     } else {
                         tr("默认", "Default").into()
                     },
@@ -650,7 +650,12 @@ impl Nova {
                         460,
                     )))
                     .child(txt(
-                        tr_format!("{elapsed:.1}s  ·  {} 分钟前", "{elapsed:.1}s  ·  {} min ago", ago / 60),
+                        tr_format!(
+                            "{0}s  ·  {1} 分钟前",
+                            "{0}s  ·  {1} min ago",
+                            format_args!("{:.1}", elapsed),
+                            ago / 60
+                        ),
                         11.,
                         MUTED,
                         450,
@@ -788,9 +793,9 @@ impl Nova {
                         .gap(10.)
                         .child(txt(
                             if running {
-                                tr_format!("正在运行 {active} 项", "{active} running")
+                                tr_format!("正在运行 {0} 项", "{0} running", active)
                             } else {
-                                tr_format!("已选 {} 项", "{} selected", ids.len())
+                                tr_format!("已选 {0} 项", "{0} selected", ids.len())
                             },
                             13.,
                             MUTED,

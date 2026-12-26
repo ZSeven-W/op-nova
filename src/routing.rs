@@ -146,7 +146,7 @@ impl Settings {
     pub fn configure(&mut self, args: &Value) -> Result<()> {
         if let Some(k) = args.get("kind") {
             self.set(
-                kind(k.as_str().context("任务名无效")?)?,
+                kind(k.as_str().context(crate::i18n::tr("任务名无效", "Invalid task name"))?)?,
                 serde_json::from_value(args["rule"].clone())?,
             )?;
         }
@@ -154,12 +154,15 @@ impl Settings {
             self.disabled = serde_json::from_value(v.clone())?
         }
         if let Some(v) = args.get("retry") {
-            self.retry = v.as_bool().context("retry 应为布尔值")?
+            self.retry =
+                v.as_bool().context(crate::i18n::tr("retry 应为布尔值", "Expected a boolean for retry"))?
         }
         if let Some(v) = args.get("workers") {
-            self.workers =
-                v.as_u64().filter(|i| (1..=MAX_WORKERS as u64).contains(i)).context("并发数应为 1–5")?
-                    as usize
+            self.workers = v
+                .as_u64()
+                .filter(|i| (1..=MAX_WORKERS as u64).contains(i))
+                .context(crate::i18n::tr("并发数应为 1–5", "Parallel tasks must be 1–5"))?
+                as usize
         }
         self.save()
     }

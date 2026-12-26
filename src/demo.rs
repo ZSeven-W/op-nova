@@ -17,7 +17,7 @@ pub fn create(parent: &Path, flat: bool) -> Result<Library> {
         let dir = parent.join(if index == 1 {
             tr("轨道防线", "Orbital Defense").to_owned()
         } else {
-            tr_format!("轨道防线 {index}", "Orbital Defense {index}")
+            tr_format!("轨道防线 {0}", "Orbital Defense {0}", index)
         });
         match fs::create_dir(&dir) {
             Ok(()) => break dir,
@@ -26,24 +26,45 @@ pub fn create(parent: &Path, flat: bool) -> Result<Library> {
         }
     };
     let lib = Library::open(&dir, false)?;
-    let data: serde_json::Value = serde_json::from_str(tr(
-        include_str!("../examples/orbital-defense/plan.json"),
-        include_str!("../examples/orbital-defense/plan.en.json"),
-    ))?;
+    let mut data: serde_json::Value =
+        serde_json::from_str(if crate::i18n::resolved() == crate::i18n::Language::Chinese {
+            include_str!("../examples/orbital-defense/plan.json")
+        } else {
+            include_str!("../examples/orbital-defense/plan.en.json")
+        })?;
+    // Translate only the bundled seed before it becomes editable user data.
+    if !matches!(crate::i18n::resolved(), crate::i18n::Language::Chinese | crate::i18n::Language::English) {
+        let localize = |field: &mut serde_json::Value| {
+            if let Some(s) = field.as_str() {
+                *field = serde_json::Value::String(crate::i18n::example(s.trim()).to_string());
+            }
+        };
+        localize(&mut data["source"]);
+        localize(&mut data["plan"]["title"]);
+        localize(&mut data["plan"]["pitch"]);
+        for task in data["plan"]["tasks"].as_array_mut().unwrap() {
+            localize(&mut task["name"]);
+            localize(&mut task["brief"]);
+        }
+    }
     let brief = data["source"].as_str().expect("bundled example brief");
     library::atomic(&dir.join("game.md"), brief.as_bytes())?;
     design::change_dimension(&lib, if flat { "2D" } else { "3D" })?;
     design::publish(&lib, brief, &serde_json::from_value(data["plan"].clone())?)?;
     let mut script: Rules = serde_json::from_str(include_str!("../examples/orbital-defense/battle.json"))?;
-    if crate::i18n::english() {
-        // Share the example's balance and move order in both languages.
+    if crate::i18n::resolved() != crate::i18n::Language::Chinese {
+        // Preserve the example’s balance and move order across languages.
         let names = Rules::default();
         script.title = names.title;
         script.hero = names.hero;
         for (skill, source) in script.skills.iter_mut().zip(names.skills) {
             skill.name = source.name;
         }
-        for (wave, name) in script.waves.iter_mut().zip(["Sentinel", "Jammer", "Crimson Flagship"]) {
+        for (wave, name) in script.waves.iter_mut().zip([
+            tr("巡弋哨兵", "Sentinel"),
+            tr("干扰者", "Jammer"),
+            tr("赤曜旗舰", "Crimson Flagship"),
+        ]) {
             wave.name = name.into();
         }
     }

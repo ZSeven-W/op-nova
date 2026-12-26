@@ -34,13 +34,19 @@ impl Plan {
             tr("策划案需要标题及 1–12 个任务", "A plan needs a title and 1–12 tasks")
         );
         if self.game.as_ref().is_some_and(|g| !matches!(g, crate::play::Game::Battle { .. })) {
-            ensure!(self.tasks.iter().all(|t| t.kind != "battle"), "非战斗原型不能添加战斗脚本任务");
+            ensure!(
+                self.tasks.iter().all(|t| t.kind != "battle"),
+                crate::i18n::tr(
+                    "非战斗原型不能添加战斗脚本任务",
+                    "Only battles can have combat script tasks"
+                )
+            );
         }
         for t in &self.tasks {
             ensure!(
                 t.role.len() <= 32
                     && t.role.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_'),
-                "任务的素材用途无效"
+                crate::i18n::tr("任务的素材用途无效", "Invalid asset role")
             );
             ensure!(
                 ["image", "model", "battle"].contains(&t.kind.as_str())
@@ -106,9 +112,11 @@ pub fn context(lib: &Library, prompt: &str) -> Result<String> {
         prompt.into()
     } else {
         tr_format!(
-            "{} 游戏。整体游戏设定（保持一致）：\n{project}\n\n本次任务：\n{prompt}",
-            "{} game. Stay consistent with this game brief:\n{project}\n\nCurrent task:\n{prompt}",
-            dimension(lib)
+            "{0} 游戏。整体游戏设定（保持一致）：\n{1}\n\n本次任务：\n{2}",
+            "{0} game. Stay consistent with this game brief:\n{1}\n\nCurrent task:\n{2}",
+            dimension(lib),
+            project,
+            prompt
         )
     })
 }
@@ -116,9 +124,9 @@ pub fn prompt(idea: &str) -> String {
     format!(
         "{}\n原始创意\n{idea}\n{}",
         include_str!("plan_prompt.txt"),
-        tr(
-            "",
-            "Write all output, prompts, HUD strings, title, and task text in English. This overrides the language requirement above."
+        format_args!(
+            "Write the title, controls, player-facing text, prompts, HUD strings and tasks in {}. This overrides earlier language instructions. Keep protocol keys, file names and role identifiers unchanged.",
+            crate::i18n::language()
         )
     )
 }
@@ -144,7 +152,13 @@ pub fn publish(lib: &Library, idea: &str, plan: &Plan) -> Result<()> {
         );
     }
     let effective = detected.unwrap_or_else(|| dimension(lib));
-    ensure!(brief(lib)? == idea, "生成期间游戏描述已变化，原计划已保留。请再次拆分");
+    ensure!(
+        brief(lib)? == idea,
+        crate::i18n::tr(
+            "生成期间游戏描述已变化，原计划已保留。请再次拆分",
+            "The brief changed. Previous plan kept. Generate again."
+        )
+    );
     let path = lib.0.join("plan.json");
     if path.exists() {
         fs::copy(

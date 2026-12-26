@@ -46,7 +46,7 @@ pub(crate) fn build(work: &Path) -> Result<()> {
     }
     let _ = fs::remove_dir_all(&stage);
     result.with_context(|| {
-        tr_format!("Android 打包失败 · {}", "Android build failed · {}", work.join("build.log").display())
+        tr_format!("Android 打包失败 · {0}", "Android build failed · {0}", work.join("build.log").display())
     })
 }
 fn compile(work: &Path) -> Result<()> {
@@ -100,7 +100,7 @@ fn compile(work: &Path) -> Result<()> {
         let result = c
             .current_dir(work)
             .output()
-            .with_context(|| tr_format!("无法运行 {tool}", "Could not run {tool}"))?;
+            .with_context(|| tr_format!("无法运行 {0}", "Could not run {0}", tool))?;
         if !result.status.success() {
             let log = work.join("build.log");
             let output = [result.stdout, result.stderr].concat();
@@ -108,8 +108,10 @@ fn compile(work: &Path) -> Result<()> {
             let stage = c.get_args().next().unwrap_or_default().to_string_lossy();
             fs::write(&log, &output)?;
             anyhow::bail!(tr_format!(
-                "{tool} {stage} 失败 ({}) · {}",
-                "{tool} {stage} failed ({}) · {}",
+                "{0} {1} 失败 ({2}) · {3}",
+                "{0} {1} failed ({2}) · {3}",
+                tool,
+                stage,
                 result.status,
                 reason.lines().take(3).collect::<Vec<_>>().join(" / ")
             ));

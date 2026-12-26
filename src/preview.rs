@@ -150,9 +150,11 @@ impl Nova {
                 let count = map.iter().map(|s| s.matches('*').count()).sum::<usize>();
                 let height = (w * 0.71).min(h - 75.);
                 d = d.child(div().w(w).h(height).flex_shrink_0().child(Diorama(map.clone())));
-                let destination = if *mode == Mode::Push { "目标" } else { item };
-                format!(
-                    "{}    ·    {} × {}    ·    {} 步",
+                let destination =
+                    if *mode == Mode::Push { crate::i18n::tr("目标", "Target") } else { item };
+                tr_format!(
+                    "{0}    ·    {1} × {2}    ·    {3} 步",
+                    "{0}    ·    {1} × {2}    ·    {3} moves",
                     game.label(),
                     short(destination, 7),
                     count,
@@ -185,8 +187,9 @@ impl Nova {
                     }
                 }
                 d = d.child(duel);
-                format!(
-                    "{}    ·    {} 波敌人    ·    {} 回合",
+                tr_format!(
+                    "{0}    ·    {1} 波敌人    ·    {2} 回合",
+                    "{0}    ·    {1} waves    ·    {2} turns",
                     game.label(),
                     rules.waves.len(),
                     rules.turns
@@ -201,8 +204,9 @@ impl Nova {
                     }
                     d = d.child(intro).child(div().h(34.));
                 }
-                format!(
-                    "{}    ·    {} 幕    ·    {} 个结局",
+                tr_format!(
+                    "{0}    ·    {1} 幕    ·    {2} 个结局",
+                    "{0}    ·    {1} scenes    ·    {2} endings",
                     game.label(),
                     scenes.len(),
                     scenes.iter().filter(|s| s.choices.is_empty()).count()

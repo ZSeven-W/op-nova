@@ -13,6 +13,7 @@ mod desktop;
 mod discovery;
 mod dispatch;
 mod dispatch_panel;
+mod export_i18n;
 mod imported;
 mod library;
 mod mini;
@@ -59,7 +60,7 @@ fn main() -> Result<()> {
     }
     let mut root = default_dir();
     if args.first().is_some_and(|a| a == "--project") {
-        anyhow::ensure!(args.len() > 1, "缺少项目路径");
+        anyhow::ensure!(args.len() > 1, crate::i18n::tr("缺少项目路径", "Missing project path"));
         root = args[1].clone().into();
         args.drain(..2);
     }
@@ -70,6 +71,9 @@ fn main() -> Result<()> {
     ) {
         i18n::init();
     }
+    // Explicit overrides also work for headless exports. Without one, CLI and
+    // MCP retain their historical language unless a preference has been saved.
+    i18n::init_commands();
     if matches!(command, "-h" | "--help" | "help") {
         println!(
             "OP Nova {}\nUsage: op-nova [--project DIR] [gui | play | init | mcp | survival [--auto] | survival-export | demo [2D|3D] | COMMAND '[JSON object]']\n{}",
@@ -89,7 +93,10 @@ fn main() -> Result<()> {
             println!(
                 "{}",
                 acp::configure(
-                    args.get(1).ok_or_else(|| anyhow::anyhow!("需要 ACP 名称"))?,
+                    args.get(1).ok_or_else(|| anyhow::anyhow!(crate::i18n::tr(
+                        "需要 ACP 名称",
+                        "ACP name required"
+                    )))?,
                     command == "acp-enable"
                 )?
             );

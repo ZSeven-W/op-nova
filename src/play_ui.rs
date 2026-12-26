@@ -60,15 +60,23 @@ impl Nova {
                 row()
                     .gap(10.)
                     .child(action(
-                        chip(93., 36., FIELD)
-                            .child(ico(ROTATE, 16., INK))
-                            .child(txt("重开", 14., INK, 560)),
+                        chip(93., 36., FIELD).child(ico(ROTATE, 16., INK)).child(txt(
+                            crate::i18n::tr("重开", "Restart"),
+                            14.,
+                            INK,
+                            560,
+                        )),
                         v,
                         "play-reset",
                         retry,
                     ))
                     .child(action(
-                        chip(135., 36., ACTIVE).child(txt("退出试玩   Esc", 13., INK, 590)),
+                        chip(135., 36., ACTIVE).child(txt(
+                            crate::i18n::tr("退出试玩   Esc", "Exit   Esc"),
+                            13.,
+                            INK,
+                            590,
+                        )),
                         v,
                         "play-stop",
                         Nova::stop_game,
@@ -82,12 +90,12 @@ impl Nova {
                 .child(txt(
                     if scene.choices.is_empty() {
                         if scene.win {
-                            "结局   /   达成目标".into()
+                            crate::i18n::tr("结局   /   达成目标", "Ending   /   Success").into()
                         } else {
-                            "结局   /   另一个选择".into()
+                            crate::i18n::tr("结局   /   另一个选择", "Ending   /   Another path").into()
                         }
                     } else {
-                        format!("第 {:02} 幕", session.scene + 1)
+                        tr_format!("第 {0} 幕", "Scene {0}", format_args!("{:02}", session.scene + 1))
                     },
                     14.,
                     MINT,
@@ -118,7 +126,12 @@ impl Nova {
             }
             if scene.choices.is_empty() {
                 card = card.child(action(
-                    chip(138., 44., PRIMARY).child(txt("重新选择", 15., INK, 590)),
+                    chip(138., 44., PRIMARY).child(txt(
+                        crate::i18n::tr("重新选择", "Choose again"),
+                        15.,
+                        INK,
+                        590,
+                    )),
                     v,
                     "story-again",
                     retry,
@@ -236,26 +249,26 @@ impl Nova {
         let objective = match board.mode {
             Mode::Deliver => {
                 if board.carrying() {
-                    format!("把{item}送到投递点")
+                    tr_format!("把{0}送到投递点", "Deliver {0} to the exit", item)
                 } else {
-                    format!("每次运送一个{item}")
+                    tr_format!("每次运送一个{0}", "Carry one {0} per trip", item)
                 }
             }
             Mode::Collect => {
                 if board.progress() == board.total {
-                    "前往出口".into()
+                    crate::i18n::tr("前往出口", "Reach the exit").into()
                 } else {
-                    format!("收集全部{item}，从出口离开")
+                    tr_format!("收集全部{0}，从出口离开", "Collect all {0} and reach the exit", item)
                 }
             }
-            Mode::Push => format!("把{item}推到标记位置"),
+            Mode::Push => tr_format!("把{0}推到标记位置", "Push {0} onto the targets", item),
         };
         let mut side = glass(pos(x + bw + 44., (h - 398.) * 0.5, 276., 454.), 0.95)
             .flex_col()
             .p(22.)
             .gap(15.)
             .child(row().child(ico(PERSON, 17., MINT)).child(txt(short(hero, 12), 16., MINT, 650)))
-            .child(txt("当前目标", 13., MUTED, 540));
+            .child(txt(crate::i18n::tr("当前目标", "Objective"), 13., MUTED, 540));
         for line in design_ui::wrap(&objective, 13.) {
             side = side.child(txt(&objective[line], 17., INK, 620))
         }
@@ -264,11 +277,31 @@ impl Nova {
                 row()
                     .w(226.)
                     .justify_between()
-                    .child(txt(format!("进度   {} / {}", board.progress(), board.total), 14., GOLD, 620))
-                    .child(txt(format!("剩余 {} 步", board.limit - board.steps), 14., LILAC, 560)),
+                    .child(txt(
+                        tr_format!(
+                            "进度   {0} / {1}",
+                            "Progress   {0} / {1}",
+                            board.progress(),
+                            board.total
+                        ),
+                        14.,
+                        GOLD,
+                        620,
+                    ))
+                    .child(txt(
+                        tr_format!("剩余 {0} 步", "{0} moves left", board.limit - board.steps),
+                        14.,
+                        LILAC,
+                        560,
+                    )),
             )
             .child(line(228.))
-            .child(txt("方向键  /  WASD  /  点击相邻格", 13., MUTED, 500));
+            .child(txt(
+                crate::i18n::tr("方向键  /  WASD  /  点击相邻格", "Arrows  /  WASD  /  Tap a nearby tile"),
+                13.,
+                MUTED,
+                500,
+            ));
         let mut pad = div().relative().w(228.).h(110.);
         for (i, (dx, dy, d)) in [
             (1, 0, "M5 16L12 9L19 16"),
@@ -292,7 +325,12 @@ impl Nova {
             )));
         }
         side = side.child(pad).child(action(
-            chip(228., 38., FIELD).child(ico(BACK, 15., MUTED)).child(txt("撤回一步", 13., INK, 560)),
+            chip(228., 38., FIELD).child(ico(BACK, 15., MUTED)).child(txt(
+                crate::i18n::tr("撤回一步", "Undo"),
+                13.,
+                INK,
+                560,
+            )),
             v,
             "step-undo",
             |s| {
@@ -312,19 +350,34 @@ impl Nova {
                     .items_center()
                     .justify_center()
                     .child(txt(
-                        if won { "任务完成" } else { "步数用尽" },
+                        if won {
+                            crate::i18n::tr("任务完成", "Objective complete")
+                        } else {
+                            crate::i18n::tr("步数用尽", "Out of moves")
+                        },
                         24.,
                         if won { MINT } else { GOLD },
                         680,
                     ))
                     .child(txt(
-                        format!("{} 步  ·  {} / {}", board.steps, board.progress(), board.total),
+                        tr_format!(
+                            "{0} 步  ·  {1} / {2}",
+                            "{0} moves  ·  {1} / {2}",
+                            board.steps,
+                            board.progress(),
+                            board.total
+                        ),
                         13.,
                         MUTED,
                         500,
                     ))
                     .child(action(
-                        chip(132., 37., PRIMARY).child(txt("再玩一次", 14., INK, 620)),
+                        chip(132., 37., PRIMARY).child(txt(
+                            crate::i18n::tr("再玩一次", "Play again"),
+                            14.,
+                            INK,
+                            620,
+                        )),
                         v,
                         "board-again",
                         retry,

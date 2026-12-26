@@ -33,6 +33,13 @@ static int number(void){int32_t x;memcpy(&x,take(4),4);return x;}
 static int bounded(int lo,int hi){int n=number();if(n<lo||n>hi)invalid();return n;}
 static Label label(void){int n=bounded(0,2048);return (Label){take((size_t)n),n};}
 static void reset(void){idx=position=0;hp=maxhp;previous=-1;angle=-.47f;}
+// Optional localized text block. New players also read the original payload.
+enum UiWord { UI_WAVE, UI_WAVE_END, UI_TURN, UI_ENERGY, UI_NEXT_HIT, UI_VICTORY, UI_DEFEAT, UI_AGAIN,
+    UI_RESTART, UI_PREV_ASSET, UI_NEXT_ASSET, UI_DAMAGE, UI_SHIELD, UI_TAKEN, UI_DMG, UI_GUARD, UI_HEAL, UI_ROTATE_VIEW, UI_COUNT };
+static char ui[UI_COUNT][256]={"第","波","回合","能量","敌方下击","战斗胜利","防线失守","再战一局","重新开始","上一件","下一件","伤害","护盾","承伤","伤","防","疗","拖动旋转"};
+#ifdef _WIN32
+static wchar_t wide_ui[UI_COUNT][256];
+#endif
 static void parse(const unsigned char *data,size_t size){
     uint64_t start=0;
     if(size<16||memcmp(data+size-8,"OPFORGE1",8))invalid();
@@ -67,7 +74,19 @@ static void parse(const unsigned char *data,size_t size){
             a->x=bounded(1,8192);a->y=bounded(1,8192);a->bytes=take(4ull*a->x*a->y);
         }
     }
+    if(ptr<end){
+        bounded(UI_COUNT,UI_COUNT);
+        for(int i=0;i<UI_COUNT;i++){
+            Label s=label();
+            if(s.n>=sizeof ui[i])invalid();
+            memcpy(ui[i],s.p,s.n);ui[i][s.n]=0;
+        }
+    }
     if(ptr!=end)invalid();
+#ifdef _WIN32
+    for(int i=0;i<UI_COUNT;i++)
+        if(!MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,ui[i],-1,wide_ui[i],256))invalid();
+#endif
     reset();
 }
 static int result(void){return playing?(hp==0?-1:rows[idx][6]):0;}

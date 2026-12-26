@@ -299,7 +299,7 @@ impl ApplicationHandler for Desktop {
                     .session
                     .as_ref()
                     .map(|s| s.title.as_str())
-                    .unwrap_or("星潮突围")
+                    .unwrap_or(crate::i18n::tr("星潮突围", "Star Surge"))
             } else {
                 "OP Nova"
             })
@@ -724,7 +724,7 @@ pub fn capture(lib: Library, out: &str, small: bool, mode: Option<usize>) -> Res
     let mut host = WgpuWindowHost::new_offscreen(w, h, 1.)?;
     let mut studio = Nova::new(lib)?;
     if let Some(k) = mode {
-        anyhow::ensure!(k <= 8, "无效工作区");
+        anyhow::ensure!(k <= 8, crate::i18n::tr("无效工作区", "Invalid workspace"));
         if k == 8 {
             studio.start_game()?;
         } else if k >= 4 {

@@ -104,14 +104,15 @@ fn run(dir: &Path, exe: &str, args: &[&str]) -> Result<()> {
         .args(args)
         .current_dir(dir)
         .output()
-        .with_context(|| tr_format!("未找到 {exe}", "Could not find {exe}"))?;
+        .with_context(|| tr_format!("未找到 {0}", "Could not find {0}", exe))?;
     if !status.status.success() {
         let error = String::from_utf8_lossy(&status.stderr);
         let log = dir.join("build.log");
         fs::write(&log, format!("{}\n{error}", String::from_utf8_lossy(&status.stdout)))?;
         bail!(tr_format!(
-            "{exe} 失败，请查看 {} · {}",
-            "{exe} failed. See {} · {}",
+            "{0} 失败，请查看 {1} · {2}",
+            "{0} failed. See {1} · {2}",
+            exe,
             log.display(),
             error.lines().next().unwrap_or("")
         ))
@@ -133,7 +134,14 @@ pub fn build_with_appid(
     if crate::publish::CHANNELS.contains(&target) {
         return crate::publish::prepare(lib, target, name, appid);
     }
-    ensure!(TARGETS.contains(&target), "当前编辑器不支持此目标，请选择 {}", TARGETS.join("、"));
+    ensure!(
+        TARGETS.contains(&target),
+        tr_format!(
+            "当前编辑器不支持此目标，请选择 {0}",
+            "Unsupported target. Choose {0}",
+            TARGETS.join("、")
+        )
+    );
     let doc = crate::design::Design::load(lib)?;
     if let Some(plan) = doc.plan
         && let Some(game) = &plan.game
@@ -142,16 +150,22 @@ pub fn build_with_appid(
             if target == "web" {
                 return crate::mini::build(lib, target, name, "");
             }
-            ensure!(target == std::env::consts::OS, "该原型目前支持本机桌面打包");
+            ensure!(
+                target == std::env::consts::OS,
+                crate::i18n::tr("该原型目前支持本机桌面打包", "Choose local desktop or Web for this game")
+            );
             let path = crate::star_pack::prototype(lib, plan)?;
             return Ok(json!({"path":path,"target":target,"prototype":true}));
         }
         ensure!(
             crate::project::authored(lib)? == crate::battle::read(lib, crate::battle::LIVE)?,
-            "请先在战斗页应用当前脚本"
+            crate::i18n::tr("请先在战斗页应用当前脚本", "Apply the current battle script first")
         );
     } else if lib.0.join("plan.json").is_file() && crate::design::read_plan(lib, &doc.text).is_none() {
-        anyhow::bail!("设计已更改，请先重新生成游戏");
+        anyhow::bail!(crate::i18n::tr(
+            "设计已更改，请先重新生成游戏",
+            "The brief changed. Generate again."
+        ));
     }
     let entries = lib.list()?;
     let battle = crate::battle::read(lib, crate::battle::LIVE)?;
@@ -255,8 +269,10 @@ pub fn build_with_appid(
         fs::write(work.join("AndroidManifest.xml"), manifest)?;
         fs::write(
             work.join("Player.java"),
-            include_str!("../native/Player.java")
-                .replace("// FORGE_COMBAT", include_str!("../native/Battle.java")),
+            include_str!("../native/Player.java").replace(
+                "// FORGE_COMBAT",
+                &crate::export_i18n::template(include_str!("../native/Battle.java")),
+            ),
         )?;
         crate::android::build(&work)?;
         dir.join("Preview.apk")
@@ -318,7 +334,11 @@ fn apple(
     }
     fs::write(
         work.join("Player.swift"),
-        concat!(include_str!("../native/Player.swift"), "\n", include_str!("../native/Battle.swift")),
+        crate::export_i18n::template(concat!(
+            include_str!("../native/Player.swift"),
+            "\n",
+            include_str!("../native/Battle.swift")
+        )),
     )?;
     run(
         work,

@@ -108,7 +108,7 @@ impl Job {
         }
         // A failed log write must not cause a second, billable request.
         if let Err(err) = record.write(lib) {
-            eprintln!("{}", tr_format!("记录调度结果失败 {err}", "Failed to log run: {err}"));
+            eprintln!("{}", tr_format!("记录调度结果失败 {0}", "Failed to log run: {0}", err));
         }
         result
     }
@@ -133,7 +133,10 @@ impl Job {
             if let Some(snapshot) = &refs {
                 ensure!(
                     snapshot == &crate::references::list(lib)? && preference == design::preference(lib),
-                    "参考或维度已改变，请重新生成"
+                    crate::i18n::tr(
+                        "参考或维度已改变，请重新生成",
+                        "Reference or dimension changed. Generate again."
+                    )
                 );
             }
             ensure!(
@@ -156,8 +159,8 @@ impl Job {
         };
         if self.route.candidates.is_empty() {
             bail!(tr_format!(
-                "{}没有可用工具，请在「模型调度」检查登录和分配规则",
-                "No tools for {}. Check sign-in and Model routing.",
+                "{0}没有可用工具，请在「模型调度」检查登录和分配规则",
+                "No tools for {0}. Check sign-in and Model routing.",
                 routing::label(self.kind)
             ))
         }
@@ -174,7 +177,7 @@ impl Job {
                 && crate::discovery::login(&t.provider) == Some(false)
             {
                 record.attempts.push(Attempt { target: t.clone(), status: "未登录".into(), ms: 0 });
-                errors.push(tr_format!("{} · 未登录", "{} · Signed out", t.provider));
+                errors.push(tr_format!("{0} · 未登录", "{0} · Signed out", t.provider));
                 continue;
             }
             record.status = "运行中".into();
@@ -201,9 +204,15 @@ impl Job {
                 }
                 Err(e) => {
                     let msg = format!("{e:#}");
-                    let reason = if msg.contains("超时") || msg.contains("timed out") {
+                    let reason = if msg.contains("超时")
+                        || msg.contains("timed out")
+                        || msg.contains(tr("生成超时", "Generation timed out"))
+                    {
                         "超时"
-                    } else if msg.contains("未登录") || msg.contains("not signed in") {
+                    } else if msg.contains("未登录")
+                        || msg.contains("not signed in")
+                        || msg.contains(tr("未登录", "Signed out"))
+                    {
                         "未登录"
                     } else if msg.contains("JSON") || msg.contains("field") || msg.contains("expected") {
                         "输出无效"
@@ -222,14 +231,14 @@ impl Job {
                         );
                     }
                     if self.route.candidates.len() == 1 {
-                        return Err(e.context(tr_format!("{} 任务失败", "{} task failed", t.provider)));
+                        return Err(e.context(tr_format!("{0} 任务失败", "{0} task failed", t.provider)));
                     }
                 }
             }
         }
         bail!(tr_format!(
-            "{}。详情见设置中的执行记录",
-            "{}. See Run history for details.",
+            "{0}。详情见设置中的执行记录",
+            "{0}. See Run history for details.",
             errors.join(tr("，", ", "))
         ))
     }
@@ -281,8 +290,8 @@ pub fn jobs(s: &Settings, plan: &design::Plan, flat: bool, ids: &[usize]) -> Res
             && let Some(b) = &mut battle
         {
             b.ids.push(i);
-            b.name = tr_format!("合并 {} 项战斗要求", "Combined combat tasks: {}", b.ids.len());
-            b.prompt.push_str(&tr_format!("\n{}：{}", "\n{}: {}", t.name, t.brief));
+            b.name = tr_format!("合并 {0} 项战斗要求", "Combined combat tasks: {0}", b.ids.len());
+            b.prompt.push_str(&tr_format!("\n{0}：{1}", "\n{0}: {1}", t.name, t.brief));
             continue;
         }
         let mut route = routing::resolve(s, k, false);
@@ -340,7 +349,13 @@ fn reserve(lib: &Library, jobs: &[Job]) -> Result<Vec<fs::File>> {
                 .create(true)
                 .truncate(false)
                 .open(folder.join(format!("task-{id}.lock")))?;
-            file.try_lock().with_context(|| format!("「{}」正在另一个队列制作，请等待完成", job.name))?;
+            file.try_lock().with_context(|| {
+                tr_format!(
+                    "「{0}」正在另一个队列制作，请等待完成",
+                    "Another queue is working on {0}. Please wait.",
+                    job.name
+                )
+            })?;
             reservations.push(file);
         }
     }
@@ -355,7 +370,10 @@ pub fn batch_jobs(
 ) -> Result<Value> {
     let project = design::brief(lib)?;
     let dimension = design::dimension(lib);
-    ensure!(design::read_plan(lib, &project).as_ref() == Some(plan), "制作清单已改变，请重新预览");
+    ensure!(
+        design::read_plan(lib, &project).as_ref() == Some(plan),
+        crate::i18n::tr("制作清单已改变，请重新预览", "Task list changed. Preview again.")
+    );
     // The CLI, MCP and the desktop queue can be open on one project. Reserve
     // selected tasks before starting any provider, including tasks still waiting.
     let _reservations = reserve(lib, &jobs)?;
@@ -365,9 +383,18 @@ pub fn batch_jobs(
         let j = &jobs[i];
         let execute = || -> Result<Value> {
             if j.kind == 3 {
-                ensure!(original == crate::project::revisions(lib), "队列运行期间战斗草稿已更改，未覆盖");
+                ensure!(
+                    original == crate::project::revisions(lib),
+                    crate::i18n::tr(
+                        "队列运行期间战斗草稿已更改，未覆盖",
+                        "The battle draft changed and was preserved."
+                    )
+                );
             }
-            ensure!(design::read_plan(lib, &project).as_ref() == Some(plan), "制作清单已更新");
+            ensure!(
+                design::read_plan(lib, &project).as_ref() == Some(plan),
+                crate::i18n::tr("制作清单已更新", "Task list updated")
+            );
             let value = j.run(lib, None, &project, dimension)?;
             if let Some(file) = value["file"].as_str() {
                 crate::project::attach(lib, plan, j.ids[0], file)?;
@@ -422,7 +449,7 @@ pub fn api(lib: &Library, mut s: Settings, args: &Value) -> Result<Value> {
         }
         return Ok(json!({"jobs":jobs(&s,&plan,design::flat(lib),&ids)?,"workers":s.workers}));
     }
-    ensure!(op == "preview", "未知调度操作");
+    ensure!(op == "preview", crate::i18n::tr("未知调度操作", "Unknown scheduling action"));
     let mut routes = json!({});
     for k in routing::ORDER {
         routes[NAMES[k]] =

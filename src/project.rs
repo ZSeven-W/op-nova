@@ -30,7 +30,7 @@ fn document(lib: &Library) -> Result<Option<Value>> {
         return Ok(None);
     }
     let path = lib.path("plan.json")?;
-    ensure!(path.metadata()?.len() < 512 * 1024, "制作清单过大");
+    ensure!(path.metadata()?.len() < 512 * 1024, crate::i18n::tr("制作清单过大", "Task list too large"));
     let v: Value = serde_json::from_slice(&fs::read(path)?)?;
     Ok(design::matches_project(lib, &v, &design::brief(lib)?).then_some(v))
 }
@@ -56,7 +56,7 @@ pub fn role(t: &Task) -> &str {
     }
 }
 pub fn attach(lib: &Library, plan: &Plan, index: usize, file: &str) -> Result<()> {
-    let task = plan.tasks.get(index).context("没有此任务")?;
+    let task = plan.tasks.get(index).context(crate::i18n::tr("没有此任务", "Task not found"))?;
     if task.kind == "battle" {
         return Ok(());
     }
@@ -69,7 +69,12 @@ pub fn attach(lib: &Library, plan: &Plan, index: usize, file: &str) -> Result<()
     if serde_json::from_value::<Plan>(doc["plan"].clone())? != *plan {
         return Ok(());
     }
-    let image = lib.list()?.into_iter().find(|a| a.file == file).context("找不到制作结果")?.image;
+    let image = lib
+        .list()?
+        .into_iter()
+        .find(|a| a.file == file)
+        .context(crate::i18n::tr("找不到制作结果", "Missing task output"))?
+        .image;
     if image != (task.kind == "image" || design::flat(lib))
         || (matches!(slot, "background" | "item" | "exit" | "wall") && !image)
     {
@@ -172,12 +177,18 @@ impl Nova {
         Ok(())
     }
     pub fn start_game(&mut self) -> Result<()> {
-        ensure!(self.busy.is_none(), "制作中，请在任务结束后运行");
-        ensure!(self.composing.is_empty(), "请先确认正在输入的文字");
+        ensure!(
+            self.busy.is_none(),
+            crate::i18n::tr("制作中，请在任务结束后运行", "Wait until production finishes")
+        );
+        ensure!(
+            self.composing.is_empty(),
+            crate::i18n::tr("请先确认正在输入的文字", "Finish typing first")
+        );
         let fresh = design::Design::load(&self.lib)?;
         ensure!(
             fresh.text == self.design.text && fresh.flat == self.design.flat,
-            "项目已变更，请刷新后运行"
+            crate::i18n::tr("项目已变更，请刷新后运行", "Project changed. Refresh before playing.")
         );
         self.scan()?;
         self.design.plan = fresh.plan;
@@ -228,42 +239,43 @@ impl Nova {
     #[cfg(test)]
     pub fn local_plan(&mut self, n: usize) -> Result<()> {
         use crate::play::Mode;
-        ensure!(self.busy.is_none(), "请先等待生成结束");
+        ensure!(self.busy.is_none(), crate::i18n::tr("请先等待生成结束", "Wait for generation to finish"));
         let text = self.design.text.trim();
-        ensure!(!text.is_empty(), "先写下你的游戏构想");
+        ensure!(!text.is_empty(), crate::i18n::tr("先写下你的游戏构想", "Describe your game first"));
         let title: String = text
             .chars()
             .skip_while(|ch| ch.is_whitespace())
             .take_while(|ch| !ch.is_control() && !"，。！？,.!？".contains(*ch))
             .take(15)
             .collect();
-        let title = if title.is_empty() { "我的游戏".to_string() } else { title };
-        let pitch = crate::project::LOCAL[n];
+        let title =
+            if title.is_empty() { crate::i18n::tr("我的游戏", "My game").to_string() } else { title };
+        let pitch = local_modes()[n];
         let game = if n == 3 {
             Game::Battle { rules: Box::new(duel(&title)) }
         } else {
             let (mode, item, map, limit) = match n {
                 1 => (
                     Mode::Deliver,
-                    "包裹",
+                    crate::i18n::tr("包裹", "Parcel"),
                     vec!["@...#...*", ".##.#.#..", "..*.E.##.", "#.#......", "....##..*"],
                     75,
                 ),
                 2 => (
                     Mode::Push,
-                    "箱子",
+                    crate::i18n::tr("箱子", "Box"),
                     vec!["..#...#..", ".@.*..+..", "..#...#..", "...*..+..", "..#...#.."],
                     38,
                 ),
                 _ => (
                     Mode::Collect,
-                    "晶石",
+                    crate::i18n::tr("晶石", "Crystal"),
                     vec!["@..#...*.", ".#.#.#.#.", "*#...#.#E", ".###.#.#.", "...*..#.."],
                     52,
                 ),
             };
             Game::World {
-                hero: "旅人".into(),
+                hero: crate::i18n::tr("旅人", "Traveler").into(),
                 item: item.into(),
                 mode,
                 map: map.into_iter().map(String::from).collect(),
@@ -272,21 +284,39 @@ impl Nova {
         };
         let battle = n == 3;
         let tasks = [
-            ("image", "background", "场景背景"),
-            (if self.design.flat { "image" } else { "model" }, "hero", "玩家主角"),
-            if battle { ("battle", "", "战斗脚本") } else { ("image", "item", "关卡物品") },
+            ("image", "background", crate::i18n::tr("场景背景", "Background")),
+            (
+                if self.design.flat { "image" } else { "model" },
+                "hero",
+                crate::i18n::tr("玩家主角", "Player"),
+            ),
+            if battle {
+                ("battle", "", crate::i18n::tr("战斗脚本", "Battle script"))
+            } else {
+                ("image", "item", crate::i18n::tr("关卡物品", "Level item"))
+            },
         ]
         .into_iter()
         .map(|(kind, role, name)| Task {
             kind: kind.into(),
             role: role.into(),
             name: name.into(),
-            brief: format!("为《{title}》的{pitch}制作{name}，结合项目设定。"),
+            brief: tr_format!(
+                "为《{1}》的{2}制作{0}，结合项目设定。",
+                "Create {0} for {1} using the game brief. Mode: {2}.",
+                name,
+                title,
+                pitch
+            ),
         })
         .collect();
         let plan = Plan {
             title,
-            pitch: format!("本地原型 · {pitch}。可直接运行，或按清单制作专属素材。"),
+            pitch: tr_format!(
+                "本地原型 · {0}。可直接运行，或按清单制作专属素材。",
+                "Local game · {0}. Play now or create custom assets.",
+                pitch
+            ),
             tasks,
             game: Some(game),
         };
@@ -300,24 +330,49 @@ impl Nova {
     }
 }
 #[cfg(test)]
-pub const LOCAL: [&str; 4] = ["探索收集", "往返投递", "推箱解谜", "回合对战"];
+pub fn local_modes() -> [&'static str; 4] {
+    [
+        crate::i18n::tr("探索收集", "Collect"),
+        crate::i18n::tr("往返投递", "Deliver"),
+        crate::i18n::tr("推箱解谜", "Push boxes"),
+        crate::i18n::tr("回合对战", "Turn-based combat"),
+    ]
+}
 pub fn duel(title: &str) -> Rules {
     use battle::{Enemy, Skill};
     Rules {
         title: title.into(),
-        hero: "挑战者".into(),
+        hero: crate::i18n::tr("挑战者", "Challenger").into(),
         model: String::new(),
         background: String::new(),
         sprite: String::new(),
         hp: 80,
         turns: 12,
         skills: [
-            Skill { name: "突刺".into(), damage: 16, heal: 0, guard: 0, energy: 1 },
-            Skill { name: "格挡".into(), damage: 4, heal: 4, guard: 18, energy: 1 },
-            Skill { name: "破阵".into(), damage: 42, heal: 0, guard: 0, energy: -3 },
+            Skill {
+                name: crate::i18n::tr("突刺", "Thrust").into(),
+                damage: 16,
+                heal: 0,
+                guard: 0,
+                energy: 1,
+            },
+            Skill {
+                name: crate::i18n::tr("格挡", "Block").into(),
+                damage: 4,
+                heal: 4,
+                guard: 18,
+                energy: 1,
+            },
+            Skill {
+                name: crate::i18n::tr("破阵", "Breakthrough").into(),
+                damage: 42,
+                heal: 0,
+                guard: 0,
+                energy: -3,
+            },
         ],
         waves: vec![Enemy {
-            name: "守关者".into(),
+            name: crate::i18n::tr("守关者", "Guardian").into(),
             hp: 135,
             rage: 4,
             pattern: vec![8, 22, 11],

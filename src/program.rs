@@ -41,9 +41,15 @@ impl Program {
                 && valid(&self.goal, 90)
                 && (1..=8).contains(&self.systems.len())
                 && self.systems.iter().all(|s| valid(s, 100)),
-            "请简化操作说明、目标与系统描述"
+            crate::i18n::tr(
+                "请简化操作说明、目标与系统描述",
+                "Shorten controls, goals and system descriptions"
+            )
         );
-        ensure!(!self.code.is_empty() && self.code.len() <= 96 * 1024, "脚本为空或过长");
+        ensure!(
+            !self.code.is_empty() && self.code.len() <= 96 * 1024,
+            crate::i18n::tr("脚本为空或过长", "Script is empty or too long")
+        );
         Ok(())
     }
     pub fn dimension(&self) -> Result<&'static str> {
@@ -61,12 +67,21 @@ impl Program {
             .commands
             .iter()
             .any(|c| matches!(c[0].as_str(), Some("box" | "sphere" | "model" | "actor")));
-        ensure!(camera == objects, "3D 场景的首帧需要同时设置相机和几何体");
+        ensure!(
+            camera == objects,
+            crate::i18n::tr(
+                "3D 场景的首帧需要同时设置相机和几何体",
+                "First 3D frame needs a camera and geometry"
+            )
+        );
         Ok(if camera { "3D" } else { "2D" })
     }
     pub fn probe(&self) -> Result<()> {
         let mut run = Machine::new(self, &Default::default())?;
-        ensure!(!run.commands.is_empty(), "脚本未绘制初始画面");
+        ensure!(
+            !run.commands.is_empty(),
+            crate::i18n::tr("脚本未绘制初始画面", "Script did not draw the first frame")
+        );
         run.input.down.insert("w".into(), true);
         run.input.click = true;
         run.input.fire = true;
@@ -112,7 +127,11 @@ pub struct Machine {
     previous: Instant,
 }
 fn js_err(err: rquickjs::CaughtError<'_>) -> anyhow::Error {
-    anyhow::anyhow!("玩法脚本错误 · {}", err.to_string().chars().take(160).collect::<String>())
+    anyhow::anyhow!(tr_format!(
+        "玩法脚本错误 · {0}",
+        "Game script error · {0}",
+        err.to_string().chars().take(160).collect::<String>()
+    ))
 }
 impl Machine {
     pub fn new(spec: &Program, art: &BTreeMap<String, String>) -> Result<Self> {
@@ -164,19 +183,24 @@ impl Machine {
             let f: Function = cx.globals().get("__step").catch(&cx).map_err(js_err)?;
             f.call((dt, keys)).catch(&cx).map_err(js_err)
         })?;
-        ensure!(output.len() < 450000, "帧数据超过上限");
-        let (commands, end): (Vec<Value>, Option<(bool, String)>) =
-            serde_json::from_str(&output).context("游戏帧格式无效")?;
-        ensure!(commands.len() <= 4096, "绘制指令过多");
+        ensure!(output.len() < 450000, crate::i18n::tr("帧数据超过上限", "Frame data too large"));
+        let (commands, end): (Vec<Value>, Option<(bool, String)>) = serde_json::from_str(&output)
+            .context(crate::i18n::tr("游戏帧格式无效", "Invalid game frame"))?;
+        ensure!(commands.len() <= 4096, crate::i18n::tr("绘制指令过多", "Too many draw commands"));
         for c in &commands {
-            let Some(kind) = c.get(0).and_then(Value::as_str) else { bail!("绘制指令无效") };
+            let Some(kind) = c.get(0).and_then(Value::as_str) else {
+                bail!(crate::i18n::tr("绘制指令无效", "Invalid draw command"))
+            };
             let valid = match kind {
                 "camera" | "box" | "sphere" | "model" | "light" | "actor" => true,
                 "rect" | "line" | "sprite" => c[1].is_number() || kind == "sprite" && c[1].is_string(),
                 "circle" | "ring" | "poly" | "text" | "gradient" | "glow" => true,
                 _ => false,
             };
-            ensure!(valid, "未知绘制指令或非有限坐标");
+            ensure!(
+                valid,
+                crate::i18n::tr("未知绘制指令或非有限坐标", "Unknown command or invalid coordinates")
+            );
         }
         self.motion.advance(&commands, dt)?;
         self.commands = Rc::new(commands);

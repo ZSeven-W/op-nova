@@ -37,7 +37,10 @@ fn assets(lib: &Library, game: &Game, plan: Option<&design::Plan>) -> Result<Ass
         {
             continue;
         }
-        let entry = entries.iter().find(|e| e.file == file).context("项目引用的素材缺失")?;
+        let entry = entries
+            .iter()
+            .find(|e| e.file == file)
+            .context(crate::i18n::tr("项目引用的素材缺失", "A project asset is missing"))?;
         let id = if let Some(id) = seen.get(&file) {
             *id
         } else {
@@ -139,7 +142,10 @@ fn write_files(dir: &Path, data: &mut Value, assets: &Assets, limit: u64) -> Res
 pub fn build(lib: &Library, target: &str, name: Option<&str>, appid: &str) -> Result<Value> {
     let wx = target == "wxgame";
     let doc = design::Design::load(lib)?;
-    ensure!(!lib.0.join("plan.json").exists() || doc.plan.is_some(), "设计已更改，请先重新生成游戏");
+    ensure!(
+        !lib.0.join("plan.json").exists() || doc.plan.is_some(),
+        crate::i18n::tr("设计已更改，请先重新生成游戏", "The brief changed. Generate again.")
+    );
     let plan = doc.plan.as_ref();
     let game = match plan.and_then(|p| p.game.as_ref()) {
         Some(g) if !matches!(g, Game::Battle { .. }) => {
@@ -147,8 +153,14 @@ pub fn build(lib: &Library, target: &str, name: Option<&str>, appid: &str) -> Re
             g.clone()
         }
         _ => {
-            let live = battle::read(lib, battle::LIVE)?.context("请先生成游戏或应用战斗脚本")?;
-            ensure!(crate::project::authored(lib)?.as_ref() == Some(&live), "请先应用当前战斗脚本");
+            let live = battle::read(lib, battle::LIVE)?.context(crate::i18n::tr(
+                "请先生成游戏或应用战斗脚本",
+                "Create a game or apply the battle script first",
+            ))?;
+            ensure!(
+                crate::project::authored(lib)?.as_ref() == Some(&live),
+                crate::i18n::tr("请先应用当前战斗脚本", "Apply the current battle script first")
+            );
             Game::Battle { rules: Box::new(live) }
         }
     };
@@ -156,7 +168,7 @@ pub fn build(lib: &Library, target: &str, name: Option<&str>, appid: &str) -> Re
         Game::Battle { rules } => &rules.title,
         _ => "OP Nova",
     });
-    ensure!(crate::play::valid(title, 120), "游戏名称无效");
+    ensure!(crate::play::valid(title, 120), crate::i18n::tr("游戏名称无效", "Invalid game name"));
     let dir = lib.0.join("Builds").join(format!("{target}-{}", stamp()));
     let folder = dir.join("game");
     fs::create_dir_all(&folder)?;
@@ -208,7 +220,7 @@ pub fn build(lib: &Library, target: &str, name: Option<&str>, appid: &str) -> Re
                 || appid.len() == 18
                     && appid.starts_with("wx")
                     && appid[2..].bytes().all(|b| b.is_ascii_hexdigit()),
-            "微信小游戏 AppID 无效"
+            crate::i18n::tr("微信小游戏 AppID 无效", "Invalid WeChat Games AppID")
         );
         fs::write(
             folder.join("game.json"),
@@ -222,36 +234,59 @@ pub fn build(lib: &Library, target: &str, name: Option<&str>, appid: &str) -> Re
         )?;
         "wx,require('./runtime.js')"
     } else {
-        fs::write(folder.join("index.html"), include_bytes!("../native/mini/index.html"))?;
+        fs::write(
+            folder.join("index.html"),
+            crate::export_i18n::template(include_str!("../native/mini/index.html")),
+        )?;
         fs::write(folder.join("game.css"), include_bytes!("../native/mini/game.css"))?;
         "null,window.NovaRuntime"
     };
-    fs::write(folder.join("runtime.js"), include_bytes!("../native/runtime.js"))?;
+    fs::write(
+        folder.join("runtime.js"),
+        crate::export_i18n::template(include_str!("../native/runtime.js")),
+    )?;
     let payload =
         serde_json::to_string(&data)?.replace('\u{2028}', "\\u2028").replace('\u{2029}', "\\u2029");
     let js = format!(
         "(function(host, runtime, data, create){{\n'use strict';\n{}\n{}\n{}\n}})({env},{payload},function(){{return ({program});}});",
-        include_str!("../native/mini/scene.js"),
-        include_str!("../native/mini/levels.js"),
-        include_str!("../native/mini/player.js")
+        crate::export_i18n::template(include_str!("../native/mini/scene.js")),
+        crate::export_i18n::template(include_str!("../native/mini/levels.js")),
+        crate::export_i18n::template(include_str!("../native/mini/player.js"))
     );
     fs::write(folder.join("game.js"), js)?;
     let sizes =
         fs::read_dir(&folder)?.map(|e| Ok(e?.metadata()?.len())).collect::<std::io::Result<Vec<_>>>()?;
     let raw = sizes.iter().sum::<u64>();
     if wx && raw > limit {
-        bail!("微信小游戏主包超出 4 MiB，请精简资源或网格")
+        bail!(crate::i18n::tr(
+            "微信小游戏主包超出 4 MiB，请精简资源或网格",
+            "WeChat Games package exceeds 4 MiB. Reduce assets or meshes."
+        ))
     }
     if target == "xiaohongshu" {
-        ensure!(raw <= 30 * mib && sizes.len() <= 2000, "小红书离线包展开后超过预算")
+        ensure!(
+            raw <= 30 * mib && sizes.len() <= 2000,
+            crate::i18n::tr("小红书离线包展开后超过预算", "RedNote package exceeds the unpacked limit")
+        )
     }
     if target == "btoy" {
-        ensure!(folder.join("index.html").metadata()?.len() <= 1_000_000, "Toy 入口超过 1 MB")
+        ensure!(
+            folder.join("index.html").metadata()?.len() <= 1_000_000,
+            crate::i18n::tr("Toy 入口超过 1 MB", "Toy entry exceeds 1 MB")
+        )
     }
     let path = dir.join(format!("{target}.zip"));
     crate::platform::zip_contents(&folder, &path, target == "taptap")?;
     let bytes = path.metadata()?.len();
-    ensure!(bytes <= limit, "{target} 压缩包超过 {} 字节，请精简资源", limit);
+    ensure!(
+        bytes <= limit,
+        tr_format!(
+            "{0} 压缩包超过 {1} 字节，请精简资源",
+            "{0} package exceeds {1} bytes. Reduce assets.",
+            target,
+            limit
+        )
+    );
     let info = json!({
         "target":target,"name":title,"path":path,"folder":folder,
         "bytes":bytes,"unpacked_bytes":raw,"entries":sizes.len(),"assets":assets.files.len(),
@@ -290,10 +325,10 @@ pub(crate) fn douyin_source(stage: &Path, portrait: bool) -> Result<()> {
     fs::write(dir.join("main.js"), include_bytes!("../native/mini/douyin.mjs"))?;
     let js = fs::read_to_string(dir.join("game.js"))?;
     let core = js.replacen("})(null,window.NovaRuntime,", "})(host,runtime,", 1);
-    ensure!(core != js, "抖音入口不匹配");
+    ensure!(core != js, crate::i18n::tr("抖音入口不匹配", "Douyin entry mismatch"));
     fs::write(dir.join("core.js"), format!("export default function play(host,runtime){{\n{core}\n}}"))?;
     fs::remove_file(dir.join("game.js"))?;
-    let runtime = include_str!("../native/runtime.js");
+    let runtime = crate::export_i18n::template(include_str!("../native/runtime.js"));
     fs::write(
         dir.join("runtime.js"),
         format!("const module={{exports:{{}}}};\n{runtime}\nexport default module.exports;"),

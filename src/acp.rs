@@ -209,7 +209,7 @@ pub fn exchange<R: BufRead, W: Write>(
     )?;
     ensure!(
         end["stopReason"] == "end_turn" && !content.trim().is_empty(),
-        tr_format!("ACP 未完成回复 · {}", "Incomplete ACP reply · {}", end["stopReason"])
+        tr_format!("ACP 未完成回复 · {0}", "Incomplete ACP reply · {0}", end["stopReason"])
     );
     Ok(content)
 }

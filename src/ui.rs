@@ -545,8 +545,8 @@ impl Nova {
                             .child(txt(
                                 if let Some(m) = self.spec() {
                                     tr_format!(
-                                        "OP Studio   ·   {} 个部件",
-                                        "OP Studio   ·   {} parts",
+                                        "OP Studio   ·   {0} 个部件",
+                                        "OP Studio   ·   {0} parts",
                                         m.parts.len()
                                     )
                                 } else if self.is_model() {
@@ -663,8 +663,8 @@ impl Nova {
                     .child(txt(&self.current, 14., INK, 550))
                     .child(txt(
                         tr_format!(
-                            "{} 个网格   ·   {} 个三角面",
-                            "{} meshes   ·   {} triangles",
+                            "{0} 个网格   ·   {1} 个三角面",
+                            "{0} meshes   ·   {1} triangles",
                             mesh.pieces.len(),
                             mesh.triangles
                         ),
@@ -674,8 +674,8 @@ impl Nova {
                     ))
                     .child(txt(
                         tr_format!(
-                            "{} 个动画片段   ·   静态预览",
-                            "{} clips   ·   Static preview",
+                            "{0} 个动画片段   ·   静态预览",
+                            "{0} clips   ·   Static preview",
                             mesh.clips
                         ),
                         13.,
@@ -813,14 +813,14 @@ impl Render for Nova {
         let message = if let Some((_, since)) = &self.busy {
             if self.batch_running {
                 tr_format!(
-                    "制作清单运行中   ·   {} s",
-                    "Running queue   ·   {} s",
+                    "制作清单运行中   ·   {0} s",
+                    "Running queue   ·   {0} s",
                     since.elapsed().as_secs()
                 )
             } else {
                 tr_format!(
-                    "正在处理    {} s   ·   可以继续编辑其他素材",
-                    "Working   ·   {} s   ·   You can edit other assets",
+                    "正在处理    {0} s   ·   可以继续编辑其他素材",
+                    "Working   ·   {0} s   ·   You can edit other assets",
                     since.elapsed().as_secs()
                 )
             }

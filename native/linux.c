@@ -64,7 +64,7 @@ static gboolean paint(GtkWidget *widget,cairo_t *target,gpointer data){
         draw(cr,0,0,0,w,h,0,1);
         draw(cr,1,pad,119,w/2-pad-24,h-285,.77f,0);
         draw(cr,2+wave,w/2+24,119,w/2-pad-24,h-285,-.77f,0);
-        g_snprintf(buf,sizeof buf,"第 %d / %d 波      ·      回合 %d / %d",wave+1,waves,state[4],rounds);
+        g_snprintf(buf,sizeof buf,"%s %d / %d %s  ·  %s %d / %d",ui[UI_WAVE],wave+1,waves,ui[UI_WAVE_END],ui[UI_TURN],state[4],rounds);
         box(cr,(GdkRectangle){w/2-150,12,300,42},0x12172a,14);text(cr,w/2-148,21,296,17,0xffffff,buf);
         for(int i=0;i<2;i++){
             int x=i?w/2+38:pad,bw=w/2-pad-38,now=i?state[1]:hp,full=i?cap[wave]:maxhp;
@@ -74,26 +74,29 @@ static gboolean paint(GtkWidget *widget,cairo_t *target,gpointer data){
             text(cr,x,63,bw,18,0xffffff,buf);box(cr,(GdkRectangle){x,94,bw,9},0x32374f,4);
             if(now>0)box(cr,(GdkRectangle){x,94,MAX(8,bw*now/full),9},color,4);
         }
-        if(result())button(cr,3,(GdkRectangle){w/2-154,h-113,308,64},0xb6a1ff,result()>0?"战斗胜利 · 再战一局":"防线失守 · 重新开始",NULL);
+        if(result()){
+            g_snprintf(buf,sizeof buf,"%s · %s",ui[result()>0?UI_VICTORY:UI_DEFEAT],ui[result()>0?UI_AGAIN:UI_RESTART]);
+            button(cr,3,(GdkRectangle){w/2-154,h-113,308,64},0xb6a1ff,buf,NULL);
+        }
         else{
-            g_snprintf(buf,sizeof buf,"能量 %d / 5    ·    敌方下击 %d",state[2],state[5]);
+            g_snprintf(buf,sizeof buf,"%s %d / 5  ·  %s %d",ui[UI_ENERGY],state[2],ui[UI_NEXT_HIT],state[5]);
             text(cr,0,h-137,w,16,0xffffff,buf);
             int bw=(w-2*pad-24)/3;U colors[]={0x70eaff,0x89ecc4,0xcab0ff};
             for(int i=0;i<3;i++){
                 char *skill=title(cards[i].name);
                 g_snprintf(buf,sizeof buf,"%d  %s",i+1,skill);g_free(skill);
-                char info[160];
-                g_snprintf(info,sizeof info,"伤害 %d   护盾 %d   能量 %+d",cards[i].damage,cards[i].guard,cards[i].energy);
+                char info[1024];
+                g_snprintf(info,sizeof info,"%s %d   %s %d   %s %+d",ui[UI_DAMAGE],cards[i].damage,ui[UI_SHIELD],cards[i].guard,ui[UI_ENERGY],cards[i].energy);
                 button(cr,i,(GdkRectangle){pad+i*(bw+12),h-94,bw,70},state[i+7]<0?0x747893:colors[i],buf,info);
             }
         }
-        button(cr,4,(GdkRectangle){w-119,13,94,40},0xc6cbec,"重开  R",NULL);
+        button(cr,4,(GdkRectangle){w-119,13,94,40},0xc6cbec,ui[UI_RESTART],NULL);
     }else{
         char *label=title(assets[refs[position]].name);
         g_snprintf(buf,sizeof buf,"%s    ·    %d / %d",label,position+1,count);g_free(label);
         text(cr,0,18,w,20,0xffffff,buf);draw(cr,position,30,65,w-60,h-162,angle,0);
-        button(cr,0,(GdkRectangle){38,h-75,158,48},0xbaacff,"上一件",NULL);
-        button(cr,1,(GdkRectangle){w-196,h-75,158,48},0xbaacff,"下一件",NULL);
+        button(cr,0,(GdkRectangle){38,h-75,158,48},0xbaacff,ui[UI_PREV_ASSET],NULL);
+        button(cr,1,(GdkRectangle){w-196,h-75,158,48},0xbaacff,ui[UI_NEXT_ASSET],NULL);
     }
     cairo_destroy(cr);cairo_set_source_surface(target,image,0,0);cairo_paint(target);cairo_surface_destroy(image);
     shown=1;return TRUE;

@@ -81,7 +81,7 @@ pub fn change_part(m: &mut Model3d, part: &str, patch: &Value) -> Result<()> {
                     | "clearcoat"
                     | "opacity"
             ),
-            tr_format!("未知属性 {k}", "Unknown property: {k}")
+            tr_format!("未知属性 {0}", "Unknown property: {0}", k)
         );
         v[k] = x.clone()
     }

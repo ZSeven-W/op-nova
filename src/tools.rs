@@ -294,7 +294,7 @@ pub fn invoke(
     let reply = response.context(tr("生成超时", "Generation timed out"))??;
     ensure!(
         ok || (streaming && !reply.trim().is_empty()),
-        tr_format!("工具执行失败，查看 {}", "Tool failed. See {}", dir.join("run.log").display())
+        tr_format!("工具执行失败，查看 {0}", "Tool failed. See {0}", dir.join("run.log").display())
     );
     Ok(reply)
 }
@@ -335,8 +335,8 @@ pub fn execute(
     fs::create_dir_all(&folder)?;
     let mut brief = match k {
         0 if planning => crate::design::prompt(&tr_format!(
-            "{}。{prompt}",
-            "{}. {prompt}",
+            "{0}。{1}",
+            "{0}. {1}",
             if crate::design::preference(lib) == "auto" {
                 tr(
                     "根据用户玩法和参考画面自主选 2D 或真正的 3D。需要纵深、第一人称、驾驶、飞行或自由镜头时优先 3D。",
@@ -349,22 +349,23 @@ pub fn execute(
                 )
             } else {
                 tr("3D 游戏", "3D game")
-            }
+            },
+            prompt
         )),
         3 => {
             crate::battle::brief(before.context(tr("缺少战斗脚本", "Missing battle script"))?, prompt, lib)?
         }
 
-        0 => tr_format!(
-            "将创意润色成简洁、具体、可执行的中文视觉设计提示词。只返回提示词，最多 180 字，不要运行工具。\n{prompt}",
-            "Rewrite the idea as a concrete visual design prompt in English. Return only the prompt, up to 180 characters. Do not run tools.\n{prompt}"
+        0 => format!(
+            "Rewrite the idea as a concrete visual design prompt in {}. Return only the prompt, up to 180 characters. Do not run tools.\n{prompt}",
+            crate::i18n::language()
         ),
         1 => format!(
             "Use the built-in image generation tool to produce ONE new image. Copy the generated image into the current working directory as result.png. Do not edit other files. No code drawing or substitute graphics. Creative brief: {prompt}"
         ),
         _ => format!(
             r##"Design a 3D asset. Reply only with one JSON object, no tools, no code or Markdown. Format {{"name":"{}","parts":[{{"id":"body","kind":"sphere","at":[0,0,0],"size":[110,90,80],"rotate":[0,0,0],"color":"#ff9900"}}]}}. Use 1-48 uniquely named parts. Allowed kinds box, sphere, cylinder, torus, cone, capsule. +Y up, +Z toward viewer, rotation XYZ degrees, size 1..230, center model around origin with overall size 200 units. Brief: {prompt}"##,
-            tr("中文名称", "English name")
+            format_args!("{} name", crate::i18n::language())
         ),
     };
     let mut reference = None;
@@ -519,8 +520,8 @@ pub fn execute(
             if let Ok(e) = serde_json::from_str::<Value>(line) {
                 if e["type"] == "error" {
                     bail!(tr_format!(
-                        "OpenCode 生成失败，查看 {}",
-                        "OpenCode failed. See {}",
+                        "OpenCode 生成失败，查看 {0}",
+                        "OpenCode failed. See {0}",
                         folder.display()
                     ))
                 }
@@ -531,7 +532,7 @@ pub fn execute(
         }
         ensure!(
             !parts.is_empty(),
-            tr_format!("OpenCode 未返回文本，查看 {}", "No text from OpenCode. See {}", folder.display())
+            tr_format!("OpenCode 未返回文本，查看 {0}", "No text from OpenCode. See {0}", folder.display())
         );
         answer = parts;
     }
@@ -548,7 +549,10 @@ pub fn execute(
             answer.split_once("---NOVA-JS---").map_or((answer.as_str(), None), |(h, c)| (h, Some(c)));
         let mut document = parse_json(header)?;
         if let Some(code) = program {
-            ensure!(document["game"]["kind"] == "script", "AI 返回了不匹配的玩法数据");
+            ensure!(
+                document["game"]["kind"] == "script",
+                crate::i18n::tr("AI 返回了不匹配的玩法数据", "The generated game does not match the plan")
+            );
             document["game"]["code"] = json!(
                 code.trim()
                     .trim_start_matches("```javascript")
@@ -568,7 +572,10 @@ pub fn execute(
         let mut rules: crate::battle::Rules = serde_json::from_value(parse_json(&answer)?)?;
         ensure!(
             rules != crate::battle::Rules::default() || crate::design::brief(lib)?.trim().is_empty(),
-            "模型原样返回了示例关卡，请调整需求后重试"
+            crate::i18n::tr(
+                "模型原样返回了示例关卡，请调整需求后重试",
+                "The model copied the example level. Revise the brief and try again."
+            )
         );
         crate::project::fill_art(lib, &mut rules)?;
         rules.validate(lib)?;
@@ -579,7 +586,7 @@ pub fn execute(
             parse_json(&answer).ok().and_then(|v| v["text"].as_str().map(String::from)).unwrap_or(answer);
         ensure!(
             !s.trim().is_empty(),
-            tr_format!("未收到文字，请查看 {}", "No text received. See {}", trace.display())
+            tr_format!("未收到文字，请查看 {0}", "No text received. See {0}", trace.display())
         );
         return Ok(Product::Text(s.trim().to_owned()));
     }
@@ -592,14 +599,14 @@ pub fn execute(
         };
         ensure!(
             path.is_file() && path.canonicalize()?.starts_with(folder.canonicalize()?),
-            tr_format!("未收到图片，请查看 {}", "No image received. See {}", trace.display())
+            tr_format!("未收到图片，请查看 {0}", "No image received. See {0}", trace.display())
         );
         let data = fs::read(&path)?;
         crate::library::validate_image(&data)?;
-        Ok(Product::File(path, Some(tr_format!("生成图-{}", "Image-{}", stamp()))))
+        Ok(Product::File(path, Some(tr_format!("生成图-{0}", "Image-{0}", stamp()))))
     } else {
         let mut v = parse_json(&answer).with_context(|| {
-            tr_format!("没有收到模型，查看 {}", "No model received. See {}", trace.display())
+            tr_format!("没有收到模型，查看 {0}", "No model received. See {0}", trace.display())
         })?;
         if let Some(file) = v["file"].as_str() {
             let path = folder.join(file).canonicalize()?;

@@ -53,8 +53,9 @@ pub fn choose(folder: bool) -> Result<Option<PathBuf>> {
     }
     let out = cmd.output().map_err(|e| {
         anyhow::anyhow!(tr_format!(
-            "打开文件选择器需要 zenity · {e}",
-            "Install zenity for the file picker · {e}"
+            "打开文件选择器需要 zenity · {0}",
+            "Install zenity for the file picker · {0}",
+            e
         ))
     })?;
     Ok(out.status.success().then(|| PathBuf::from(String::from_utf8_lossy(&out.stdout).trim_end())))
@@ -168,7 +169,15 @@ pub fn zip_contents(root: &Path, target: &Path, wrap: bool) -> Result<()> {
         Ok(())
     }
     let mut zip = ZipWriter::new(fs::File::create_new(target)?);
-    append(&mut zip, if wrap { root.parent().context("Missing archive root")? } else { root }, root)?;
+    append(
+        &mut zip,
+        if wrap {
+            root.parent().context(crate::i18n::tr("缺少归档根目录", "Missing archive root"))?
+        } else {
+            root
+        },
+        root,
+    )?;
     zip.finish()?;
     Ok(())
 }

@@ -28,7 +28,7 @@ impl Motion {
             let id = c[1].as_str().unwrap_or_default();
             ensure!(
                 !id.is_empty() && id.len() <= 64 && live.len() < 24 && live.insert(id.to_owned()),
-                "Actor ids must be unique (max 24)"
+                crate::i18n::tr("角色编号必须唯一，最多 24 个", "Actor ids must be unique (max 24)")
             );
             let root = V::new(number(&c[2]), number(&c[3]), number(&c[4]));
             let yaw = number(&c[5]);

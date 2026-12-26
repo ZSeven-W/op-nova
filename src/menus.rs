@@ -99,8 +99,8 @@ impl Nova {
                 )
             }
             Menu::Language => (
-                "Language / 语言",
-                labels(&[tr("跟随系统", "System default"), "简体中文", "English"]),
+                tr("语言", "Language"),
+                Language::OPTIONS.iter().map(|l| l.label().to_owned()).collect(),
                 Language::OPTIONS.iter().position(|option| *option == i18n::current()),
             ),
             Menu::Project => (
@@ -111,7 +111,7 @@ impl Nova {
                     tr("试玩 · 星潮突围", "Play Star Surge"),
                     tr("打开示例 · 轨道防线", "Open Orbital Defense"),
                     tr("回到设计实验室", "Return to Design Lab"),
-                    "Language / 语言",
+                    tr("语言", "Language"),
                     tr("软件更新…", "Software update…"),
                 ]),
                 None,
@@ -132,7 +132,7 @@ impl Nova {
                             tr("胶囊", "Capsule"),
                         ]
                         .iter()
-                        .map(|v| tr_format!("添加部件  /  {v}", "Add part  /  {v}")),
+                        .map(|v| tr_format!("添加部件  /  {0}", "Add part  /  {0}", v)),
                     );
                 }
                 (tr("添加素材", "Add asset"), items, None)
@@ -167,9 +167,9 @@ impl Nova {
                 tr("打包当前游戏", "Build current game"),
                 labels(&[
                     match std::env::consts::OS {
-                        "macos" => "macOS / Apple 芯片 .app",
-                        "windows" => "Windows / 本机 .zip",
-                        _ => "Linux / 本机 .zip",
+                        "macos" => crate::i18n::tr("macOS / Apple 芯片 .app", "macOS / Apple silicon .app"),
+                        "windows" => crate::i18n::tr("Windows / 本机 .zip", "Windows / Local .zip"),
+                        _ => crate::i18n::tr("Linux / 本机 .zip", "Linux / Local .zip"),
                     },
                     tr("Web / 离线网页 .zip", "Web / Offline site .zip"),
                 ]),
@@ -381,8 +381,9 @@ impl Nova {
                 4 => {
                     let n = tools::extras()?.len();
                     self.note(tr_format!(
-                        "已读取 {n} 个外部工具，内置工具可直接选择",
-                        "External tools loaded: {n}. Built-in tools are ready."
+                        "已读取 {0} 个外部工具，内置工具可直接选择",
+                        "External tools loaded: {0}. Built-in tools are ready.",
+                        n
                     ))
                 }
                 _ => {
@@ -509,7 +510,52 @@ impl Nova {
             }))
             .child(sheet)
     }
+    fn language_menu(&self, v: &Entity<Self>, w: f32, h: f32) -> Div {
+        let width = 630f32.min(w - 24.);
+        let height = 393.;
+        let cell = (width - 56.) / 3.;
+        let mut sheet = glass(pos((w - width) * 0.5, (h - height) * 0.5, width, height), 0.99)
+            .child(pos(22., 19., width - 90., 28.).child(title(tr("语言", "Language"))))
+            .child(action(pos(width - 53., 12., 35., 34.).child(ico_btn(CLOSE)), v, "close", |_| Ok(())));
+        for (i, &language) in Language::OPTIONS.iter().enumerate() {
+            let current = language == i18n::current();
+            let slot = i.saturating_sub(1);
+            let (x, y, size) = if i == 0 {
+                (20., 59., width - 40.)
+            } else {
+                (20. + (slot % 3) as f32 * (cell + 8.), 109. + (slot / 3) as f32 * 45., cell)
+            };
+            let tag = if i == 0 { i18n::resolved().label() } else { language.code() };
+            let button = subtle(
+                pos(x, y, size, 38.)
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .px(11.)
+                    .bg(c(if current { ACTIVE } else { FIELD })),
+            )
+            .child(txt(language.label(), 14., if current { LILAC } else { INK }, 600))
+            .child(if current {
+                row().child(ico("M5 12l4 4 10-10", 16., LILAC))
+            } else {
+                row().child(txt(tag, 11., MUTED, 500))
+            });
+            sheet =
+                sheet.child(action(button, v, ("option", i), move |s| s.choose_option(Menu::Language, i)));
+        }
+        pos(0., 0., w, h)
+            .child(action(
+                div().size_full().bg(Color::rgba_u8(5, 6, 16, 0.68)),
+                v,
+                "dismiss-language",
+                |_| Ok(()),
+            ))
+            .child(sheet)
+    }
     pub(super) fn popup(&self, v: &Entity<Self>, m: Menu, w: f32, h: f32) -> Div {
+        if m == Menu::Language {
+            return self.language_menu(v, w, h);
+        }
         if m == Menu::Publish {
             return self.publish_panel(v, w, h);
         }

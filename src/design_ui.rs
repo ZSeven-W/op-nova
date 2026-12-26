@@ -69,7 +69,13 @@ pub(super) fn wrap(s: &str, max: f32) -> Vec<std::ops::Range<usize>> {
             word_start = None;
             continue;
         }
-        let n = if ch.is_ascii() { 0.59 } else { 1. };
+        let n = if ch.is_ascii() {
+            0.59
+        } else if (0x3000..=0xd7ff).contains(&(ch as u32)) || ch as u32 > 0xffff {
+            1.
+        } else {
+            0.68
+        };
         if at > start && width + n > max && !ch.is_ascii_whitespace() {
             // CJK and words wider than the field can break at a character.
             let (end, used) = word_start.take().filter(|_| ch.is_ascii_graphic()).unwrap_or((at, width));
@@ -152,6 +158,14 @@ impl Nova {
             && !self.typing
         {
             let (topic, a, b) = ideas[self.design.idea % ideas.len()];
+            // Long localized examples get the full field width instead of
+            // ellipsizing both sentences at the right edge.
+            let mut lines = v_flex().gap(5.);
+            for sentence in [a, b] {
+                for part in wrap(sentence, (w - 47.) / 15.) {
+                    lines = lines.child(txt(sentence[part].trim(), 15., 0x9ca5be, 450));
+                }
+            }
             let ghost = v_flex()
                 .w(w)
                 .h(h)
@@ -162,12 +176,12 @@ impl Nova {
                 .border_1()
                 .border_color(c(0x383d54))
                 .child(row().gap(7.).child(ico(SPARK, 16., 0xab9adf)).child(txt(
-                    tr_format!("灵感示例   /   {topic}", "Try an idea   /   {topic}"),
+                    tr_format!("灵感示例   /   {0}", "Try an idea   /   {0}", topic),
                     12.,
                     0xb4a4e5,
                     550,
                 )))
-                .child(v_flex().gap(7.).child(txt(a, 15., 0x9ca5be, 450)).child(txt(b, 15., 0x9ca5be, 450)))
+                .child(lines)
                 .child(div().flex_1())
                 .child(
                     div()
@@ -192,9 +206,9 @@ impl Nova {
                             },
                         ))
                         .child(action(
-                            chip(108., 32., 0x25243d)
-                                .child(txt(tr("使用示例", "Use idea"), 12., 0xd3c6ff, 550))
-                                .child(ico("M6 18L18 6M7 6h11v11", 14., LILAC)),
+                            chip(112., 32., 0x25243d)
+                                .child(ico("M5 5h14M5 10h10M5 15h5M17 13v8M13 17h8", 15., LILAC))
+                                .child(txt(tr("使用示例", "Use idea"), 12., 0xd3c6ff, 550)),
                             v,
                             "example",
                             move |s| {
@@ -310,7 +324,7 @@ impl Nova {
                     row()
                         .gap(14.)
                         .child(txt(
-                            tr_format!("制作清单   ·   {} 项", "Tasks   ·   {}", plan.tasks.len()),
+                            tr_format!("制作清单   ·   {0} 项", "Tasks   ·   {0}", plan.tasks.len()),
                             14.,
                             LILAC,
                             650,
@@ -530,7 +544,7 @@ impl Nova {
                             reference.ratio,
                         );
                         let label = if reference.item.video {
-                            tr_format!("视频 · {}帧", "Video · {}", reference.item.frames)
+                            tr_format!("视频 · {0}帧", "Video · {0}", reference.item.frames)
                         } else {
                             tr("图片", "Image").into()
                         };

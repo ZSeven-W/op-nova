@@ -136,7 +136,7 @@ impl Profile {
                     || self.appid.len() == 18
                         && self.appid.starts_with("wx")
                         && self.appid[2..].bytes().all(|b| b.is_ascii_hexdigit()),
-                "微信小游戏 AppID 格式无效"
+                crate::i18n::tr("微信小游戏 AppID 格式无效", "Invalid WeChat Games AppID")
             );
             ensure!(
                 self.version.is_empty()
@@ -144,10 +144,16 @@ impl Profile {
                         && self.version.split('.').all(|x| !x.is_empty()
                             && x.len() <= 6
                             && x.bytes().all(|b| b.is_ascii_digit())),
-                "版本格式示例 1.0.0"
+                crate::i18n::tr("版本格式示例 1.0.0", "Example version 1.0.0")
             );
         } else if id == "taptap" {
-            ensure!(number(&self.appid) && number(&self.dev_id), "TapTap 开发者和应用 ID 应为正整数");
+            ensure!(
+                number(&self.appid) && number(&self.dev_id),
+                crate::i18n::tr(
+                    "TapTap 开发者和应用 ID 应为正整数",
+                    "TapTap IDs must be positive integers"
+                )
+            );
         }
         Ok(())
     }
@@ -160,7 +166,7 @@ impl Profile {
     }
 }
 fn check_target(id: &str) -> Result<()> {
-    ensure!(CHANNELS.contains(&id), "不支持的小游戏平台");
+    ensure!(CHANNELS.contains(&id), crate::i18n::tr("不支持的小游戏平台", "Unsupported platform"));
     Ok(())
 }
 pub fn list() -> Value {
@@ -251,7 +257,10 @@ fn run(bin: &Path, argv: &[String], cwd: &Path) -> Result<Value> {
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
-        .context("无法启动平台 CLI，请检查安装和登录状态")?;
+        .context(crate::i18n::tr(
+            "无法启动平台 CLI，请检查安装和登录状态",
+            "Could not start the official CLI. Check installation and login.",
+        ))?;
     let mut pipe = child.stdout.take().unwrap();
     let (tx, rx) = std::sync::mpsc::sync_channel(1);
     std::thread::spawn(move || {
@@ -268,7 +277,10 @@ fn run(bin: &Path, argv: &[String], cwd: &Path) -> Result<Value> {
         if start.elapsed() > Duration::from_secs(720) {
             let _ = child.kill();
             let _ = child.wait();
-            bail!("上传超时，结果未知，请先查看平台后台");
+            bail!(crate::i18n::tr(
+                "上传超时，结果未知，请先查看平台后台",
+                "Upload timed out. Check the portal."
+            ));
         }
         std::thread::sleep(Duration::from_millis(100));
     };
@@ -286,8 +298,11 @@ fn run(bin: &Path, argv: &[String], cwd: &Path) -> Result<Value> {
     }
     ensure!(
         status.success() && reply["ok"] != false && reply["success"] != false && reply["cancelled"] != true,
-        "官方 CLI 未确认成功（退出码 {}），请核对授权、权限及平台记录",
-        status.code().unwrap_or(-1)
+        tr_format!(
+            "官方 CLI 未确认成功（退出码 {0}），请核对授权、权限及平台记录",
+            "CLI exit code {0}. Check permissions and upload history.",
+            status.code().unwrap_or(-1)
+        )
     );
     Ok(reply)
 }
@@ -301,7 +316,7 @@ fn receipt(id: &str, v: &Value) -> Result<Value> {
                 && value["success"] != false
                 && value["ok"] != false
                 && value["status"] != "failed",
-            "平台未确认上传成功"
+            crate::i18n::tr("平台未确认上传成功", "Platform did not confirm upload")
         );
     }
     let mut fields = json!({});
@@ -353,27 +368,47 @@ fn receipt(id: &str, v: &Value) -> Result<Value> {
         }
         _ => false,
     };
-    ensure!(ok, "未获得可确认的上传回执，请先在平台核对，勿重复提交");
+    ensure!(
+        ok,
+        crate::i18n::tr(
+            "未获得可确认的上传回执，请先在平台核对，勿重复提交",
+            "Missing receipt. Check the portal before retrying."
+        )
+    );
     Ok(fields)
 }
 fn upload(lib: &Library, id: &str, ticket: &str) -> Result<Value> {
     check_target(id)?;
-    let suffix = ticket.strip_prefix(id).and_then(|t| t.strip_prefix('-')).context("请先为该平台打包")?;
+    let suffix = ticket
+        .strip_prefix(id)
+        .and_then(|t| t.strip_prefix('-'))
+        .context(crate::i18n::tr("请先为该平台打包", "Build for this platform first"))?;
     ensure!(
         suffix.len() < 80
             && suffix.split('-').count() == 3
             && suffix.split('-').all(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())),
-        "无效的构建编号"
+        crate::i18n::tr("无效的构建编号", "Invalid build ID")
     );
     let root = local(lib);
     let mut info: Value = serde_json::from_slice(
-        &fs::read(root.join("prepared").join(format!("{ticket}.json"))).context("请在本机重新打包")?,
+        &fs::read(root.join("prepared").join(format!("{ticket}.json")))
+            .context(crate::i18n::tr("请在本机重新打包", "Rebuild locally"))?,
     )?;
-    ensure!(info["state"] == "prepared", "该构建已有回执，请先在平台核对");
+    ensure!(
+        info["state"] == "prepared",
+        crate::i18n::tr("该构建已有回执，请先在平台核对", "Receipt exists. Check the portal.")
+    );
     let profile: Profile = serde_json::from_value(info["profile"].clone())?;
     profile.validate(id)?;
-    ensure!(profile.ready(id), "请先配置平台 ID 和版本，再重新打包");
-    let bin = executable(id).with_context(|| format!("请先安装并登录 {}", tool(id)))?;
+    ensure!(
+        profile.ready(id),
+        crate::i18n::tr(
+            "请先配置平台 ID 和版本，再重新打包",
+            "Set the platform ID and version, then rebuild."
+        )
+    );
+    let bin = executable(id)
+        .with_context(|| tr_format!("请先安装并登录 {0}", "Install and sign in to {0}", tool(id)))?;
     let project = lib.0.join("Builds").join(ticket);
     let package = project.join(format!("{id}.zip"));
     ensure!(
@@ -381,14 +416,20 @@ fn upload(lib: &Library, id: &str, ticket: &str) -> Result<Value> {
             && info["build"] == ticket
             && !package.is_symlink()
             && package.metadata()?.len() == info["bytes"].as_u64().unwrap_or_default(),
-        "包体已变化，请重新打包"
+        crate::i18n::tr("包体已变化，请重新打包", "Package changed. Rebuild.")
     );
     let bytes = fs::read(&package)?;
-    ensure!(info["sha256"] == digest(&bytes), "包体已变化，请重新打包");
+    ensure!(
+        info["sha256"] == digest(&bytes),
+        crate::i18n::tr("包体已变化，请重新打包", "Package changed. Rebuild.")
+    );
     // Ignore edits to the expanded preview, including hidden credentials.
     // A single-use staging directory also blocks concurrent or accidental retries.
     let stage = root.join(ticket);
-    fs::create_dir(&stage).context("该包已尝试上传，请核对平台记录后重新打包")?;
+    fs::create_dir(&stage).context(crate::i18n::tr(
+        "该包已尝试上传，请核对平台记录后重新打包",
+        "Upload attempted. Check the portal first.",
+    ))?;
     if matches!(id, "douyin" | "wxgame") {
         let mut zip = zip::ZipArchive::new(Cursor::new(bytes))?;
         zip.extract(stage.join("game"))?;
@@ -405,7 +446,7 @@ fn upload(lib: &Library, id: &str, ticket: &str) -> Result<Value> {
             let result = run(&bin, &args, &stage)?;
             ensure!(
                 result["ok"] == true && result["api_compatibility"]["status"] != "failed",
-                "抖音小站转换未通过，未上传"
+                crate::i18n::tr("抖音小站转换未通过，未上传", "Douyin conversion failed. Upload stopped.")
             );
             if args[0] == "template" {
                 crate::mini::douyin_source(&stage, portrait)?;
@@ -419,13 +460,14 @@ fn upload(lib: &Library, id: &str, ticket: &str) -> Result<Value> {
         let result = run(&bin, &check, &stage)?;
         ensure!(
             result["dry_run"] == true || result["dryRun"] == true || result["data"]["dryRun"] == true,
-            "未获得平台预检回执，已停止上传"
+            crate::i18n::tr("未获得平台预检回执，已停止上传", "Preflight failed. Upload stopped.")
         );
     }
     let mut v = run(&bin, &argv, &stage)?;
     if id == "wxgame" {
         v = serde_json::from_slice(
-            &fs::read(stage.join("wechat-result.json")).context("请在微信后台核对上传结果")?,
+            &fs::read(stage.join("wechat-result.json"))
+                .context(crate::i18n::tr("请在微信后台核对上传结果", "Check upload in WeChat"))?,
         )?;
     }
     info["receipt"] = receipt(id, &v)?;
@@ -436,7 +478,10 @@ fn upload(lib: &Library, id: &str, ticket: &str) -> Result<Value> {
 pub fn api(lib: &Library, a: &Value) -> Result<Value> {
     let id = a["target"].as_str().unwrap_or("");
     for key in ["op", "target", "appid", "dev_id", "version", "build"] {
-        ensure!(a.get(key).is_none_or(Value::is_string), "参数 {key} 需要字符串");
+        ensure!(
+            a.get(key).is_none_or(Value::is_string),
+            tr_format!("参数 {0} 需要字符串", "Expected a string for {0}", key)
+        );
     }
     match a["op"].as_str().unwrap_or("list") {
         "list" => Ok(list()),
@@ -455,10 +500,19 @@ pub fn api(lib: &Library, a: &Value) -> Result<Value> {
             prepare_profile(lib, id, None, &p)
         }
         "upload" => {
-            ensure!(a["confirm"] == true, "上传需要显式确认 confirm=true");
-            upload(lib, id, a["build"].as_str().context("缺少本机构建编号")?)
+            ensure!(
+                a["confirm"] == true,
+                crate::i18n::tr("上传需要显式确认 confirm=true", "Upload requires confirm=true")
+            );
+            upload(
+                lib,
+                id,
+                a["build"]
+                    .as_str()
+                    .context(crate::i18n::tr("缺少本机构建编号", "Missing local build ID"))?,
+            )
         }
-        _ => bail!("未知上传操作"),
+        _ => bail!(crate::i18n::tr("未知上传操作", "Unknown upload action")),
     }
 }
 
@@ -473,7 +527,10 @@ pub struct Panel {
 
 impl crate::studio::Nova {
     pub fn select_channel(&mut self, i: usize) -> Result<()> {
-        ensure!(!self.publishing.pending, "请等待当前操作结束");
+        ensure!(
+            !self.publishing.pending,
+            crate::i18n::tr("请等待当前操作结束", "Wait for the current task")
+        );
         if self.publishing.selected != i {
             self.publishing = Panel::default()
         }
@@ -490,7 +547,10 @@ impl crate::studio::Nova {
     pub fn publish_job(&mut self, send: bool) -> Result<()> {
         ensure!(self.busy.is_none(), tr("请等待当前任务结束", "Wait for the current task to finish"));
         if self.mode == 3 {
-            ensure!(self.lab.applied, "请先应用当前战斗脚本")
+            ensure!(
+                self.lab.applied,
+                crate::i18n::tr("请先应用当前战斗脚本", "Apply the current battle script first")
+            )
         }
         let id = CHANNELS[self.publishing.selected];
         let lib = self.lib.clone();
@@ -500,7 +560,7 @@ impl crate::studio::Nova {
         if send {
             ensure!(
                 info["state"] == "prepared" && info["channel"] == id && info["profile"] == json!(p),
-                "目标已变化，请重新打包"
+                crate::i18n::tr("目标已变化，请重新打包", "Target changed. Rebuild.")
             );
         } else {
             self.publishing.info = Value::Null;

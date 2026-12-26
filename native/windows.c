@@ -63,7 +63,7 @@ static void paint(HDC target){
         int pad=w/18;
         draw(1,pad,136,w/2-pad-20,h-318,.77f,0);draw(2+wave,w/2+20,136,w/2-pad-20,h-318,-.77f,0);
         box(w/2-165,14,330,48,0x11152b,26);
-        swprintf(buf,2304,L"第 %d / %d 波     ·     回合 %d / %d",wave+1,waves,r[4],rounds);
+        swprintf(buf,2304,L"%ls %d / %d %ls  ·  %ls %d / %d",wide_ui[UI_WAVE],wave+1,waves,wide_ui[UI_WAVE_END],wide_ui[UI_TURN],r[4],rounds);
         text(buf,w/2-165,14,330,48,18,0xf5f6fc,1);
         for(int i=0;i<2;i++){
             int x=i?w/2+50:pad,bw=w/2-50-pad,now=i?r[1]:hp,full=i?cap[wave]:maxhp;
@@ -73,30 +73,30 @@ static void paint(HDC target){
             if(now>0)box(x,109,bw*now/full,9,color,8);
         }
         if(previous>=0){
-            swprintf(buf,2304,L"伤害 %d     ·     承伤 %d",damage,loss);
+            swprintf(buf,2304,L"%ls %d     ·     %ls %d",wide_ui[UI_DAMAGE],damage,wide_ui[UI_TAKEN],loss);
             text(buf,0,h-200,w,34,16,0xffffff,0);
         }
         box(w/2-167,h-163,334,40,0x10152c,26);
         if(endState){
-            text(endState>0?L"战斗胜利":L"防线失守",w/2-160,h-163,320,40,22,0xffffff,1);
-            button(3,w/2-105,h-100,210,62,0xb9a5ff,L"再战一局",0);
+            text(endState>0?wide_ui[UI_VICTORY]:wide_ui[UI_DEFEAT],w/2-160,h-163,320,40,22,0xffffff,1);
+            button(3,w/2-105,h-100,210,62,0xb9a5ff,wide_ui[UI_AGAIN],0);
         }else{
-            swprintf(buf,2304,L"能量 %d / 5     ·     敌方下击 %d",r[2],r[5]);
+            swprintf(buf,2304,L"%ls %d / 5  ·  %ls %d",wide_ui[UI_ENERGY],r[2],wide_ui[UI_NEXT_HIT],r[5]);
             text(buf,w/2-160,h-163,320,40,17,0xffffff,1);
             const U palette[]={0x73dfff,0x8aefc5,0xc6adff};
             int bw=(w-2*pad-28)/3;
             for(int i=0;i<3;i++){
                 Card c=cards[i];str(c.name,a);
-                swprintf(buf,2304,L"伤%d  防%d  疗%d    能量%+d",c.damage,c.guard,c.heal,c.energy);
+                swprintf(buf,2304,L"%ls%d  %ls%d  %ls%d   %ls%+d",wide_ui[UI_DMG],c.damage,wide_ui[UI_GUARD],c.guard,wide_ui[UI_HEAL],c.heal,wide_ui[UI_ENERGY],c.energy);
                 button(i,pad+i*(bw+14),h-107,bw,83,r[7+i]<0?0x7e83a2:palette[i],a,buf);
             }
         }
-        button(4,w-120,14,96,39,0xb0bbdb,L"重开 R",0);
+        button(4,w-120,14,96,39,0xb0bbdb,wide_ui[UI_RESTART],0);
     }else{
         draw(position,22,50,w-44,h-144,angle,0);str(assets[refs[position]].name,a);
         swprintf(buf,2304,L"%ls    ·    %d / %d",a,position+1,count);text(buf,0,10,w,46,21,0xffffff,1);
-        button(0,38,h-78,146,52,0xb4a1ff,L"上一件",0);button(1,w-184,h-78,146,52,0xb4a1ff,L"下一件",0);
-        if(assets[refs[position]].mesh)text(L"拖动旋转",w/2-70,h-78,140,52,15,0xb1b5d2,0);
+        button(0,38,h-78,146,52,0xb4a1ff,wide_ui[UI_PREV_ASSET],0);button(1,w-184,h-78,146,52,0xb4a1ff,wide_ui[UI_NEXT_ASSET],0);
+        if(assets[refs[position]].mesh)text(wide_ui[UI_ROTATE_VIEW],w/2-70,h-78,140,52,15,0xb1b5d2,0);
     }
     BitBlt(target,0,0,w,h,dc,0,0,SRCCOPY);SelectObject(dc,old);DeleteObject(frame);DeleteDC(dc);
 }

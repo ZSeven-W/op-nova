@@ -14,6 +14,14 @@
 | B 站 Toy | 上传并生成仅凭链接访问的预览，供创作者确认内容。 |
 | TapTap 小游戏 | 按 H5 包结构导出，保留横竖屏设置。使用 AppID 和 Dev ID 预检并创建开发版本。 |
 
+### 18 种界面语言
+
+从启动页或项目菜单点「语言」，可以在同一个面板里选择简体中文、繁体中文、英语、日语、韩语、法语、西班牙语、德语、葡萄牙语、俄语、印地语、土耳其语、泰语、越南语、印度尼西亚语、意大利语、荷兰语和波兰语。也可跟随系统，未支持的系统语言回退到英语。
+
+- 切换时保留正在编辑的游戏、脚本和素材文件名。新建示例、生成时的输出语言要求和导出游戏的内置界面随语言设置变化。
+- CLI 和 MCP 可用环境变量 `OP_NOVA_LANG` 指定本次运行的语言，方便不同语言的团队共用一个项目。
+- [语言设置与语言代码](https://github.com/ZSeven-W/op-nova/blob/v0.3.0/docs/languages.md) · [语言菜单预览](https://github.com/ZSeven-W/op-nova/blob/v0.3.0/docs/screenshots/languages.png)
+
 ### 运行时和创作工具
 
 - 实时脚本游戏新增离线 Web 导出。Canvas 2D 和 WebGL 共用逻辑坐标，支持触控、鼠标和键盘输入。键盘专用玩法仍需作者设计触控操作。
@@ -30,6 +38,8 @@
 ### What's new
 
 Use **Build → Game platforms** to prepare local packages for Douyin, RedNote MiniTool, WeChat Games, Bilibili Toy and TapTap H5. Inspect the ZIP before confirming an upload with the platform CLI. Toy returns a preview. WeChat and TapTap create development builds. Douyin requires SDK conversion and may start first-screen checks. Use Creator Center when the installed RedNote CLI lacks upload access.
+
+The new language picker supports 18 locales plus the system default. Set `OP_NOVA_LANG` to override the saved language for one run. Existing game content is preserved.
 
 Scripted games now export to offline Web with touch input, Canvas 2D, WebGL and baked character poses. The new `publish` CLI and MCP tool binds an upload to a verified build. CI exercises the upload flow with local stand-ins. No live account uploads or physical-device approvals are implied.
 
