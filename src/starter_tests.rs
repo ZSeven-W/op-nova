@@ -244,3 +244,95 @@ fn compact_starter_tunes_and_replays() -> Result<()> {
     fs::remove_dir_all(lib.0)?;
     Ok(())
 }
+
+#[test]
+fn dimension_tabs_follow_focus_clicks_and_external_edits() -> Result<()> {
+    use jian_ui::{ElementId, WgpuWindowHost};
+    use winit::keyboard::{Key, ModifiersState, NamedKey};
+    let lib = root()?;
+    let mut host = WgpuWindowHost::new_offscreen(1320, 816, 1.)?;
+    let app = Nova::new(lib.clone())?;
+    let view = host.new_entity(|_| app);
+    host.mount_root_view(&view);
+    let key = |h: &mut WgpuWindowHost, k| {
+        crate::desktop::dimension_key(h, &view, &Key::Named(k), ModifiersState::empty(), false)
+    };
+    let bounds = |h: &WgpuWindowHost, id: &'static str| {
+        h.window().element_bounds(&ElementId::from(id)).unwrap_or_else(|| panic!("missing {id}"))
+    };
+    let snap = |h: &mut WgpuWindowHost, mode: &str| -> Result<_> {
+        let (_, img) = h.render_offscreen_rgba8()?;
+        let tabs = ["dimension:auto", "dimension:2D", "dimension:3D"].map(|id| bounds(h, id));
+        let track = bounds(h, "dimension");
+        for tab in tabs {
+            assert!(tab.size.x >= 73. && tab.size.y >= 32.);
+            assert!(track.contains(tab.origin) && track.contains(tab.origin + tab.size));
+        }
+        for pair in tabs.windows(2) {
+            let gap = pair[1].origin.x - pair[0].origin.x - pair[0].size.x;
+            assert!((3.0..=5.0).contains(&gap), "gap={gap}");
+        }
+        assert_eq!(crate::design::preference(&lib), mode);
+        h.read_entity(&view, |s| {
+            assert_eq!(s.design.requested, mode);
+            assert_eq!(s.starter.as_ref().unwrap().is3d, mode == "3D");
+        });
+        if let Ok(dir) = std::env::var("OP_NOVA_QA") {
+            fs::create_dir_all(&dir)?;
+            image::save_buffer(
+                format!("{dir}/dimension-{mode}.png"),
+                &img,
+                1320,
+                816,
+                image::ColorType::Rgba8,
+            )?;
+        }
+        Ok(tabs)
+    };
+    let positions = snap(&mut host, "auto")?;
+    if let Ok(dir) = std::env::var("OP_NOVA_QA") {
+        host.resize(2640, 1632, 2.)?;
+        let (_, pixels) = host.render_offscreen_rgba8()?;
+        let track = bounds(&host, "dimension");
+        assert_eq!(positions[0], bounds(&host, "dimension:auto"));
+        let (x, y) = (track.origin.x as u32 * 2 - 32, track.origin.y as u32 * 2 - 32);
+        let (w, h) = (track.size.x as u32 * 2 + 64, track.size.y as u32 * 2 + 64);
+        let pixels = image::RgbaImage::from_raw(2640, 1632, pixels).unwrap();
+        image::imageops::crop_imm(&pixels, x, y, w, h)
+            .to_image()
+            .save(format!("{dir}/dimension-control.png"))?;
+        host.resize(1320, 816, 1.)?;
+        host.render_offscreen_rgba8()?;
+    }
+    assert!(!key(&mut host, NamedKey::ArrowRight));
+    assert!(key(&mut host, NamedKey::Tab));
+    assert!(key(&mut host, NamedKey::ArrowRight));
+    assert_eq!(snap(&mut host, "2D")?, positions);
+    let b = positions[2];
+    assert!(host.click(b.origin + b.size * 0.5));
+    assert_eq!(snap(&mut host, "3D")?, positions);
+    // Switching from 3D to auto may leave the effective dimension unchanged.
+    // The actual selection and the built-in preview must still update.
+    crate::design::change_dimension(&lib, "auto")?;
+    host.update_entity(&view, |s, cx| -> Result<()> {
+        s.last_scan = std::time::Instant::now() - std::time::Duration::from_secs(2);
+        assert!(s.tick()?);
+        cx.notify();
+        Ok(())
+    })?;
+    assert_eq!(snap(&mut host, "auto")?, positions);
+    assert!(key(&mut host, NamedKey::Tab));
+    assert!(host.read_entity(&view, |s| s.typing));
+    assert!(!key(&mut host, NamedKey::ArrowRight));
+    host.update_entity(&view, |s, cx| {
+        s.type_str("追光");
+        cx.notify();
+    });
+    host.render_offscreen_rgba8()?;
+    let b = bounds(&host, "dimension:2D");
+    assert!(host.click(b.origin + b.size * 0.5));
+    assert_eq!(design::brief(&lib)?, "追光");
+    assert_eq!(design::Design::load(&lib)?.requested, "2D");
+    fs::remove_dir_all(lib.0)?;
+    Ok(())
+}

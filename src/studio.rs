@@ -42,6 +42,7 @@ pub struct Nova {
     pub default_project: bool,
     pub updater: crate::update::Updater,
     pub design: crate::design::Design,
+    pub dimension_focus: jian_ui::FocusHandle,
     pub session: Option<crate::play::Session>,
     pub starter: Option<crate::starter::Preview>,
     pub return_mode: Option<usize>,
@@ -96,6 +97,7 @@ impl Nova {
         let mut s = Self {
             updater: Default::default(),
             design: crate::design::Design::load(&lib)?,
+            dimension_focus: Default::default(),
             session: None,
             starter: None,
             return_mode: None,
@@ -280,6 +282,7 @@ impl Nova {
         self.menu_anchor = None;
         self.show_controls();
         if let Menu::Model(_) = m
+            && !self.settings.disabled.contains(&self.panel.selected.provider)
             && crate::discovery::cached(&self.panel.selected.provider).is_empty()
         {
             self.discovery.start(&self.panel.selected.provider);
@@ -581,13 +584,16 @@ impl Nova {
             self.prompt.clone()
         };
         ensure!(!text.trim().is_empty(), tr("请先填写创作描述", "Enter a prompt first"));
-        let settings = self.settings.clone();
-
         let lib = self.lib.clone();
         let assigned =
             if matches!(k, 1 | 2) { self.design.plan.clone().zip(self.task_index) } else { None };
         let src = (self.reference && matches!(k, 1 | 2) && !self.current.is_empty())
             .then(|| self.current.clone());
+        let visual = crate::dispatch::uses_image(&lib, k, src.as_deref())?;
+        if self.needs_setup(crate::setup::Guide::single(k, visual))? {
+            return Ok(());
+        }
+        let settings = self.settings.clone();
         let (tx, rx) = mpsc::channel();
         self.busy = Some((rx, Instant::now()));
         self.typing = false;
@@ -758,9 +764,13 @@ impl Nova {
             if self.panel.open && (self.busy.is_some() || dirty) {
                 self.refresh_dispatch();
             }
-            if self.design.flat != crate::design::flat(&self.lib) {
+            let requested = crate::design::preference(&self.lib);
+            if self.design.flat != crate::design::resolve_flat(&self.lib, requested) {
                 self.design = crate::design::Design::load(&self.lib)?;
                 dirty = true
+            } else if self.design.requested != requested {
+                self.design.requested = requested;
+                dirty = true;
             }
             if self.mode == 3 && (self.lab.load(&self.lib)? || dirty) {
                 self.load_actors()?;

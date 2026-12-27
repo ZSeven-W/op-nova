@@ -153,7 +153,14 @@ fn query(name: &str) -> Result<Choices> {
 }
 pub fn refresh(name: &str) -> Result<Choices> {
     fs::create_dir_all(support())?;
-    let _ = login(name);
+    if status_command(name).is_some() && login(name).is_none() {
+        // A previously successful login is not evidence after a failed
+        // status check. Keep a known sign-out blocked until a new sign-in.
+        let path = support().join(format!("{name}.login"));
+        if fs::read(&path).is_ok_and(|v| v == b"yes") {
+            atomic(&path, b"unknown")?;
+        }
+    }
     if name == "Codex" {
         return Ok(crate::tools::models(name, 0).into_iter().skip(1).map(|n| (n.clone(), n)).collect());
     }
@@ -214,10 +221,15 @@ impl Discovery {
     }
     pub fn poll(&mut self) -> Option<Result<usize>> {
         for i in 0..self.0.len() {
-            if let Ok(result) = self.0[i].1.try_recv() {
-                self.0.remove(i);
-                return Some(result);
-            }
+            let result = match self.0[i].1.try_recv() {
+                Ok(result) => result,
+                Err(mpsc::TryRecvError::Empty) => continue,
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    Err(anyhow::anyhow!(tr("任务进程已退出", "The task process exited")))
+                }
+            };
+            self.0.remove(i);
+            return Some(result);
         }
         None
     }
@@ -229,13 +241,33 @@ impl Discovery {
     }
 }
 
+pub fn status_command(name: &str) -> Option<(&'static str, &'static [&'static str])> {
+    match name {
+        "Codex" => Some(("codex", &["login", "status"])),
+        "Claude Code" => Some(("claude", &["auth", "status", "--json"])),
+        AGY => Some(("agy", &["login", "--status"])),
+        _ => None,
+    }
+}
+
+fn agy_status(success: bool, out: &[u8], err: &[u8]) -> Option<bool> {
+    let output =
+        format!("{}\n{}", String::from_utf8_lossy(out), String::from_utf8_lossy(err)).to_ascii_lowercase();
+    if ["not signed in", "not currently signed in", "signed out", "not logged in"]
+        .iter()
+        .any(|msg| output.contains(msg))
+    {
+        Some(false)
+    } else if success && (output.contains("signed in") || output.contains("logged in")) {
+        Some(true)
+    } else {
+        None
+    }
+}
+
 /// Only persist the login bit. Neither the account identifier nor the status output goes to disk.
 pub fn login(name: &str) -> Option<bool> {
-    let (bin, args): (&str, &[&str]) = match name {
-        "Codex" => ("codex", &["login", "status"]),
-        "Claude Code" => ("claude", &["auth", "status", "--json"]),
-        _ => return None,
-    };
+    let (bin, args) = status_command(name)?;
     let mut p = Command::new(find_bin(bin))
         .args(args)
         .env("PATH", crate::tools::search_path())
@@ -265,10 +297,25 @@ pub fn login(name: &str) -> Option<bool> {
         } else {
             return None;
         }
+    } else if name == AGY {
+        agy_status(output.status.success(), &output.stdout, &output.stderr)?
     } else {
         serde_json::from_slice::<serde_json::Value>(&output.stdout).ok()?["loggedIn"].as_bool()?
     };
     let _ = fs::create_dir_all(support());
     let _ = atomic(&support().join(format!("{name}.login")), if ready { b"yes" } else { b"no" });
     Some(ready)
+}
+
+#[cfg(test)]
+mod login_tests {
+    use super::*;
+    #[test]
+    fn login_errors_do_not_imply_success_or_sign_out() {
+        assert_eq!(agy_status(true, b"Signed in", b""), Some(true));
+        assert_eq!(agy_status(true, b"Not signed in", b""), Some(false));
+        assert_eq!(agy_status(false, b"", b"You are not currently signed in"), Some(false));
+        assert_eq!(agy_status(false, b"", b"Could not check whether you are signed in"), None);
+        assert_eq!(agy_status(true, b"usage: login", b""), None);
+    }
 }

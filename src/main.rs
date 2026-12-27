@@ -32,6 +32,9 @@ mod references;
 mod review;
 mod routing;
 mod samples;
+mod setup;
+#[cfg(test)]
+mod setup_tests;
 mod space;
 mod star_pack;
 mod starter;
@@ -80,7 +83,7 @@ fn main() -> Result<()> {
     i18n::init_commands();
     if matches!(command, "-h" | "--help" | "help") {
         println!(
-            "OP Nova {}\nUsage: op-nova [--project DIR] [gui | play | init | mcp | survival [--auto] | survival-export | demo [2D|3D] | COMMAND '[JSON object]']\n{}",
+            "OP Nova {}\nUsage: op-nova [--project DIR] [gui [--setup-ai] | play | init | mcp | survival [--auto] | survival-export | demo [2D|3D] | COMMAND '[JSON object]']\n{}",
             env!("CARGO_PKG_VERSION"),
             serde_json::to_string_pretty(&api::schema())?
         );
@@ -108,7 +111,15 @@ fn main() -> Result<()> {
         }
         "mcp" => api::serve(&lib),
         "play" => desktop::play(lib, args.iter().any(|a| a == "--smoke-test")),
-        "gui" => desktop::run(lib, args.iter().any(|a| a == "--smoke-test")),
+        "gui" => desktop::launch(
+            lib,
+            args.iter().any(|a| a == "--smoke-test"),
+            if args.iter().any(|a| a == "--setup-ai") {
+                desktop::Startup::Setup
+            } else {
+                desktop::Startup::Editor
+            },
+        ),
         "survival-frames" => survival::frames(lib),
         "survival-export" => {
             let cfg = survival::Config::load(&lib)?;
@@ -121,7 +132,7 @@ fn main() -> Result<()> {
         "survival" => desktop::launch(
             lib,
             args.iter().any(|a| a == "--smoke-test"),
-            Some(args.iter().any(|v| v == "--auto")),
+            desktop::Startup::Survival { auto: args.iter().any(|v| v == "--auto") },
         ),
         "demo-frames" => demo::frames(lib),
         "capture" => desktop::capture(

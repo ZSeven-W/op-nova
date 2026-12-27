@@ -253,7 +253,7 @@ fn design_first_layout_and_harnesses() -> Result<()> {
         assert!(rect(&host, "split".into()).origin.y + 40. < h as f32);
         click(&mut host, "shuffle".into())?;
         assert!(crate::design::brief(&lib)?.is_empty());
-        click(&mut host, "2D".into())?;
+        click(&mut host, "dimension:2D".into())?;
         click(&mut host, "example".into())?;
         let copy = crate::design::brief(&lib)?;
         assert!(copy.contains("飞行游戏") && crate::design::flat(&lib));
@@ -817,6 +817,27 @@ fn all_language_surfaces() -> Result<()> {
         assert!(host.click(r.origin + r.size * 0.5));
         assert_eq!(i18n::current(), language);
         snap(&mut host, language.code())?;
+        let area = |id: &'static str| {
+            host.window()
+                .element_bounds(&id.into())
+                .unwrap_or_else(|| panic!("missing {id} in {language:?}"))
+        };
+        let card = area("design-card");
+        let tabs = area("dimension");
+        let create = area("split");
+        let brief = area("brief");
+        let example = area("example");
+        assert!(tabs.origin.x > card.origin.x + card.size.x * 0.37, "{language:?} {tabs:?}");
+        assert!(
+            (tabs.origin.x + tabs.size.x - create.origin.x - create.size.x).abs() <= 1.,
+            "{language:?}"
+        );
+        assert!(card.origin.y + card.size.y - create.origin.y - create.size.y >= 20., "{language:?}");
+        assert!(brief.origin.y + brief.size.y - example.origin.y - example.size.y >= 10., "{language:?}");
+        assert!(
+            area("routing").origin.x >= area("project").origin.x + area("project").size.x,
+            "{language:?}"
+        );
         host.update_entity(&v, |s, cx| {
             s.select_channel(i % 5).unwrap();
             cx.notify()

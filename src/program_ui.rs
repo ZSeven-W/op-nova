@@ -217,7 +217,9 @@ pub(super) fn game_frame(m: &crate::program::Machine, media: BTreeMap<String, Me
         });
     for t in m.commands.iter().filter(|v| v[0] == "text").take(96) {
         let Some(label) = t[1].as_str() else { continue };
-        let size = (number(&t[4]) * z).clamp(8., 90.);
+        // The small starter view should keep the HUD in proportion to the
+        // world. An 8 px lower bound clips instructions in narrow previews.
+        let size = (number(&t[4]) * z).clamp(if z < 0.5 { 4. } else { 8. }, 90.);
         let x = number(&t[2]) * z;
         let y = number(&t[3]) * z;
         let mut line = pos(x, y - size, 900., size * 2.).flex_row().items_center();
@@ -226,7 +228,9 @@ pub(super) fn game_frame(m: &crate::program::Machine, media: BTreeMap<String, Me
             Some("right") => line = line.left(x - 900.).justify_end(),
             _ => (),
         }
-        scene = scene.child(line.child(text(short(label, 96)).size(size).weight(620).color(color(&t[5]))));
+        scene = scene.child(
+            line.child(text(short(label, 96)).size(size).weight(620).color(color(&t[5])).measured()),
+        );
     }
     scene
 }

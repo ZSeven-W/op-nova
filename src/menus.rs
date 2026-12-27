@@ -296,7 +296,9 @@ impl Nova {
                 if name != self.panel.selected.provider {
                     self.panel.selected = crate::routing::Target::new(&name, "");
                 }
-                self.discovery.start(&name);
+                if !self.settings.disabled.contains(&name) {
+                    self.discovery.start(&name);
+                }
             }
             Menu::Model(k) => {
                 let name = self.panel.selected.provider.clone();

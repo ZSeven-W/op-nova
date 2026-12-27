@@ -19,6 +19,7 @@ use std::{
 #[derive(Default)]
 pub struct Panel {
     pub limit: Arc<AtomicUsize>,
+    pub guide: Option<crate::setup::Guide>,
     pub art_only: bool,
     pub open: bool,
     pub tab: usize,
@@ -46,7 +47,11 @@ impl Nova {
     pub fn refresh_dispatch(&mut self) {
         self.panel.history = dispatch::history(&self.lib);
         self.panel.devices = routing::devices();
-        self.panel.routes = std::array::from_fn(|k| routing::resolve(&self.settings, k, false));
+        let visual = self.panel.guide.as_ref().and_then(|g| g.image);
+        self.panel.routes = std::array::from_fn(|k| routing::resolve(&self.settings, k, visual == Some(k)));
+        if let Some(g) = &mut self.panel.guide {
+            g.refresh(&self.panel.routes, &self.settings);
+        }
         if !self.batch_running {
             self.preview_queue();
         }
@@ -112,6 +117,16 @@ impl Nova {
         Ok(())
     }
     pub fn show_dispatch(&mut self, tab: usize) {
+        if tab == crate::setup::TAB {
+            if self.panel.guide.is_some() {
+                self.panel.edit = None;
+                self.panel.page = 0;
+                return;
+            }
+            self.setup_home();
+            return;
+        }
+        self.panel.guide = None;
         if !self.batch_running {
             self.panel.art_only = false;
         }
@@ -136,11 +151,8 @@ impl Nova {
     pub fn edit_route(&mut self, k: usize) {
         self.panel.edit = Some(k);
         self.panel.page = 0;
-        self.panel.selected = routing::resolve(&self.settings, k, false)
-            .candidates
-            .first()
-            .cloned()
-            .unwrap_or_else(|| Target::new("Codex", ""));
+        self.panel.selected =
+            self.panel.routes[k].candidates.first().cloned().unwrap_or_else(|| Target::new("Codex", ""));
     }
     pub fn queue_ids(&self) -> Vec<usize> {
         (0..self.panel.queue_plan.as_ref().map_or(0, |p| p.tasks.len()))
@@ -153,6 +165,15 @@ impl Nova {
             self.panel.queue_plan.clone().context(tr("还没有制作清单", "Create a task list first"))?;
         let ids = self.queue_ids();
         ensure!(!ids.is_empty(), tr("请先选择任务", "Choose a task first"));
+        ensure!(
+            !self.panel.assignments.is_empty(),
+            tr("没有可自动执行的任务", "No tasks can run automatically")
+        );
+        let guide = crate::setup::Guide::batch(&self.panel.assignments, self.panel.page);
+        if self.needs_setup(guide)? {
+            return Ok(());
+        }
+        self.preview_queue();
         let lib = self.lib.clone();
         let limit = self.panel.limit.clone();
         limit.store(self.settings.workers, Ordering::Relaxed);
@@ -175,8 +196,13 @@ impl Nova {
         if self.panel.edit.is_some() {
             self.panel.edit = None;
             self.panel.page = 0;
+        } else if self.panel.guide.as_ref().is_some_and(|g| g.review) {
+            if let Some(guide) = self.panel.guide.as_mut() {
+                guide.review = false;
+            }
+            self.panel.page = 0;
         } else {
-            self.panel.open = false;
+            self.close_dispatch();
         }
     }
     pub fn finish_batch(&mut self, v: &Value) -> Result<()> {
@@ -219,10 +245,18 @@ impl Nova {
         self.update_settings(|s| s.set(k, Rule::default()))
     }
     pub fn scan_tools(&mut self) {
-        for name in routing::devices().iter().filter(|t| t.status != "未安装") {
+        for name in routing::devices()
+            .iter()
+            .filter(|t| t.status != "未安装" && !self.settings.disabled.contains(&t.name))
+        {
             self.discovery.start(&name.name)
         }
         self.refresh_dispatch();
-        self.note(tr("正在检测本机工具和模型", "Scanning local tools and models"));
+        if self.panel.guide.is_some() {
+            self.status.clear();
+            self.panel.page = 0;
+        } else {
+            self.note(tr("正在检测本机工具和模型", "Scanning local tools and models"));
+        }
     }
 }

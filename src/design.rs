@@ -71,7 +71,10 @@ pub fn preference(lib: &Library) -> &'static str {
     }
 }
 pub fn flat(lib: &Library) -> bool {
-    match preference(lib) {
+    resolve_flat(lib, preference(lib))
+}
+pub fn resolve_flat(lib: &Library, choice: &str) -> bool {
+    match choice {
         "2D" => true,
         "3D" => false,
         _ => lib
@@ -197,6 +200,9 @@ pub struct Design {
     pub refs: Vec<crate::references::Preview>,
     pub preview_ref: usize,
     pub idea: usize,
+    // Keep the selected mode separate from the effective dimension. An
+    // automatic choice can resolve to either a flat or a 3D project.
+    pub requested: &'static str,
     pub flat: bool,
     pub text: String,
     pub caret: usize,
@@ -212,9 +218,11 @@ impl Design {
     pub fn load(lib: &Library) -> Result<Self> {
         let text = brief(lib)?;
         let plan = read_plan(lib, &text);
+        let requested = preference(lib);
         Ok(Self {
             refs: crate::references::previews(lib)?,
-            flat: flat(lib),
+            requested,
+            flat: resolve_flat(lib, requested),
             editing: plan.is_none(),
             plan,
             caret: text.len(),

@@ -324,14 +324,11 @@ impl Nova {
                         "language",
                         Menu::Language,
                     ))
-                    .child(settings_button(v, w > 1210.))
+                    .child(dispatch_ui::setup_button(v))
                     .child(menu(
-                        subtle(row().h(34.).px(9.)).child(ico(CLI, 17., MUTED)).child(txt(
-                            tr("开发者工具", "Developer tools"),
-                            13.,
-                            INK,
-                            500,
-                        )),
+                        subtle(row().h(34.).px(9.)).child(ico(CLI, 17., MUTED)).when(w > 1210., |d| {
+                            d.child(txt(tr("开发者工具", "Developer tools"), 13., INK, 500).measured())
+                        }),
                         v,
                         "developer",
                         Menu::Developer,
@@ -786,7 +783,7 @@ impl Render for Nova {
             Rect::xywh(left + 12., 60., center, h - 192.)
         };
         let mut root = if self.mode == 0 {
-            self.design_screen(&v, w, h)
+            self.design_screen(&v, w, h, win)
         } else if self.mode == 3 {
             self.combat_screen(&v, w, h)
         } else {

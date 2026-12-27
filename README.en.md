@@ -138,6 +138,8 @@ Open the extracted Web build’s index.html directly. Import the WeChat project 
 
 ## Local tools and privacy
 
+**Set up AI on main** · Open **Set up AI** on the start screen, or **AI setup** in Model routing. Check local tools and sign-in, then review the assignments. Finishing setup returns to your draft or queue. Select Generate or Start again to submit the task. Offline play and CLI/MCP workflows stay available without the wizard.
+
 Press **Cmd + comma** on macOS or **Ctrl + comma** on Windows and Linux for routing settings. You can set ordered model preferences for planning, prompt editing, image generation, modeling and battle scripting. The editor discovers local CLIs and supports opt-in ACP clients and custom CLI/MCP adapters. External tools, accounts and credentials are not included.
 
 Automatic fallback may send a brief and reference assets to other enabled services and use their quotas. Disable unwanted services or limit each task to an explicit list before working on a sensitive project. Run the CLI with `--help` for all 16 MCP tools. Use `--project DIR mcp` for a stdio server with project write access.

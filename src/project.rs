@@ -209,7 +209,6 @@ impl Nova {
             self.start_survival(false)?;
         } else if self.mode == 0
             && self.design.editing
-            && !self.typing
             && self.design.text.is_empty()
             && self.design.refs.is_empty()
             && plan.is_none()

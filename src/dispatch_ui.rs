@@ -1,5 +1,8 @@
 use super::*;
+#[path = "setup_ui.rs"]
+mod setup_ui;
 use crate::routing::{self, FLOW, ORDER};
+pub(super) use setup_ui::setup_button;
 pub(super) const ROUTE: &str =
     "M3 6h5c5 0 3 12 9 12h4M18 15l3 3-3 3M3 18h4c2 0 3-1 4-3M13 9c1-2 2-3 4-3h4M18 3l3 3-3 3";
 const DEVICE: &str = "M4 4h16v12H4zM8 20h8M12 16v4M7 8l3 2-3 2M13 12h3";
@@ -8,7 +11,7 @@ const LIST: &str = "M9 6h12M9 12h12M9 18h12M3 5l1 1 2-2M3 11l1 1 2-2M3 17l1 1 2-
 const GREEN: u32 = 0x79e8c5;
 const AMBER: u32 = 0xf5bc77;
 const DIM: u32 = 0x858aa8;
-const SYMBOL: [&str; 4] = [ROUTE, DEVICE, LOG, LIST];
+const SYMBOL: [&str; 5] = [ROUTE, DEVICE, LOG, LIST, SPARK];
 fn glyph(k: usize) -> &'static str {
     [SPARK, PHOTO, CUBE, SWORD, BOOK][k]
 }
@@ -42,7 +45,12 @@ fn toggle(on: bool) -> Div {
         .child(div().size(14.).rounded_full().bg(c(if on { INK } else { 0xa3a7bc })))
 }
 fn tag(text: &str, color: u32) -> Div {
-    row().h(23.).px(9.).rounded(6.).bg(Color { a: 0.11, ..c(color) }).child(txt(text, 11., color, 600))
+    row()
+        .h(23.)
+        .px(9.)
+        .rounded(6.)
+        .bg(Color { a: 0.11, ..c(color) })
+        .child(txt(text, 11., color, 600).measured())
 }
 fn heading(label: &str, sub: &str) -> Div {
     v_flex().gap(7.).child(txt(label, 21., INK, 680)).child(txt(sub, 13., MUTED, 450))
@@ -90,19 +98,17 @@ impl Nova {
             )))
             .child(div().h(12.));
         for (i, name) in [
-            tr("分配规则", "Routing rules"),
-            tr("本机工具", "Local tools"),
-            tr("执行记录", "Run history"),
-            tr("制作队列", "Task queue"),
-        ]
-        .iter()
-        .enumerate()
-        {
+            (crate::setup::TAB, tr("AI 配置向导", "AI setup")),
+            (0, tr("分配规则", "Routing rules")),
+            (1, tr("本机工具", "Local tools")),
+            (2, tr("执行记录", "Run history")),
+            (3, tr("制作队列", "Task queue")),
+        ] {
             let color = if tab == i { LILAC } else { MUTED };
             let item = subtle(row().h(43.).px(13.).gap(11.))
                 .when(tab == i, |d| d.bg(c(0x2e2848)))
                 .child(ico(SYMBOL[i], 17., color))
-                .child(txt(*name, 14., if tab == i { INK } else { MUTED }, 560));
+                .child(txt(name, 14., if tab == i { INK } else { MUTED }, 560).measured());
             sidebar = sidebar.child(action(item, v, ("dispatch-tab", i), move |s| {
                 s.show_dispatch(i);
                 Ok(())
@@ -141,7 +147,8 @@ impl Nova {
                 Menu::Developer,
             ));
         let content = match tab {
-            0 => {
+            crate::setup::TAB if self.panel.edit.is_none() => self.setup_view(v, inner, height - 48.),
+            0 | crate::setup::TAB => {
                 if let Some(k) = self.panel.edit {
                     self.editor(v, k, inner, height)
                 } else {
@@ -164,13 +171,13 @@ impl Nova {
                 v,
                 "routing-close",
                 |s| {
-                    s.panel.open = false;
+                    s.close_dispatch();
                     Ok(())
                 },
             )));
         pos(0., 0., w, h)
             .child(action(div().size_full().bg(Color::rgba_u8(4, 5, 13, 0.68)), v, "routing-shade", |s| {
-                s.panel.open = false;
+                s.close_dispatch();
                 Ok(())
             }))
             .child(sheet)
@@ -186,14 +193,12 @@ impl Nova {
             let route = &self.panel.routes[k];
             let rule = &self.settings.rules[k];
             let first = route.candidates.first();
-            let hint = if first.is_none() {
-                tr("暂无可用工具", "No tools available").into()
-            } else {
-                first.unwrap().description()
-            };
+            let hint = first
+                .map(|target| target.description())
+                .unwrap_or_else(|| tr("暂无可用工具", "No tools available").into());
             let kind = if first.is_none() {
                 tr("待配置", "Set up")
-            } else if first.unwrap().provider == FLOW {
+            } else if first.is_some_and(|target| target.provider == FLOW) {
                 tr("网页", "Web")
             } else if !rule.auto {
                 tr("仅指定", "Pinned")
@@ -321,7 +326,11 @@ impl Nova {
             .gap(10.)
             .child(action(
                 subtle(row().h(26.)).child(ico("M14 6l-6 6 6 6", 16., LILAC)).child(txt(
-                    tr("全部规则", "All rules"),
+                    if self.panel.guide.is_some() {
+                        tr("AI 配置向导", "AI setup")
+                    } else {
+                        tr("全部规则", "All rules")
+                    },
                     13.,
                     LILAC,
                     500,
@@ -813,6 +822,8 @@ impl Nova {
                         txt(
                             if running {
                                 tr("正在制作…", "Running…")
+                            } else if !ready && !ids.is_empty() {
+                                tr("配置 AI", "Set up AI")
                             } else if self.panel.art_only {
                                 tr("开始生成", "Generate")
                             } else if !self.panel.results.is_empty() {
@@ -827,13 +838,7 @@ impl Nova {
                     ),
                     v,
                     "start-batch",
-                    move |s| {
-                        anyhow::ensure!(
-                            ready,
-                            tr("没有可自动执行的任务", "No tasks can run automatically")
-                        );
-                        s.start_batch()
-                    },
+                    Nova::start_batch,
                 )),
         )
     }

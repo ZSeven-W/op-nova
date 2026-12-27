@@ -183,6 +183,8 @@ pub struct Device {
     pub backend: &'static str,
     pub status: &'static str,
     pub usable: bool,
+    #[serde(skip)]
+    pub signed_in: bool,
     pub count: usize,
 }
 pub fn inspect(name: &str, k: usize) -> Device {
@@ -218,22 +220,28 @@ pub fn inspect(name: &str, k: usize) -> Device {
     };
     #[cfg(not(unix))]
     let executable = path.is_file();
+    let auth = match name {
+        _ if discovery::status_command(name).is_some() => {
+            fs::read(support().join(format!("{name}.login"))).ok()
+        }
+        "Grok Build" if fs::read(support().join("grok-login-required")).is_ok_and(|v| v == b"yes") => {
+            Some(b"no".to_vec())
+        }
+        _ => None,
+    };
+    let signed_in = executable && auth.as_deref() == Some(b"yes");
     let (status, usable) = if name == FLOW {
         ("手动导入", true)
     } else if !executable {
         ("未安装", false)
-    } else if (name == "Grok Build"
-        && fs::read(support().join("grok-login-required")).is_ok_and(|v| v == b"yes"))
-        || (matches!(name, "Codex" | "Claude Code")
-            && fs::read(support().join(format!("{name}.login"))).is_ok_and(|v| v == b"no"))
-    {
+    } else if auth.as_deref() == Some(b"no") {
         ("未登录", false)
     } else if count > 0 {
         ("已发现", true)
     } else {
         ("已安装", true)
     };
-    Device { name: name.into(), backend, status, usable, count }
+    Device { name: name.into(), backend, status, usable, count, signed_in }
 }
 pub fn devices() -> Vec<Device> {
     let mut seen = BTreeSet::new();
@@ -283,6 +291,10 @@ fn auto_choice(name: &str, k: usize) -> Target {
     };
     Target::new(name, id.map_or("", String::as_str))
 }
+pub fn accepts_images(name: &str) -> bool {
+    !name.ends_with(" · ACP")
+        && !matches!(name, FLOW | "DSH" | "Claude Code" | "Antigravity" | "Grok Build")
+}
 pub fn resolve(s: &Settings, k: usize, photo: bool) -> Route {
     let mut route = Route::default();
     let mut available = tools::providers(slot(k));
@@ -306,11 +318,7 @@ pub fn resolve(s: &Settings, k: usize, photo: bool) -> Route {
             Some("未配置")
         } else if !entry.usable {
             Some(entry.status)
-        } else if photo
-            && (name == FLOW
-                || name.ends_with(" · ACP")
-                || matches!(name.as_str(), "DSH" | "Claude Code" | "Antigravity" | "Grok Build"))
-        {
+        } else if photo && !accepts_images(name) {
             Some("不支持图片参考")
         } else if name == FLOW && !route.candidates.is_empty() {
             Some("网页工具只能作为首选")

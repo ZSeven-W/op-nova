@@ -69,22 +69,23 @@ pub(super) fn wrap(s: &str, max: f32) -> Vec<std::ops::Range<usize>> {
             word_start = None;
             continue;
         }
+        let wide = (0x3000..=0xd7ff).contains(&(ch as u32)) || ch as u32 > 0xffff;
         let n = if ch.is_ascii() {
             0.59
-        } else if (0x3000..=0xd7ff).contains(&(ch as u32)) || ch as u32 > 0xffff {
+        } else if wide {
             1.
         } else {
             0.68
         };
         if at > start && width + n > max && !ch.is_ascii_whitespace() {
             // CJK and words wider than the field can break at a character.
-            let (end, used) = word_start.take().filter(|_| ch.is_ascii_graphic()).unwrap_or((at, width));
+            let (end, used) = word_start.take().filter(|_| !wide).unwrap_or((at, width));
             lines.push(start..end);
             start = end;
             width -= used;
         }
         width += n;
-        if ch.is_whitespace() || !ch.is_ascii() {
+        if ch.is_whitespace() || wide {
             word_start = Some((at + ch.len_utf8(), width));
         }
     }
@@ -102,10 +103,13 @@ fn wrap_brief_in_both_languages() {
     let pieces = wrap(long, 4.5).into_iter().map(|r| &long[r]).collect::<Vec<_>>();
     assert_eq!(pieces, ["Nova ", "abcdefg", "hijkl"]);
     assert_eq!(pieces.concat(), long);
+    let words = "Игра в мире";
+    let lines = wrap(words, 5.2);
+    assert_eq!(&words[lines[0].clone()], "Игра в ");
 }
 
 impl Nova {
-    fn brief_box(&self, v: &Entity<Self>, w: f32, h: f32) -> Div {
+    fn brief_box(&self, v: &Entity<Self>, w: f32, h: f32, win: &Window) -> Div {
         let ideas = crate::starter::ideas();
         if self.design.refs.is_empty()
             && self.design.text.is_empty()
@@ -115,18 +119,24 @@ impl Nova {
             let (topic, a, b) = ideas[self.design.idea % ideas.len()];
             // Long localized examples get the full field width instead of
             // ellipsizing both sentences at the right edge.
-            let mut lines = v_flex().gap(5.);
+            let mut lines = v_flex().gap(if h < 245. { 2. } else { 5. });
+            let hint = |s: &str| txt(s, 15., 0x9ca5be, 450).measured();
             for sentence in [a, b] {
-                for part in wrap(sentence, (w - 47.) / 15.) {
-                    lines = lines.child(txt(sentence[part].trim(), 15., 0x9ca5be, 450));
+                let whole = hint(sentence);
+                if whole.natural_width(win) <= w - 47. {
+                    lines = lines.child(whole);
+                } else {
+                    for part in wrap(sentence, (w - 47.) / 15.) {
+                        lines = lines.child(hint(sentence[part].trim()));
+                    }
                 }
             }
             let ghost = v_flex()
                 .w(w)
                 .h(h)
-                .p(21.)
+                .p(if h < 245. { 16. } else { 21. })
                 .rounded(15.)
-                .gap(14.)
+                .gap(if h < 245. { 10. } else { 14. })
                 .bg(Color::rgba_u8(8, 11, 24, 0.73))
                 .border_1()
                 .border_color(c(0x383d54))
@@ -163,7 +173,7 @@ impl Nova {
                         .child(action(
                             chip(121., 32., 0x25243d)
                                 .child(ico("M5 5h14M5 10h10M5 15h5M17 13v8M13 17h8", 15., LILAC))
-                                .child(txt(tr("使用示例", "Use idea"), 12., 0xd3c6ff, 550)),
+                                .child(txt(tr("使用示例", "Use idea"), 12., 0xd3c6ff, 550).measured()),
                             v,
                             "example",
                             move |s| {
@@ -370,15 +380,66 @@ impl Nova {
         }
         panel
     }
-    pub(super) fn design_screen(&mut self, v: &Entity<Self>, w: f32, h: f32) -> Div {
+    fn dimension_tabs(&self, v: &Entity<Self>) -> jian_kit::SegmentedControl {
+        use jian_kit::{Density, SegmentItem, SegmentedControl, Theme};
+        const MODES: [&str; 3] = ["auto", "2D", "3D"];
+        let selected = MODES.iter().position(|&m| m == self.design.requested).unwrap_or(0);
+        let state = v.clone();
+        let theme = Theme {
+            surface_elevated: c(0x0c0e1a),
+            surface_hover: c(0x242638),
+            accent: c(0x694bd2),
+            accent_foreground: c(0xffffff),
+            text_primary: c(0xb8bdd6),
+            border: c(0x33364c),
+            focus_ring: c(0x9882e6),
+            radius_md: 12.,
+            radius_sm: 8.,
+            ..Theme::dark(Density::Default)
+        };
+        SegmentedControl::new(
+            "dimension",
+            tr("游戏设计", "Design"),
+            vec![
+                SegmentItem::new("auto", tr("自动", "Auto")),
+                SegmentItem::new("2D", "2D"),
+                SegmentItem::new("3D", "3D"),
+            ],
+            selected,
+        )
+        .icon("auto", SPARK)
+        .icon("2D", PHOTO)
+        .icon("3D", CUBE)
+        .min_item_width(74.)
+        .spacing(3., 4.)
+        .theme(theme)
+        .focus_handle(&self.dimension_focus)
+        .disabled(self.busy.is_some() || !self.composing.is_empty())
+        .on_change(move |index, _, app| {
+            state.update(app, |s, cx| {
+                let requested = MODES[index];
+                let result = crate::design::change_dimension(&s.lib, requested);
+                if result.is_ok() {
+                    s.design.requested = requested;
+                    s.design.flat = crate::design::resolve_flat(&s.lib, requested);
+                    s.design.plan = crate::design::read_plan(&s.lib, &s.design.text);
+                    s.typing = false;
+                    s.select_all = false;
+                    s.menu = None;
+                }
+                s.report(result);
+                cx.notify()
+            })
+        })
+    }
+    pub(super) fn design_screen(&mut self, v: &Entity<Self>, w: f32, h: f32, win: &Window) -> Div {
         let narrow = w < 950.;
         let starter = self.design.refs.is_empty()
             && self.design.text.is_empty()
             && self.composing.is_empty()
-            && !self.typing
             && self.design.editing;
         if starter && !narrow {
-            let key = (self.design.idea, crate::design::preference(&self.lib), crate::i18n::resolved());
+            let key = (self.design.idea, self.design.requested, crate::i18n::resolved());
             if self.starter.as_ref().is_none_or(|p| p.key != key) {
                 self.starter = crate::starter::Preview::new(key).ok();
             }
@@ -491,11 +552,51 @@ impl Nova {
         let panel = if self.design.plan.is_some() && !self.design.editing {
             self.tasks(v, width, height, narrow || w - left - width - 64. < 325.)
         } else {
-            let edit = glass(v_flex().w(width).h(height).p(23.).gap(14.), 0.91)
+            let title = tr("你想做一款什么样的游戏？", "What game do you want to make?");
+            let title_width = txt(title, 29., INK, 700).natural_width(win);
+            let title_size = (29. * (inner - 2.) / title_width).clamp(22., 29.).floor();
+            let help = tr(
+                "写一句话，或粘贴游戏截图、视频。Nova 会设计玩法和场景。",
+                "Add a sentence, a screenshot or a video. Nova designs the gameplay and scene.",
+            );
+            let copy = |s: &str| txt(s, 14., 0xbfc2d9, 450).measured();
+            let mut lines = v_flex().w(inner).gap(2.);
+            let mut help_h = 19.;
+            if copy(help).natural_width(win) > inner - 2.
+                && let Some((at, sep)) = help
+                    .char_indices()
+                    .filter(|(_, ch)| ch.is_whitespace() || "。、".contains(*ch))
+                    .min_by_key(|(at, ch)| {
+                        let sentence = *ch == '。' || help[..*at].ends_with(['.', '।']);
+                        (!sentence, at.abs_diff(help.len() / 2))
+                    })
+            {
+                let (first, second) = help.split_at(at + sep.len_utf8());
+                lines = lines.child(copy(first.trim_end())).child(copy(second.trim_start()));
+                help_h = 40.;
+            } else {
+                lines = lines.child(copy(help));
+            }
+            // Reserve the full header, footer, insets and gaps even when a
+            // translated example pushes the flexible editor to its minimum.
+            let fixed = 48. + 5. * 14. + 42. + 40. + help_h + 17. + 40.;
+            let field_h = height - fixed - if self.design.refs.is_empty() { 0. } else { 72. };
+            let caption = if self.busy.is_some() {
+                tr("正在生成…", "Generating…")
+            } else if starter {
+                tr("试玩并修改", "Play & edit")
+            } else {
+                tr("AI 生成游戏", "Generate game")
+            };
+            let cta = txt(caption, 14., INK, 650).measured();
+            let cta_width =
+                (cta.natural_width(win) + if starter { 86. } else { 52. }).clamp(174., inner - 255.);
+            let edit = glass(v_flex().id("design-card").w(width).h(height).p(23.).gap(14.), 0.91)
                 .child(
                     row()
                         .w(inner)
-                        .h(31.)
+                        .h(42.)
+                        .flex_shrink_0()
                         .justify_between()
                         .child(row().child(ico(BOOK, 19., LILAC)).child(txt(
                             tr("游戏设计", "Design"),
@@ -503,58 +604,11 @@ impl Nova {
                             LILAC,
                             600,
                         )))
-                        .child(row().gap(3.).children(["auto", "2D", "3D"].into_iter().map(|name| {
-                            action(
-                                chip(
-                                    70.,
-                                    30.,
-                                    if crate::design::preference(&self.lib) == name {
-                                        ACTIVE
-                                    } else {
-                                        FIELD
-                                    },
-                                )
-                                .child(ico(
-                                    match name {
-                                        "auto" => SPARK,
-                                        "2D" => PHOTO,
-                                        _ => CUBE,
-                                    },
-                                    15.,
-                                    INK,
-                                ))
-                                .child(txt(
-                                    if name == "auto" { tr("自动", "Auto") } else { name },
-                                    13.,
-                                    INK,
-                                    550,
-                                )),
-                                v,
-                                name,
-                                move |s| {
-                                    crate::design::change_dimension(&s.lib, name)?;
-                                    s.design.flat = crate::design::flat(&s.lib);
-                                    s.design.plan = crate::design::read_plan(&s.lib, &s.design.text);
-                                    Ok(())
-                                },
-                            )
-                        }))),
+                        .child(self.dimension_tabs(v)),
                 )
-                .child(txt(tr("你想做一款什么样的游戏？", "What game do you want to make?"), 29., INK, 700))
-                .child(txt(
-                    tr(
-                        "写一句话，或粘贴游戏截图、视频。Nova 会设计玩法和场景。",
-                        "Add a sentence, a screenshot or a video. Nova designs the gameplay and scene.",
-                    ),
-                    14.,
-                    0xbfc2d9,
-                    450,
-                ))
-                .child(self.brief_box(
-                    v,
-                    inner,
-                    height - 240. - if self.design.refs.is_empty() { 0. } else { 72. },
-                ))
+                .child(row().h(40.).w(inner).child(txt(title, title_size, INK, 700).measured()))
+                .child(lines.h(help_h))
+                .child(self.brief_box(v, inner, field_h, win))
                 .when(!self.design.refs.is_empty(), |edit| {
                     let mut strip = row().w(inner).h(58.).gap(8.);
                     for (index, reference) in self.design.refs.iter().enumerate() {
@@ -600,8 +654,11 @@ impl Nova {
                     row()
                         .w(inner)
                         .justify_between()
+                        .h(17.)
                         .child(txt(
-                            if self.design.text.is_empty() {
+                            if starter {
+                                tr("试玩会新建项目，不消耗 AI 额度", "Play creates a new project and uses no AI credits.")
+                            } else if self.design.text.is_empty() {
                                 if !cfg!(target_os = "macos") {
                                     tr(
                                         "Enter 换行      /      Ctrl + Enter 生成游戏",
@@ -619,18 +676,19 @@ impl Nova {
                             12.,
                             MUTED,
                             450,
-                        ))
-                        .child(txt(
+                        ).measured())
+                        .when(!starter, |line| line.child(txt(
                             format!("{} / 5000", self.design.text.chars().count()),
                             12.,
                             MUTED,
                             450,
-                        )),
+                        ))),
                 );
             edit.child(
                 row()
                     .w(inner)
                     .justify_between()
+                    .h(40.)
                     .child(if self.design.plan.is_some() {
                         action(
                             subtle(row().h(38.).px(9.)).child(txt(
@@ -650,7 +708,10 @@ impl Nova {
                         action(
                             subtle(row().px(6.).h(36.))
                                 .child(ico(PHOTO, 16., LILAC))
-                                .child(txt(tr("粘贴图片或视频", "Paste image or video"), 13., INK, 550))
+                                .child(
+                                    txt(tr("粘贴图片或视频", "Paste image or video"), 13., INK, 550)
+                                        .measured(),
+                                )
                                 .child(txt(
                                     if cfg!(target_os = "macos") { "Cmd V" } else { "Ctrl V" },
                                     11.,
@@ -663,20 +724,19 @@ impl Nova {
                         )
                     })
                     .child(action(
-                        chip(174., 40., PRIMARY)
+                        chip(cta_width, 40., PRIMARY)
                             .child(ico(if starter { PLAY } else { SPARK }, 17., INK))
-                            .child(txt(
-                                if self.busy.is_some() {
-                                    tr("正在生成…", "Generating…")
-                                } else if starter {
-                                    tr("试玩并修改", "Play & edit")
-                                } else {
-                                    tr("AI 生成游戏", "Generate game")
-                                },
-                                14.,
-                                INK,
-                                650,
-                            )),
+                            .child(cta)
+                            .when(starter, |b| {
+                                b.child(
+                                    row()
+                                        .rounded(5.)
+                                        .h(19.)
+                                        .px(5.)
+                                        .bg(Color::rgba_u8(19, 11, 68, 0.25))
+                                        .child(txt("F5", 11., INK, 600)),
+                                )
+                            }),
                         v,
                         "split",
                         move |s| if starter { s.try_idea() } else { s.run(4) },

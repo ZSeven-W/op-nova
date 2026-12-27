@@ -14,14 +14,18 @@ use winit::{
     window::{Window, WindowId},
 };
 
-pub fn run(lib: Library, smoke: bool) -> Result<()> {
-    launch(lib, smoke, None)
+pub enum Startup {
+    Editor,
+    Setup,
+    Survival { auto: bool },
 }
-pub fn launch(lib: Library, smoke: bool, arena: Option<bool>) -> Result<()> {
+pub fn launch(lib: Library, smoke: bool, start: Startup) -> Result<()> {
     let mut state = Nova::new(lib)?;
-    state.updater.init(!smoke && arena.is_none());
-    if let Some(auto) = arena {
-        state.start_survival(auto)?;
+    state.updater.init(!smoke && !matches!(start, Startup::Survival { .. }));
+    match start {
+        Startup::Editor => {}
+        Startup::Setup => state.setup_home(),
+        Startup::Survival { auto } => state.start_survival(auto)?,
     }
     run_state(state, smoke)
 }
@@ -87,6 +91,51 @@ struct Desktop {
     started: Instant,
     retry_frame: Option<Instant>,
 }
+// Route keys to the Jian control only on the game brief page. Text editing,
+// modal dialogs and running games keep their own input handling.
+pub(crate) fn dimension_key(
+    host: &mut WgpuWindowHost,
+    view: &Entity<Nova>,
+    key: &Key,
+    mods: ModifiersState,
+    repeat: bool,
+) -> bool {
+    if !mods.is_empty() {
+        return false;
+    }
+    let key = match key {
+        Key::Named(NamedKey::Tab) => "tab",
+        Key::Named(NamedKey::ArrowLeft) => "arrowleft",
+        Key::Named(NamedKey::ArrowRight) => "arrowright",
+        Key::Named(NamedKey::Home) => "home",
+        Key::Named(NamedKey::End) => "end",
+        _ => return false,
+    };
+    if !host.read_entity(view, |s| {
+        s.mode == 0
+            && s.design.editing
+            && !s.typing
+            && s.session.is_none()
+            && s.arena.is_none()
+            && s.menu.is_none()
+            && !s.panel.open
+            && s.busy.is_none()
+            && s.composing.is_empty()
+    }) {
+        return false;
+    }
+    let focused = host.read_entity(view, |s| host.window().is_focused(&s.dimension_focus));
+    if key == "tab" && focused {
+        host.window_mut().blur();
+        host.update_entity(view, |s, cx| {
+            s.typing = true;
+            cx.notify()
+        });
+        return true;
+    }
+    (key == "tab" || focused) && host.key_down(key, Modifiers::empty(), repeat)
+}
+
 pub(crate) fn key(s: &mut Nova, key: &Key, text: Option<&str>, mods: ModifiersState) -> Result<()> {
     if *key == Key::Named(NamedKey::Escape) && (s.session.is_some() || s.return_mode.is_some()) {
         return s.stop_game();
@@ -119,7 +168,10 @@ pub(crate) fn key(s: &mut Nova, key: &Key, text: Option<&str>, mods: ModifiersSt
         }
         return Ok(());
     }
-    if *key == Key::Named(NamedKey::F5) && matches!(s.menu, None | Some(crate::studio::Menu::Tuning)) {
+    if *key == Key::Named(NamedKey::F5)
+        && s.panel.guide.is_none()
+        && matches!(s.menu, None | Some(crate::studio::Menu::Tuning))
+    {
         return s.start_game();
     }
     if *key == Key::Named(NamedKey::Escape) {
@@ -191,7 +243,9 @@ pub(crate) fn key(s: &mut Nova, key: &Key, text: Option<&str>, mods: ModifiersSt
         } else {
             match key {
                 Key::Named(NamedKey::Enter) if s.composing.is_empty() => {
-                    if cmd {
+                    if cmd && s.design.text.is_empty() && s.design.refs.is_empty() {
+                        s.try_idea()?
+                    } else if cmd {
                         s.run(4)?
                     } else {
                         s.type_str("\n")
@@ -347,6 +401,10 @@ impl ApplicationHandler for Desktop {
         self.window = Some(win);
     }
     fn window_event(&mut self, el: &ActiveEventLoop, _: WindowId, evt: WindowEvent) {
+        // Some hosts post one last redraw after the surface has detached.
+        if el.exiting() {
+            return;
+        }
         let (Some(host), Some(win), Some(view)) = (&mut self.host, &self.window, &self.view) else {
             return;
         };
@@ -529,6 +587,10 @@ impl ApplicationHandler for Desktop {
                 let size = win.inner_size();
                 let _ = host.resize(size.width.max(1), size.height.max(1), scale);
             }
+            WindowEvent::Occluded(false) | WindowEvent::Focused(true) => {
+                // Resume as soon as a newly visible surface can be acquired.
+                self.retry_frame = None;
+            }
             WindowEvent::RedrawRequested => {
                 if self.retry_frame.is_some_and(|deadline| Instant::now() < deadline) {
                     return;
@@ -576,6 +638,9 @@ impl ApplicationHandler for Desktop {
                     if draggable && win.fullscreen().is_none() {
                         let _ = win.drag_window();
                         return;
+                    }
+                    if host.read_entity(view, |s| host.window().is_focused(&s.dimension_focus)) {
+                        host.window_mut().blur();
                     }
                     host.mouse_down(self.cursor, MouseButton::Left, mods, 1);
                 } else {
@@ -646,6 +711,13 @@ impl ApplicationHandler for Desktop {
                     host.detach_surface();
                     el.exit();
                     return;
+                }
+                if dimension_key(host, view, &event.logical_key, self.keys, event.repeat) {
+                    win.request_redraw();
+                    return;
+                }
+                if event.logical_key == Key::Named(NamedKey::Escape) {
+                    host.window_mut().blur();
                 }
                 host.update_entity(view, |s, cx| {
                     let r = key(s, &event.logical_key, event.text.as_deref(), self.keys);
@@ -724,8 +796,20 @@ pub fn capture(lib: Library, out: &str, small: bool, mode: Option<usize>) -> Res
     let mut host = WgpuWindowHost::new_offscreen(w, h, 1.)?;
     let mut studio = Nova::new(lib)?;
     if let Some(k) = mode {
-        anyhow::ensure!(k <= 8, crate::i18n::tr("无效工作区", "Invalid workspace"));
-        if k == 8 {
+        anyhow::ensure!(k <= 10, crate::i18n::tr("无效工作区", "Invalid workspace"));
+        if matches!(k, 9 | 10) {
+            // Capture both onboarding steps without submitting a task or
+            // acknowledging the wizard. Let normal sign-in probes settle.
+            studio.setup_home();
+            let started = Instant::now();
+            while studio.discovery.scanning() && started.elapsed() < Duration::from_secs(31) {
+                studio.tick()?;
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            if k == 10 {
+                studio.setup_review(true)?;
+            }
+        } else if k == 8 {
             studio.start_game()?;
         } else if k >= 4 {
             studio.show_dispatch(k - 4);

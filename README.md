@@ -130,7 +130,9 @@ python3 scripts/record-demo.py --binary "out/OP Nova.app/Contents/MacOS/op-nova"
 
 ### 选择模型与工具
 
-点击「模型调度」或按 **Cmd + 逗号**。工坊可以识别本机的 Codex、Claude Code、Antigravity、DSH、OpenCode、Grok Build 和已启用的 ACP 工具。外部 CLI、登录状态和平台 SDK 需自行准备。Google Flow 使用网页生成，再手动导入。
+**开发版**　在空白项目点「配置 AI」，跟随[两步引导](docs/scheduling.md)检查本机工具并确认分工。完成后回到原草稿，再点生成才会提交任务。
+
+在已有项目点「模型调度」，或按 **Cmd / Ctrl + 逗号**。工坊可以识别本机的 Codex、Claude Code、Antigravity、DSH、OpenCode、Grok Build 和已启用的 ACP 工具。外部 CLI、登录状态和平台 SDK 需自行准备。Google Flow 使用网页生成，再手动导入。
 
 自动补位可能把游戏设定、任务和参考素材交给不同服务并使用其额度。可以停用服务，或关闭某类任务的自动补位，仅使用指定清单。详见[调度规则与接入方式](docs/scheduling.md)。
 

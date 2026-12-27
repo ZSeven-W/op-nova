@@ -172,8 +172,9 @@ impl Job {
                 record.attempts.push(Attempt { target: t.clone(), status: record.status.clone(), ms: 0 });
                 return Ok(json!({"manual":true,"provider":FLOW,"model":"","dispatch":record.id}));
             }
-            if matches!(t.provider.as_str(), "Claude Code" | "Codex")
-                && !tools::support().join(format!("{}.login", t.provider)).exists()
+            if crate::discovery::status_command(&t.provider).is_some()
+                && !fs::read(tools::support().join(format!("{}.login", t.provider)))
+                    .is_ok_and(|b| b == b"yes")
                 && crate::discovery::login(&t.provider) == Some(false)
             {
                 record.attempts.push(Attempt { target: t.clone(), status: "未登录".into(), ms: 0 });
@@ -243,6 +244,10 @@ impl Job {
         ))
     }
 }
+pub fn uses_image(lib: &Library, k: usize, source: Option<&str>) -> Result<bool> {
+    Ok((k == 4 && !crate::references::list(lib)?.is_empty())
+        || source.is_some_and(|f| !f.to_lowercase().ends_with(".op")))
+}
 pub fn generate(
     lib: &Library,
     s: &Settings,
@@ -250,8 +255,7 @@ pub fn generate(
     prompt: &str,
     source: Option<&str>,
 ) -> Result<Value> {
-    let photo = (k == 4 && !crate::references::list(lib)?.is_empty())
-        || source.is_some_and(|f| !f.to_lowercase().ends_with(".op"));
+    let photo = uses_image(lib, k, source)?;
     if let Some(file) = source {
         lib.path(file)?;
         ensure!(
@@ -453,7 +457,7 @@ pub fn api(lib: &Library, mut s: Settings, args: &Value) -> Result<Value> {
     let mut routes = json!({});
     for k in routing::ORDER {
         routes[NAMES[k]] =
-            json!(routing::resolve(&s, k, args["reference_image"] == true && matches!(k, 1 | 2)));
+            json!(routing::resolve(&s, k, args["reference_image"] == true && matches!(k, 1 | 2 | 4)));
     }
     Ok(json!({"routes":routes,"settings":s,"devices":routing::devices()}))
 }
