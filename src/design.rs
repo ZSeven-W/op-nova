@@ -26,6 +26,9 @@ pub struct Plan {
 }
 impl Plan {
     pub fn validate(&self) -> Result<()> {
+        if let Some(crate::play::Game::Script { program }) = &self.game {
+            crate::tuning::check(&program.parameters)?;
+        }
         ensure!(
             (1..=12).contains(&self.tasks.len())
                 && !self.title.trim().is_empty()

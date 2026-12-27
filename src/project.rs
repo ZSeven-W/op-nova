@@ -25,7 +25,7 @@ pub fn revisions(lib: &Library) -> [Option<u128>; 2] {
     [version(lib, battle::DRAFT), version(lib, battle::LIVE)]
 }
 
-fn document(lib: &Library) -> Result<Option<Value>> {
+pub(crate) fn document(lib: &Library) -> Result<Option<Value>> {
     if !lib.0.join("plan.json").exists() {
         return Ok(None);
     }
@@ -207,6 +207,15 @@ impl Nova {
             && self.design.text.trim().is_empty()
         {
             self.start_survival(false)?;
+        } else if self.mode == 0
+            && self.design.editing
+            && !self.typing
+            && self.design.text.is_empty()
+            && self.design.refs.is_empty()
+            && plan.is_none()
+            && !self.lib.0.join("plan.json").exists()
+        {
+            return self.try_idea();
         } else {
             self.panel.open = false;
             self.mode(0)?;

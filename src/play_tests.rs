@@ -185,6 +185,7 @@ fn legacy_battle_switches_dimension_without_changing_the_brief() -> Result<()> {
 fn real_camera_and_portrait_projection_drive_auto_dimension() -> Result<()> {
     let lib = folder();
     let mut spec = crate::program::Program {
+        parameters: vec![],
         portrait: true,
         goal: "Fly".into(),
         controls: "W".into(),

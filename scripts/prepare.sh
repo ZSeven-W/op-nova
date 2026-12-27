@@ -2,9 +2,9 @@
 # Fetch the exact public sources needed by the Rust path dependencies.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-oprev=e43bdcca1dc1848a2278b3589c49964646900e70
+oprev=456ed49d7e546b703b237108d92f206356b6547c
 dest=".deps/op"
-if [[ -f "$dest/.ready" && "$(cat "$dest/.ready")" == "$oprev" ]]; then exit 0; fi
+if [[ -f "$dest/docs/examples/linked-panel.op" && -f "$dest/.ready" && "$(cat "$dest/.ready")" == "$oprev" ]]; then exit 0; fi
 mkdir -p .deps
 work=$(mktemp -d "$PWD/.deps/prepare.XXXXXXXX")
 trap 'rm -rf "$work"' EXIT
@@ -30,6 +30,7 @@ extract_sources() {
     fi
 }
 extract_sources op-studio "$oprev" "${OP_REPO:-}" "$work/op" Cargo.toml LICENSE \
+    docs/examples/{linked-panel,cad-gear,cad-rotor,cad-console,cad-wrench}.op \
     crates/op-{ai,ai-skills,editor-core,editor-ui,i18n,util}
 # The Studio commit pins both sources. Read the gitlink without cloning submodules.
 studio_repo="${OP_REPO:-$work/op-studio.git}"

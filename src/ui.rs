@@ -22,6 +22,8 @@ mod menus;
 mod play_ui;
 #[path = "publish_ui.rs"]
 mod publish_ui;
+#[path = "tuning_ui.rs"]
+mod tuning_ui;
 use dispatch_ui::{ROUTE, settings_button};
 #[path = "preview.rs"]
 mod preview;
@@ -173,7 +175,7 @@ fn menu(d: Div, v: &Entity<Nova>, id: &'static str, m: Menu) -> Div {
             let anchor = win.element_bounds(&id.into());
             state.update(app, |s, cx| {
                 s.open_menu(m);
-                if m != Menu::Package {
+                if !matches!(m, Menu::Package | Menu::Tuning) {
                     s.menu_anchor = anchor;
                 }
                 cx.notify();

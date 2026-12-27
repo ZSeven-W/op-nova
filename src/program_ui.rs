@@ -27,6 +27,7 @@ struct Canvas {
     logical_width: f32,
     actors: Rc<Vec<jian_ui::scene3d::Object3d>>,
     data: Rc<Vec<Value>>,
+    packed: Rc<Vec<f32>>,
     art: BTreeMap<String, Media>,
 }
 impl IntoElement for Canvas {
@@ -108,6 +109,25 @@ impl Element for Canvas {
                         1.,
                     );
                 }
+                "rects" => {
+                    let from = v[1].as_u64().unwrap_or_default() as usize;
+                    let to = v[2].as_u64().unwrap_or_default() as usize;
+                    let fill = color(&v[3]);
+                    let scaled = |x: f32| x.clamp(-20000., 20000.) * z;
+                    let coords = self.packed[from..to].as_chunks::<5>().0;
+                    let mut shapes = Vec::with_capacity(coords.len());
+                    for item in coords {
+                        let (w, h) = (scaled(item[2]), scaled(item[3]));
+                        if w > 0. && h > 0. {
+                            let origin = r.origin + P::new(scaled(item[0]), scaled(item[1]));
+                            shapes.push((
+                                Rect { origin, size: P::new(w, h) },
+                                scaled(item[4]).clamp(0., w.min(h) * 0.5),
+                            ));
+                        }
+                    }
+                    p.fill_round_rects(&shapes, fill);
+                }
                 "rect" if n(3) > 0. && n(4) > 0. => {
                     p.fill_round_rect(
                         Rect { origin: pos(1), size: P::new(n(3), n(4)) },
@@ -185,40 +205,42 @@ impl Element for Canvas {
         p.restore()
     }
 }
+pub(super) fn game_frame(m: &crate::program::Machine, media: BTreeMap<String, Media>, r: Rect) -> Div {
+    let z = r.size.x / m.size.0;
+    let mut scene =
+        pos(r.origin.x, r.origin.y, r.size.x, r.size.y).bg(c(0x0d1020)).overflow_hidden().child(Canvas {
+            actors: m.motion.objects.clone(),
+            logical_width: m.size.0,
+            data: m.commands.clone(),
+            packed: m.packed.clone(),
+            art: media,
+        });
+    for t in m.commands.iter().filter(|v| v[0] == "text").take(96) {
+        let Some(label) = t[1].as_str() else { continue };
+        let size = (number(&t[4]) * z).clamp(8., 90.);
+        let x = number(&t[2]) * z;
+        let y = number(&t[3]) * z;
+        let mut line = pos(x, y - size, 900., size * 2.).flex_row().items_center();
+        match t[6].as_str() {
+            Some("center") => line = line.left(x - 450.).justify_center(),
+            Some("right") => line = line.left(x - 900.).justify_end(),
+            _ => (),
+        }
+        scene = scene.child(line.child(text(short(label, 96)).size(size).weight(620).color(color(&t[5]))));
+    }
+    scene
+}
 impl Nova {
     pub(super) fn program_screen(&self, v: &Entity<Self>, w: f32, h: f32, session: &Session) -> Div {
         let m = session.machine.as_ref().unwrap();
         let Game::Script { program } = &session.game else { unreachable!() };
         let r = area(w, h, m.size);
-        let z = r.size.x / m.size.0;
         let media = session
             .art
             .iter()
             .filter_map(|(k, path)| self.cache.get(path).map(|a| (k.clone(), a.clone())))
             .collect();
-        let mut scene = pos(r.origin.x, r.origin.y, r.size.x, r.size.y)
-            .bg(c(0x0d1020))
-            .overflow_hidden()
-            .child(Canvas {
-                actors: m.motion.objects.clone(),
-                logical_width: m.size.0,
-                data: m.commands.clone(),
-                art: media,
-            });
-        for t in m.commands.iter().filter(|v| v[0] == "text").take(96) {
-            let Some(label) = t[1].as_str() else { continue };
-            let size = (number(&t[4]) * z).clamp(8., 90.);
-            let x = number(&t[2]) * z;
-            let y = number(&t[3]) * z;
-            let mut line = pos(x, y - size, 900., size * 2.).flex_row().items_center();
-            match t[6].as_str() {
-                Some("center") => line = line.left(x - 450.).justify_center(),
-                Some("right") => line = line.left(x - 900.).justify_end(),
-                _ => (),
-            }
-            scene =
-                scene.child(line.child(text(short(label, 96)).size(size).weight(620).color(color(&t[5]))));
-        }
+        let scene = game_frame(m, media, r);
         let toggle = |s: &mut Nova| {
             if let Some(m) = s.machine_mut() {
                 m.pause(!m.paused)
@@ -318,3 +340,7 @@ impl Nova {
         root
     }
 }
+
+#[cfg(test)]
+#[path = "field_bench.rs"]
+mod field_bench;

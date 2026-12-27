@@ -35,6 +35,7 @@ pub enum Menu {
     Developer,
     Package,
     Publish,
+    Tuning,
 }
 pub struct Nova {
     pub lib: Library,
@@ -42,6 +43,7 @@ pub struct Nova {
     pub updater: crate::update::Updater,
     pub design: crate::design::Design,
     pub session: Option<crate::play::Session>,
+    pub starter: Option<crate::starter::Preview>,
     pub return_mode: Option<usize>,
     pub task_index: Option<usize>,
     pub bound: std::collections::BTreeMap<String, String>,
@@ -95,6 +97,7 @@ impl Nova {
             updater: Default::default(),
             design: crate::design::Design::load(&lib)?,
             session: None,
+            starter: None,
             return_mode: None,
             task_index: None,
             bound: Default::default(),

@@ -1317,7 +1317,7 @@ checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
 
 [[package]]
 name = "jian-a11y"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "accesskit",
  "jian-core",
@@ -1327,7 +1327,7 @@ dependencies = [
 
 [[package]]
 name = "jian-core"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "async-trait",
  "base64",
@@ -1351,7 +1351,7 @@ dependencies = [
 
 [[package]]
 name = "jian-gpu"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "pollster",
  "raw-window-handle",
@@ -1361,7 +1361,7 @@ dependencies = [
 
 [[package]]
 name = "jian-kit"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "jian-a11y",
  "jian-core",
@@ -1374,7 +1374,7 @@ dependencies = [
 
 [[package]]
 name = "jian-ops-schema"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "base64",
  "schemars",
@@ -1385,7 +1385,7 @@ dependencies = [
 
 [[package]]
 name = "jian-render"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "base64",
  "bytemuck",
@@ -1405,7 +1405,7 @@ dependencies = [
 
 [[package]]
 name = "jian-scene"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "jian-core",
  "jian-ops-schema",
@@ -1415,7 +1415,7 @@ dependencies = [
 
 [[package]]
 name = "jian-text"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "fontique",
  "harfrust",
@@ -1424,6 +1424,7 @@ dependencies = [
  "parley",
  "png",
  "skrifa",
+ "sys-locale",
  "thiserror 1.0.69",
  "unicode-segmentation",
  "zeno",
@@ -1431,7 +1432,7 @@ dependencies = [
 
 [[package]]
 name = "jian-ui"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "base64",
  "bitflags 2.13.2",
@@ -1450,7 +1451,7 @@ dependencies = [
 
 [[package]]
 name = "jian-widgets"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "glam",
  "jian-core",
@@ -2166,14 +2167,14 @@ checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 
 [[package]]
 name = "op-ai"
-version = "0.10.1"
+version = "0.11.0"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
 name = "op-ai-skills"
-version = "0.10.1"
+version = "0.11.0"
 dependencies = [
  "include_dir",
  "op-util",
@@ -2182,25 +2183,28 @@ dependencies = [
 
 [[package]]
 name = "op-editor-core"
-version = "0.10.1"
+version = "0.11.0"
 dependencies = [
  "base64",
  "glam",
  "jian-core",
  "jian-ops-schema",
  "jian-widgets",
+ "lyon_tessellation",
  "miniz_oxide 0.8.9",
  "op-ai",
  "op-i18n",
  "op-util",
+ "pdf-writer",
  "serde",
  "serde_json",
  "tracing",
+ "ttf-parser",
 ]
 
 [[package]]
 name = "op-editor-ui"
-version = "0.10.1"
+version = "0.11.0"
 dependencies = [
  "accesskit",
  "base64",
@@ -2226,7 +2230,7 @@ dependencies = [
 
 [[package]]
 name = "op-i18n"
-version = "0.10.1"
+version = "0.11.0"
 
 [[package]]
 name = "op-nova"
@@ -2240,6 +2244,7 @@ dependencies = [
  "flate2",
  "image",
  "jian-gpu",
+ "jian-kit",
  "jian-ui",
  "op-editor-core",
  "op-editor-ui",
@@ -2257,7 +2262,7 @@ dependencies = [
 
 [[package]]
 name = "op-util"
-version = "0.10.1"
+version = "0.11.0"
 
 [[package]]
 name = "orbclient"
@@ -2365,6 +2370,18 @@ dependencies = [
  "parley_data",
  "parley_emoji",
  "skrifa",
+]
+
+[[package]]
+name = "pdf-writer"
+version = "0.15.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f5e456864a7a304047bff84977dc6fb162bd956475d40ba50b2dcecaada7f753"
+dependencies = [
+ "bitflags 2.13.2",
+ "itoa",
+ "memchr",
+ "ryu",
 ]
 
 [[package]]
@@ -2782,6 +2799,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
 
 [[package]]
+name = "ryu"
+version = "1.0.23"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9774ba4a74de5f7b1c1451ed6cd5285a32eddb5cccb8cc655a4e50009e06477f"
+
+[[package]]
 name = "same-file"
 version = "1.0.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3095,6 +3118,15 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.10",
+]
+
+[[package]]
+name = "sys-locale"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8eab9a99a024a169fe8a903cf9d4a3b3601109bcc13bd9e3c6fff259138626c4"
+dependencies = [
+ "libc",
 ]
 
 [[package]]

@@ -21,21 +21,29 @@ pub struct Program {
     pub goal: String,
     pub controls: String,
     pub systems: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parameters: Vec<crate::tuning::Parameter>,
     pub code: String,
 }
 impl Program {
     pub fn size(&self) -> (f32, f32) {
         if self.portrait { (H, W) } else { (W, H) }
     }
-    pub fn source(&self, art: &BTreeMap<String, String>) -> Result<String> {
+    pub fn source(&self, art: &BTreeMap<String, String>, native: bool) -> Result<String> {
         Ok(include_str!("game_bridge.js")
+            .replace("__NOVA_NATIVE__", if native { "true" } else { "false" })
             .replace("__NOVA_W__", &self.size().0.to_string())
             .replace("__NOVA_H__", &self.size().1.to_string())
             .replace("__NOVA_ASSETS__", &serde_json::to_string(&art.keys().collect::<Vec<_>>())?)
+            .replace(
+                "__NOVA_PARAMETERS__",
+                &serde_json::to_string(&crate::tuning::values(&self.parameters))?,
+            )
             .replace("__NOVA_PROGRAM__", &self.code))
     }
     pub fn check(&self) -> Result<()> {
         use crate::play::valid;
+        crate::tuning::check(&self.parameters)?;
         ensure!(
             valid(&self.controls, 120)
                 && valid(&self.goal, 90)
@@ -121,6 +129,8 @@ pub struct Machine {
     deadline: Rc<Cell<Instant>>,
     interrupts: Rc<Cell<usize>>,
     pub commands: Rc<Vec<Value>>,
+    pub packed: Rc<Vec<f32>>,
+    pending: Vec<f32>,
     pub motion: crate::motion::Motion,
     pub end: Option<(bool, String)>,
     pub size: (f32, f32),
@@ -153,7 +163,7 @@ impl Machine {
             n > 4096 || (n > 128 && Instant::now() >= limit.get())
         })));
         let ctx = Context::full(&runtime).map_err(|e| anyhow::anyhow!("{e}"))?;
-        let source = spec.source(art)?;
+        let source = spec.source(art, true)?;
         ctx.with(|cx| -> Result<()> {
             let function: Function = cx.eval(source).catch(&cx).map_err(js_err)?;
             cx.globals().set("__step", function).catch(&cx).map_err(js_err)?;
@@ -165,6 +175,8 @@ impl Machine {
             deadline,
             interrupts,
             commands: Rc::new(vec![]),
+            packed: Default::default(),
+            pending: Vec::new(),
             motion: Default::default(),
             end: None,
             input: Input { mx: spec.size().0 * 0.5, my: spec.size().1 * 0.5, ..Default::default() },
@@ -183,17 +195,58 @@ impl Machine {
         self.deadline.set(Instant::now() + Duration::from_millis(100));
         let output = self.ctx.with(|cx| -> Result<String> {
             let f: Function = cx.globals().get("__step").catch(&cx).map_err(js_err)?;
-            f.call((dt, keys)).catch(&cx).map_err(js_err)
+            let reply: rquickjs::Array = f.call((dt, keys)).catch(&cx).map_err(js_err)?;
+            let json: String = reply.get(0).catch(&cx).map_err(js_err)?;
+            let rects: Option<rquickjs::TypedArray<f32>> = reply.get(1).catch(&cx).map_err(js_err)?;
+            // A failed frame must leave the previous draw list and its
+            // coordinates intact for the last frame and error overlay.
+            let packed = &mut self.pending;
+            packed.clear();
+            if let Some(rects) = rects {
+                // SAFETY: the VM is single-threaded. No JS calls are made until
+                // after this view has been copied to Rust-owned frame storage.
+                let bytes = unsafe { rects.as_bytes() }
+                    .context(crate::i18n::tr("游戏帧格式无效", "Invalid game frame"))?;
+                ensure!(
+                    bytes.len() <= 4096 * 20,
+                    crate::i18n::tr("帧数据超过上限", "Frame data too large")
+                );
+                packed.extend(bytes.as_chunks::<4>().0.iter().copied().map(f32::from_ne_bytes));
+            }
+            Ok(json)
         })?;
-        ensure!(output.len() < 450000, crate::i18n::tr("帧数据超过上限", "Frame data too large"));
+        ensure!(
+            output.len() + self.pending.len() * 4 < 450000,
+            crate::i18n::tr("帧数据超过上限", "Frame data too large")
+        );
         let (commands, end): (Vec<Value>, Option<(bool, String)>) = serde_json::from_str(&output)
             .context(crate::i18n::tr("游戏帧格式无效", "Invalid game frame"))?;
         ensure!(commands.len() <= 4096, crate::i18n::tr("绘制指令过多", "Too many draw commands"));
+        let mut next = 0;
+        let mut draws = commands.len();
+        ensure!(
+            self.pending.iter().all(|n| n.is_finite()),
+            crate::i18n::tr("未知绘制指令或非有限坐标", "Unknown command or invalid coordinates")
+        );
         for c in &commands {
             let Some(kind) = c.get(0).and_then(Value::as_str) else {
                 bail!(crate::i18n::tr("绘制指令无效", "Invalid draw command"))
             };
             let valid = match kind {
+                "rects" => {
+                    let start = next;
+                    next = c[2].as_u64().unwrap_or_default() as usize;
+                    if c[1].as_u64() == Some(start as u64)
+                        && next > start
+                        && next <= self.pending.len()
+                        && (next - start) % 5 == 0
+                    {
+                        draws += (next - start) / 5 - 1;
+                        draws <= 4096
+                    } else {
+                        false
+                    }
+                }
                 "camera" | "box" | "sphere" | "cylinder" | "cone" | "ring3d" | "model" | "light"
                 | "actor" => true,
                 "rect" | "strokeRect" | "line" | "sprite" => {
@@ -207,7 +260,12 @@ impl Machine {
                 crate::i18n::tr("未知绘制指令或非有限坐标", "Unknown command or invalid coordinates")
             );
         }
+        ensure!(next == self.pending.len(), crate::i18n::tr("游戏帧格式无效", "Invalid game frame"));
         self.motion.advance(&commands, dt)?;
+        if !self.pending.is_empty() || !self.packed.is_empty() {
+            let frame = Rc::new(std::mem::take(&mut self.pending));
+            self.pending = Rc::try_unwrap(std::mem::replace(&mut self.packed, frame)).unwrap_or_default();
+        }
         self.commands = Rc::new(commands);
         self.end = end;
         self.input.hit.clear();
@@ -254,6 +312,7 @@ mod tests {
     #[test]
     fn custom_state_input_and_end_event() -> Result<()> {
         let spec = Program {
+            parameters: vec![],
             portrait: false,
             goal: "Test".into(),
             controls: "Space".into(),
@@ -280,6 +339,7 @@ mod tests {
     #[test]
     fn extended_3d_primitives_stroke_rect_and_unproject() -> Result<()> {
         let spec = Program {
+            parameters: vec![],
             portrait: false,
             goal: "3D primitives".into(),
             controls: "Mouse".into(),
@@ -310,6 +370,7 @@ mod tests {
     fn ground_pick_round_trip_and_misses() -> Result<()> {
         for portrait in [true, false] {
             let spec = Program {
+                parameters: vec![],
                 portrait,
                 goal: "Pick".into(),
                 controls: "Pointer".into(),
@@ -345,6 +406,7 @@ mod tests {
             "function frame(){}",
         ] {
             let p = Program {
+                parameters: vec![],
                 portrait: false,
                 goal: "Test".into(),
                 controls: "A".into(),

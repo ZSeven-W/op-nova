@@ -265,6 +265,7 @@ mod integration {
     #[test]
     fn actor_only_scene_uses_depth_and_resets_on_restart() -> Result<()> {
         let spec = Program {
+            parameters: vec![],
             portrait: true,
             goal: "Run".into(),
             controls: "A/D".into(),

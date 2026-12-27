@@ -91,6 +91,7 @@ function scene3D(canvas, decode) {
       uniform mat4 root,part;
       uniform vec3 eye,side,up,forward,base,lEye,lSide,lUp,lFwd;
       uniform vec2 lens;
+      uniform bool ortho;
       uniform float lSpan;
       out vec3 N,C,LND;
       out float Z;
@@ -99,7 +100,8 @@ function scene3D(canvas, decode) {
         vec3 wp=(m*vec4(pos,1.)).xyz;
         vec3 q=wp-eye;
         float z=dot(q,forward);
-        gl_Position=vec4(dot(q,side)*lens.x,dot(q,up)*lens.y,1.00004667*z-.07000163,z);
+        vec2 xy=vec2(dot(q,side),dot(q,up))*lens;
+        gl_Position=ortho?vec4(xy,2.*(z-.035)/(1500.-.035)-1.,1.):vec4(xy,1.00004667*z-.07000163,z);
         mat3 a=mat3(m);
         N=normalize(mat3(cross(a[1],a[2]),cross(a[2],a[0]),cross(a[0],a[1]))*normal);
         vec3 lq=wp-lEye;
@@ -112,13 +114,15 @@ function scene3D(canvas, decode) {
       uniform mat4 root,part;
       uniform vec3 eye,side,up,forward,base;
       uniform vec2 lens;
+      uniform bool ortho;
       varying vec3 N,C;
       varying float Z;
       void main(){
         mat4 m=root*part;
         vec3 q=(m*vec4(pos,1.)).xyz-eye;
         float z=dot(q,forward);
-        gl_Position=vec4(dot(q,side)*lens.x,dot(q,up)*lens.y,1.00004667*z-.07000163,z);
+        vec2 xy=vec2(dot(q,side),dot(q,up))*lens;
+        gl_Position=ortho?vec4(xy,2.*(z-.035)/(1500.-.035)-1.,1.):vec4(xy,1.00004667*z-.07000163,z);
         mat3 a=mat3(m);
         N=normalize(mat3(cross(a[1],a[2]),cross(a[2],a[0]),cross(a[0],a[1]))*normal);
         C=base*tint;
@@ -178,6 +182,7 @@ function scene3D(canvas, decode) {
     "up",
     "forward",
     "lens",
+    "ortho",
     "sun",
     "ambient",
     "haze",
@@ -489,10 +494,10 @@ function scene3D(canvas, decode) {
     if (advance) for (const id of actors.keys()) if (!live.has(id)) actors.delete(id);
   }
   return function paint(commands, camera, dt) {
-    const [, x, y, z, tx, ty, tz, fov] = camera;
+    const [, x, y, z, tx, ty, tz, fov, ortho] = camera;
     const forward = unit([tx - x, ty - y, tz - z]),
       side = cross(forward, Math.abs(forward[1]) > 0.999 ? [0, 0, -1] : [0, 1, 0]);
-    const lens = 1 / Math.tan((Math.max(18, Math.min(110, fov)) * Math.PI) / 360);
+    const lens = ortho ? 2 / ortho : 1 / Math.tan((Math.max(18, Math.min(110, fov)) * Math.PI) / 360);
     const light = commands.find((c) => c[0] === "light") || ["light", -0.5, 0.9, 0.4, 0.44, "#8898b3", 0];
     const sunDir = unit(light.slice(1, 4));
     const useShadow = !!(isGL2 && shadowFBO && shadowProg);
@@ -531,6 +536,7 @@ function scene3D(canvas, decode) {
     gl.uniform3fv(loc.forward, forward);
     gl.uniform3fv(loc.side, side);
     gl.uniform3fv(loc.up, cross(side, forward));
+    gl.uniform1i(loc.ortho,ortho ? 1 : 0);
     gl.uniform2f(loc.lens, (lens * canvas.height) / canvas.width, lens);
     gl.uniform3fv(loc.sun, sunDir);
     gl.uniform1f(loc.ambient, light[4]);

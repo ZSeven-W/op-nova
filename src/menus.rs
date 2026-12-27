@@ -162,7 +162,7 @@ impl Nova {
                 ]),
                 None,
             ),
-            Menu::Publish => unreachable!(),
+            Menu::Publish | Menu::Tuning => unreachable!(),
             Menu::Package if self.nonbattle() => (
                 tr("打包当前游戏", "Build current game"),
                 labels(&[
@@ -240,7 +240,7 @@ impl Nova {
                     crate::platform::edit(file)?;
                 }
             }
-            Menu::Publish => unreachable!(),
+            Menu::Publish | Menu::Tuning => unreachable!(),
             Menu::Package => self.package(i)?,
             Menu::Background => {
                 let name = if i == 0 {
@@ -553,6 +553,9 @@ impl Nova {
             .child(sheet)
     }
     pub(super) fn popup(&self, v: &Entity<Self>, m: Menu, w: f32, h: f32) -> Div {
+        if m == Menu::Tuning {
+            return self.tuning_dialog(v, w, h);
+        }
         if m == Menu::Language {
             return self.language_menu(v, w, h);
         }

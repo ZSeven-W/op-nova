@@ -26,6 +26,9 @@ function frame(dt, i, g) {
 | API | 参数与返回值 · Parameters and results |
 | --- | --- |
 | `g.cylinder`, `g.cone`, `g.ring3d` | `(x, y, z, radius, height, color, yaw=0, pitch=0, roll=0)`。以中心定位，默认沿 Y 轴，旋转为弧度。圆环内径为外径的 78%。Centered on the Y axis. Angles are in radians. The ring’s inner radius is 78% of its outer radius. |
+| `g.ortho` | `(eyeX,eyeY,eyeZ,targetX,targetY,targetZ,height=12)`。正交镜头的高度是可见世界的垂直跨度，单位为米。画面宽度随宽高比变化，适合俯视游戏。Orthographic view with a vertical span in world units. Call before projecting or picking. |
+| `g.sweepCircle` | `(x,y,dx,dy,r,cx,cy,cr)`。两个圆在本帧起点的位置及半径，`dx,dy` 为第一个圆相对第二个圆的位移。初始重叠返回 0，未接触返回 `null`。Earliest hit fraction in [0,1] over a relative displacement. Test with `!== null`. |
+| `g.param` | `(id,fallback=0)`。读取[项目玩法参数](first-game.md)。Reads an authored integer or the fallback if no such ID exists. |
 | `g.unprojectY` | `(sx, sy, planeY=0)`。先设置相机。返回水平面交点 `{x,z}`，没有相机、视线平行或交点不在前方时返回 `null`。Call after setting the camera. Returns the forward intersection with a horizontal plane or `null`. It does not test scene objects. |
 | `g.strokeRect` | `(x, y, width, height, color, cornerRadius=0, lineWidth=2)`。以左上角定位，只描边。Draws an outline from the top-left corner without filling the interior. |
 

@@ -1,0 +1,124 @@
+{
+  "merged4x": {
+    "base": {
+      "frames": 3600,
+      "round_fps": [
+        339.8406204130366,
+        301.1105710637258,
+        305.7993314207284
+      ],
+      "fps": 314.67277178462115,
+      "low_1pct": 154.8154041327112,
+      "p95_ms": 4.389,
+      "cpu_pct": 53.94502876771523,
+      "peak_footprint_mib": 78.03189086914062,
+      "peak_rss_mib": 48.03125,
+      "cpu_ms_per_frame": 1.7143,
+      "update_us": 1342.6522,
+      "draw_us": 1835.2522,
+      "binary_sha256": "73acceb9a76aec2bc49282c0f0587dba32fd524e2a2d735b61d892bc3377fee7"
+    },
+    "nova": {
+      "frames": 3600,
+      "round_fps": [
+        826.6506663837685,
+        1102.5297545217502,
+        1126.514105364742
+      ],
+      "fps": 998.535481294102,
+      "low_1pct": 279.1498336732241,
+      "p95_ms": 1.396,
+      "cpu_pct": 57.477297059008755,
+      "peak_footprint_mib": 76.86001586914062,
+      "peak_rss_mib": 45.140625,
+      "cpu_ms_per_frame": 0.5757,
+      "update_us": 353.8783,
+      "draw_us": 647.5883,
+      "binary_sha256": "035d2eea9d3fff3ab817b0229bfce380e7c98c56783c363008593a513bfcae4d"
+    },
+    "godot": {
+      "frames": 3600,
+      "round_fps": [
+        505.512615067309,
+        513.746354006344,
+        535.5818248522463
+      ],
+      "fps": 517.9733143026101,
+      "low_1pct": 310.15766347893515,
+      "p95_ms": 2.72,
+      "cpu_pct": 62.24450521544062,
+      "peak_footprint_mib": 228.04806518554688,
+      "peak_rss_mib": 323.53125,
+      "cpu_ms_per_frame": 1.2017,
+      "update_us": 187.7903,
+      "draw_us": 1742.8111,
+      "binary_sha256": "c7cccbf8fb143e34e02fd6521e09be2c2b974f0d5db080b19071c9c570718ccf"
+    },
+    "rgb": {
+      "0": "e9214dec58d16428f8debccd4dfffbfbc4e0d0b889aca5ec2e1a2d7312f5c638",
+      "600": "6b699a79a834d6dd6b03af5a576247d5edbff03f978b235345316c30c6d5eccd",
+      "1199": "7ef564c5b7de74c886921a6f18f541652bdf011835e41672ea99edd0f130e3db"
+    }
+  },
+  "sustained4x": {
+    "base": {
+      "frames": 14400,
+      "round_fps": [
+        327.910356413281,
+        305.8211722163759,
+        302.8754617746559
+      ],
+      "fps": 311.81187558047895,
+      "low_1pct": 163.25901269112077,
+      "p95_ms": 4.441,
+      "cpu_pct": 53.62439246341437,
+      "peak_footprint_mib": 78.62564086914062,
+      "peak_rss_mib": 48.046875,
+      "cpu_ms_per_frame": 1.7198,
+      "update_us": 1346.7217,
+      "draw_us": 1860.3403,
+      "binary_sha256": "73acceb9a76aec2bc49282c0f0587dba32fd524e2a2d735b61d892bc3377fee7"
+    },
+    "nova": {
+      "frames": 14400,
+      "round_fps": [
+        1047.0617157807687,
+        1031.441783706658,
+        1004.4970075406335
+      ],
+      "fps": 1027.364422141758,
+      "low_1pct": 343.8962006634331,
+      "p95_ms": 1.391,
+      "cpu_pct": 58.82909385581077,
+      "peak_footprint_mib": 75.59441375732422,
+      "peak_rss_mib": 45.609375,
+      "cpu_ms_per_frame": 0.5726,
+      "update_us": 354.9765,
+      "draw_us": 618.3879,
+      "binary_sha256": "035d2eea9d3fff3ab817b0229bfce380e7c98c56783c363008593a513bfcae4d"
+    },
+    "godot": {
+      "frames": 14400,
+      "round_fps": [
+        528.4517311087864,
+        537.6916828842319,
+        534.5494332940774
+      ],
+      "fps": 533.5366305501889,
+      "low_1pct": 296.6203815279657,
+      "p95_ms": 2.526,
+      "cpu_pct": 61.46717697423947,
+      "peak_footprint_mib": 243.96996307373047,
+      "peak_rss_mib": 340.59375,
+      "cpu_ms_per_frame": 1.1521,
+      "update_us": 186.2653,
+      "draw_us": 1688.0202,
+      "binary_sha256": "c7cccbf8fb143e34e02fd6521e09be2c2b974f0d5db080b19071c9c570718ccf"
+    },
+    "rgb": {
+      "0": "e9214dec58d16428f8debccd4dfffbfbc4e0d0b889aca5ec2e1a2d7312f5c638",
+      "2400": "5fab1bab68c9fae004a5c6b8939f4d4c1796eb4cafb83cf3145f4179434ace66",
+      "4799": "e48d1c55fba11fbe80a68c18c7b21ae25177f5d2f764a51bbc9914ef279746fb"
+    }
+  }
+}

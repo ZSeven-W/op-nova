@@ -35,8 +35,8 @@ pub fn schema() -> Vec<Value> {
         ),
         (
             "game",
-            "Read a project, save its brief or generate a playable prototype and asset tasks",
-            json!({"op":{"enum":["get","save","plan"]},"brief":s,"dimension":{"enum":["auto","2D","3D"]}}),
+            "Read a game, save a brief, generate a game, or tune exposed integer parameters. Set values by ID, null resets a parameter.",
+            json!({"op":{"enum":["get","save","plan","tune","starter"]},"idea":{"type":"integer","minimum":0,"maximum":3},"values":{"type":"object","additionalProperties":{"type":["integer","null"]}},"brief":s,"dimension":{"enum":["auto","2D","3D"]}}),
             vec![],
         ),
         (
@@ -113,6 +113,26 @@ pub fn call(lib: &Library, name: &str, args: &Value) -> Result<Value> {
                     }
                     doc.replace(lib, s("brief")?.into(), false)?;
                     json!({"brief":doc.text})
+                }
+                "starter" => {
+                    let i = match args.get("idea") {
+                        Some(v) => v
+                            .as_u64()
+                            .filter(|n| *n < 4)
+                            .context(crate::i18n::tr("没有此任务", "Task not found"))?
+                            as usize,
+                        None => 0,
+                    };
+                    let starter =
+                        crate::starter::create(lib, i, args["dimension"].as_str().unwrap_or("auto"))?;
+                    json!({"project":starter.0,"plan":crate::design::Design::load(&starter)?.plan})
+                }
+                "tune" => {
+                    let plan = doc
+                        .plan
+                        .as_ref()
+                        .context(crate::i18n::tr("请先生成游戏", "Generate a game first"))?;
+                    json!({"plan":crate::tuning::tune(lib,plan,&args["values"])?})
                 }
                 "plan" => generate(lib, &settings, 4, &doc.text, None)?,
                 "get" => {

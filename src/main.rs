@@ -34,9 +34,13 @@ mod routing;
 mod samples;
 mod space;
 mod star_pack;
+mod starter;
+#[cfg(test)]
+mod starter_tests;
 mod studio;
 mod survival;
 mod tools;
+mod tuning;
 mod ui;
 mod update;
 use anyhow::Result;

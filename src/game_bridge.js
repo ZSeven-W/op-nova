@@ -4,9 +4,29 @@
     "use strict";
     const encode = JSON.stringify, decode = JSON.parse;
     const output = [];
+    const native = __NOVA_NATIVE__;
+    let packed, cursor=0, calls=0, run=null;
+    // Keep draw order, including transparent overlaps. Consecutive shapes of
+    // one color share a command and a VM-owned, frame-local coordinate buffer.
+    function rectBatch(x,y,w,h,color,r=0) {
+        if (++calls>4096) throw new RangeError("Frame command budget exceeded");
+        if (!run || run[3]!==color) {
+            run=["rects",cursor,cursor,color];
+            output.push(run);
+        }
+        if (!packed) packed=new Float32Array(4096*5);
+        const i=cursor;
+        packed[i]=x;
+        packed[i+1]=y;
+        packed[i+2]=w;
+        packed[i+3]=h;
+        packed[i+4]=r;
+        run[2]=cursor=i+5;
+    }
     let done = null;
     function emit(...parts) {
-        if (output.length >= 4096) throw new RangeError("Frame command budget exceeded");
+        run=null;
+        if (++calls > 4096) throw new RangeError("Frame command budget exceeded");
         output.push(parts);
     }
     const art = new Set(__NOVA_ASSETS__);
@@ -25,36 +45,54 @@
         }
         return far;
     }
+    const params=Object.freeze(__NOVA_PARAMETERS__);
+    function param(id,fallback=0) {
+        return Object.prototype.hasOwnProperty.call(params,id)?params[id]:fallback;
+    }
+    // Earliest contact in a frame, using relative travel for moving targets.
+    function sweepCircle(x,y,dx,dy,r,cx,cy,cr) {
+        if(r<0||cr<0)return null;
+        x-=cx;y-=cy;
+        const c=x*x+y*y-(r+cr)*(r+cr);
+        if(c<=0)return 0;
+        const b=x*dx+y*dy,a=dx*dx+dy*dy;
+        if(!a||b>=0)return null;
+        const disc=b*b-a*c;
+        if(disc<0)return null;
+        const t=c/(-b+Math.sqrt(disc));
+        return t<=1?t:null;
+    }
     let cam;
     const W=__NOVA_W__, H=__NOVA_H__;
-    function camera(x,y,z,tx,ty,tz,fov=60) {
-        emit("camera",x,y,z,tx,ty,tz,fov);
+    function camera(x,y,z,tx,ty,tz,fov=60,height=0) {
+        if(height>0) emit("camera",x,y,z,tx,ty,tz,fov,height);
+        else emit("camera",x,y,z,tx,ty,tz,fov);
         const unit=(x,y,z)=>{const d=Math.hypot(x,y,z)||1;return [x/d,y/d,z/d]};
         const cross=(a,b)=>unit(a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]);
         const f=unit(tx-x,ty-y,tz-z),r=cross(f,Math.abs(f[1])>.999?[0,0,-1]:[0,1,0]);
-        cam={x,y,z,f,r,u:cross(r,f),lens:(H*.5)/Math.tan(Math.max(18,Math.min(110,fov))*Math.PI/360)};
+        cam={x,y,z,f,r,u:cross(r,f),ortho:height>0,lens:height>0 ? H/height : (H*.5)/Math.tan(Math.max(18,Math.min(110,fov))*Math.PI/360)};
     }
     function project(x,y,z){
         if(!cam)return {x:W*.5,y:H*.5,depth:0,scale:0};
         const dot=v=>(x-cam.x)*v[0]+(y-cam.y)*v[1]+(z-cam.z)*v[2];
-        const depth=dot(cam.f),scale=cam.lens/Math.max(.01,depth);
+        const depth=dot(cam.f),scale=cam.ortho?cam.lens:cam.lens/Math.max(.01,depth);
         return {x:W*.5+dot(cam.r)*scale,y:H*.5-dot(cam.u)*scale,depth,scale};
     }
     function unprojectY(sx,sy,planeY=0){
         if(!cam || !Number.isFinite(sx) || !Number.isFinite(sy) || !Number.isFinite(planeY))return null;
         const rx=(sx-W*.5)/cam.lens, ry=(H*.5-sy)/cam.lens;
-        const dx=cam.f[0]+cam.r[0]*rx+cam.u[0]*ry;
-        const dy=cam.f[1]+cam.r[1]*rx+cam.u[1]*ry;
-        const dz=cam.f[2]+cam.r[2]*rx+cam.u[2]*ry;
+        const ox=cam.r[0]*rx+cam.u[0]*ry,oy=cam.r[1]*rx+cam.u[1]*ry,oz=cam.r[2]*rx+cam.u[2]*ry;
+        const dx=cam.f[0]+(cam.ortho?0:ox),dy=cam.f[1]+(cam.ortho?0:oy),dz=cam.f[2]+(cam.ortho?0:oz);
         if(Math.abs(dy)<1e-5)return null;
-        const t=(planeY-cam.y)/dy;
+        const t=(planeY-cam.y-(cam.ortho?oy:0))/dy;
         if(!(t>0) || !Number.isFinite(t))return null;
-        return {x:cam.x+dx*t,z:cam.z+dz*t};
+        return {x:cam.x+(cam.ortho?ox:0)+dx*t,z:cam.z+(cam.ortho?oz:0)+dz*t};
     }
     const valueOr=(v,fallback)=>v==null?fallback:v;
     const gfx=Object.freeze({
         width:W, height:H, has:role=>art.has(role), ray,
-        camera,project,unprojectY,
+        camera,project,unprojectY,param,sweepCircle,
+        ortho:(x,y,z,tx,ty,tz,height=12)=>camera(x,y,z,tx,ty,tz,60,Math.max(.01,Math.min(20000,height))),
         actor:(id,x,y,z,opt={})=>emit("actor",String(id),x,y,z,valueOr(opt.yaw,0),valueOr(opt.height,1.82),valueOr(opt.runSpeed,0),valueOr(opt.weapon,"none"),!!opt.fire,valueOr(opt.color,"#556777")),
         light:(x,y,z,ambient=.45,fog="#8898B3",distance=0)=>emit("light",x,y,z,ambient,fog,distance),
         box:(x,y,z,w,h,d,color,yaw=0,pitch=0,roll=0)=>emit("box",x,y,z,w,h,d,color,yaw,pitch,roll),
@@ -63,7 +101,8 @@
         cone:(x,y,z,r,h,color,yaw=0,pitch=0,roll=0)=>emit("cone",x,y,z,r,h,color,yaw,pitch,roll),
         ring3d:(x,y,z,r,h,color,yaw=0,pitch=0,roll=0)=>emit("ring3d",x,y,z,r,h,color,yaw,pitch,roll),
         model:(role,x,y,z,size,yaw=0,pitch=0,roll=0)=>emit("model",role,x,y,z,size,yaw,pitch,roll),
-        rect:(x,y,w,h,color,r=0)=>emit("rect",x,y,w,h,color,r),
+        rect:native ? rectBatch
+                    : (x,y,w,h,color,r=0)=>emit("rect",x,y,w,h,color,r),
         strokeRect:(x,y,w,h,color,r=0,width=2)=>emit("strokeRect",x,y,w,h,color,r,width),
         gradient:(x,y,w,h,a,b,angle=90,r=0)=>emit("gradient",x,y,w,h,a,b,angle,r),
         glow:(x,y,r,color)=>emit("glow",x,y,r,color),
@@ -86,7 +125,9 @@
     })();
     return function(dt, keys) {
         output.length=0;
+        cursor=calls=0;run=null;
         step(dt,decode(keys),gfx);
-        return encode([output,done]);
+        const json=encode([output,done]);
+        return native ? [json,cursor?packed.subarray(0,cursor):null] : json;
     };
 })()

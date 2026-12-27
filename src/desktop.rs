@@ -119,7 +119,7 @@ pub(crate) fn key(s: &mut Nova, key: &Key, text: Option<&str>, mods: ModifiersSt
         }
         return Ok(());
     }
-    if *key == Key::Named(NamedKey::F5) && s.menu.is_none() {
+    if *key == Key::Named(NamedKey::F5) && matches!(s.menu, None | Some(crate::studio::Menu::Tuning)) {
         return s.start_game();
     }
     if *key == Key::Named(NamedKey::Escape) {

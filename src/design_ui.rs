@@ -106,52 +106,7 @@ fn wrap_brief_in_both_languages() {
 
 impl Nova {
     fn brief_box(&self, v: &Entity<Self>, w: f32, h: f32) -> Div {
-        let ideas: [(&str, &str, &str); 4] = [
-            (
-                tr("轨道守卫", "Orbital Guard"),
-                tr(
-                    "我想驾驶一架小飞船，守住星球上空的最后一座灯塔。",
-                    "I pilot a small ship guarding the last beacon above the planet.",
-                ),
-                tr(
-                    "敌舰轮番逼近，我要在开火、蓄能和撑起护盾之间做选择。",
-                    "As each fleet closes in, I can fire, charge up or raise my shields.",
-                ),
-            ),
-            (
-                tr("云端邮局", "Sky Mail"),
-                tr(
-                    "做一款慢节奏的飞行游戏，玩家给漂浮的小岛送信。",
-                    "A slow-paced flying game about delivering mail to floating islands.",
-                ),
-                tr(
-                    "每封回信都会改变航线，最后能拼出一张会唱歌的地图。",
-                    "Each reply changes my route until the paths form a singing map.",
-                ),
-            ),
-            (
-                tr("深海回声", "Deep Echoes"),
-                tr(
-                    "我想让玩家驾驶潜水艇，在黑暗的海沟里寻找失联的船队。",
-                    "Pilot a submarine into a dark trench to find a missing fleet.",
-                ),
-                tr(
-                    "声呐能照亮残骸，也会惊醒藏在礁石后的巨兽。",
-                    "Sonar reveals wrecks, but it also wakes the beasts behind the reef.",
-                ),
-            ),
-            (
-                tr("森林夜班车", "Midnight Tram"),
-                tr(
-                    "玩家开着末班电车穿过森林，乘客都是迷路的小动物。",
-                    "Drive the last tram through a forest full of lost animals.",
-                ),
-                tr(
-                    "听它们讲故事，猜出正确的车站，天亮前把大家送回家。",
-                    "Listen to their stories to find each stop and get them home by dawn.",
-                ),
-            ),
-        ];
+        let ideas = crate::starter::ideas();
         if self.design.refs.is_empty()
             && self.design.text.is_empty()
             && self.composing.is_empty()
@@ -206,7 +161,7 @@ impl Nova {
                             },
                         ))
                         .child(action(
-                            chip(112., 32., 0x25243d)
+                            chip(121., 32., 0x25243d)
                                 .child(ico("M5 5h14M5 10h10M5 15h5M17 13v8M13 17h8", 15., LILAC))
                                 .child(txt(tr("使用示例", "Use idea"), 12., 0xd3c6ff, 550)),
                             v,
@@ -292,14 +247,34 @@ impl Nova {
             },
         )
     }
-    fn tasks(&self, v: &Entity<Self>, width: f32, height: f32) -> Div {
+    fn tasks(&self, v: &Entity<Self>, width: f32, height: f32, compact: bool) -> Div {
         let plan = self.design.plan.as_ref().unwrap();
         let inner = width - 48.;
+        let show_tuning = compact
+            && matches!(plan.game.as_ref(), Some(crate::play::Game::Script {program}) if !program.parameters.is_empty());
         let mut panel = glass(v_flex().w(width).h(height).p(23.).gap(14.), 0.94).child(
             row()
                 .w(inner)
                 .justify_between()
-                .child(txt(short(&plan.title, ((inner - 136.) / 24.) as usize), 24., INK, 700))
+                .child(txt(
+                    short(&plan.title, ((inner - if show_tuning { 250. } else { 136. }) / 24.) as usize),
+                    24.,
+                    INK,
+                    700,
+                ))
+                .when(show_tuning, |d| {
+                    d.child(menu(
+                        chip(117., 32., ACTIVE).child(ico(SLIDERS, 15., LILAC)).child(txt(
+                            tr("调玩法", "Tune game"),
+                            13.,
+                            INK,
+                            600,
+                        )),
+                        v,
+                        "open-tuning",
+                        Menu::Tuning,
+                    ))
+                })
                 .child(action(
                     chip(106., 32., FIELD).child(txt(tr("修改整体描述", "Edit brief"), 12., INK, 550)),
                     v,
@@ -395,8 +370,21 @@ impl Nova {
         }
         panel
     }
-    pub(super) fn design_screen(&self, v: &Entity<Self>, w: f32, h: f32) -> Div {
+    pub(super) fn design_screen(&mut self, v: &Entity<Self>, w: f32, h: f32) -> Div {
         let narrow = w < 950.;
+        let starter = self.design.refs.is_empty()
+            && self.design.text.is_empty()
+            && self.composing.is_empty()
+            && !self.typing
+            && self.design.editing;
+        if starter && !narrow {
+            let key = (self.design.idea, crate::design::preference(&self.lib), crate::i18n::resolved());
+            if self.starter.as_ref().is_none_or(|p| p.key != key) {
+                self.starter = crate::starter::Preview::new(key).ok();
+            }
+        } else {
+            self.starter = None;
+        }
         let width = if narrow { (w - 48.).max(600.) } else { (w * 0.57).clamp(618., 850.) };
         let height = (h - 177.).clamp(488., 620.);
         let left = if narrow { (w - width) * 0.5 } else { (w * 0.065).min(140.) };
@@ -440,6 +428,39 @@ impl Nova {
                         })),
                 );
             }
+        } else if let Some(preview) = &self.starter {
+            let right = left + width + 26.;
+            let pw = (w - right - 25.).min(560.);
+            let ph = pw * 9. / 16.;
+            let card =
+                glass(pos((w + right - 25. - pw) * 0.5, y + (height - ph - 99.) * 0.5, pw, ph + 99.), 0.95)
+                    .child(
+                        pos(15., 13., pw - 30., 24.)
+                            .flex_row()
+                            .justify_between()
+                            .items_center()
+                            .child(row().child(div().size(7.).rounded_full().bg(c(0x60eec6))).child(txt(
+                                short(&preview.title, 24),
+                                15.,
+                                INK,
+                                630,
+                            )))
+                            .child(txt(if preview.is3d { "3D" } else { "2D" }, 12., LILAC, 650)),
+                    )
+                    .child(program_ui::game_frame(
+                        &preview.game,
+                        preview.media.clone(),
+                        Rect::xywh(1., 48., pw - 4., ph),
+                    ))
+                    .child(
+                        pos(14., ph + 61., pw - 28., 24.)
+                            .flex_row()
+                            .items_center()
+                            .gap(8.)
+                            .child(ico(PLAY, 15., LILAC))
+                            .child(txt(&preview.goal, 13., INK, 500)),
+                    );
+            body = body.child(action(card, v, "play-idea", Nova::try_idea));
         } else if !narrow && self.design.flat && self.design.text.is_empty() {
             let side = (w - width - left - 24.).min(h * 0.65);
             body = body.child(pos(w - side - 10., (h - side) * 0.42, side, side).child(Art {
@@ -468,7 +489,7 @@ impl Nova {
             body = body.child(self.preview(v, game, Rect::xywh((w + x - 32. - pw) * 0.5, y, pw, height)));
         }
         let panel = if self.design.plan.is_some() && !self.design.editing {
-            self.tasks(v, width, height)
+            self.tasks(v, width, height, narrow || w - left - width - 64. < 325.)
         } else {
             let edit = glass(v_flex().w(width).h(height).p(23.).gap(14.), 0.91)
                 .child(
@@ -642,19 +663,23 @@ impl Nova {
                         )
                     })
                     .child(action(
-                        chip(174., 40., PRIMARY).child(ico(SPARK, 17., INK)).child(txt(
-                            if self.busy.is_some() {
-                                tr("正在生成…", "Generating…")
-                            } else {
-                                tr("AI 生成游戏", "Generate game")
-                            },
-                            14.,
-                            INK,
-                            650,
-                        )),
+                        chip(174., 40., PRIMARY)
+                            .child(ico(if starter { PLAY } else { SPARK }, 17., INK))
+                            .child(txt(
+                                if self.busy.is_some() {
+                                    tr("正在生成…", "Generating…")
+                                } else if starter {
+                                    tr("试玩并修改", "Play & edit")
+                                } else {
+                                    tr("AI 生成游戏", "Generate game")
+                                },
+                                14.,
+                                INK,
+                                650,
+                            )),
                         v,
                         "split",
-                        |s| s.run(4),
+                        move |s| if starter { s.try_idea() } else { s.run(4) },
                     )),
             )
         };

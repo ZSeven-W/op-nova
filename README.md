@@ -24,6 +24,8 @@
 
 引擎用 Rust 编写。[Jian UI](https://github.com/ZSeven-W/jian) 提供编辑器界面和 3D 视口，[OP Studio](https://github.com/ZSeven-W/op-studio) 提供模型编辑与导出能力。
 
+**开发版 · 先玩再改**　打开空项目，点「试玩并修改」。不用登录或配置模型。按 Esc 退出，调速度、目标数量和生命值，再按 F5 试一局。写入自己的创意或粘贴参考后，按钮会切回「AI 生成游戏」。[第一款游戏](docs/first-game.md) · [性能实测](benchmarks/field/README.md) · [与 Godot 的能力差距](docs/godot-coverage.md)
+
 **切换语言**　在启动页或项目菜单中打开「语言」。从 v0.3.0 开始，编辑器提供 18 种界面语言和「跟随系统」。切换会保存到本机，新建示例、内置 AI 输出指令和导出界面跟随所选语言。已有项目的文字、脚本和文件名保持原样。
 
 [查看语言列表与命令行用法](docs/languages.md) · [小游戏平台接入指南](docs/game-platforms.md)

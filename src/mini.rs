@@ -178,7 +178,7 @@ pub fn build(lib: &Library, target: &str, name: Option<&str>, appid: &str) -> Re
     let (portrait, dimension) = match &game {
         Game::Script { program: p } => {
             let art = assets.roles.keys().map(|k| (k.clone(), String::new())).collect();
-            program = p.source(&art)?;
+            program = p.source(&art, false)?;
             let dim = p.dimension()?;
             if dim == "3D" {
                 data["rigs"] = json!([rig(false)?, rig(true)?]);

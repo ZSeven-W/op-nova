@@ -126,6 +126,9 @@ impl Nova {
         let mut d = pos(bounds.origin.x, bounds.origin.y, w, h).flex_col().justify_center().items_center();
         let meta = match game {
             Game::Script { program } => {
+                if !program.parameters.is_empty() && w >= 325. {
+                    return d.child(self.tuning_card(v, program, (w - 8.).min(426.), false));
+                }
                 let width = (w - 34.).min(400.);
                 let mut overview = glass(v_flex().w(width).gap(16.).p(20.), 0.86).child(
                     row().child(ico(LAYERS, 16., LILAC)).child(txt(
@@ -144,7 +147,17 @@ impl Nova {
                         row().gap(12.).child(txt(format!("0{}", k + 1), 13., LILAC, 660)).child(lines),
                     );
                 }
-                return d.child(overview);
+                return d.child(
+                    overview.child(action(
+                        chip(width - 40., 38., PRIMARY)
+                            .child(ico(PLAY, 16., INK))
+                            .child(txt(tr("试玩", "Play"), 14., INK, 600))
+                            .child(txt("F5", 11., INK, 550)),
+                        v,
+                        "run-plan",
+                        Nova::start_game,
+                    )),
+                );
             }
             Game::World { map, mode, limit, item, .. } => {
                 let count = map.iter().map(|s| s.matches('*').count()).sum::<usize>();

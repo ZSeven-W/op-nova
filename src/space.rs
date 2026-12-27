@@ -185,6 +185,7 @@ pub fn build(
                     target,
                     up,
                     fov_y: number(&v[7]).clamp(18., 110.).to_radians(),
+                    orthographic_height: v[8].as_f64().filter(|n| *n > 0.).map(|n| n as f32),
                     near: 0.035,
                     far: 1500.,
                 };

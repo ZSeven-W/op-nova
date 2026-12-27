@@ -17,6 +17,8 @@ You work in the visual editor. AI agents use the CLI or one of 16 MCP tools to w
 
 OP Nova is written in Rust. [Jian UI](https://github.com/ZSeven-W/jian) renders the editor and 3D viewport. [OP Studio](https://github.com/ZSeven-W/op-studio) supplies model editing and GLB export.
 
+**On main** · Start in an empty project with **Play & edit**. No account or model setup is needed. Press Esc to adjust the speed, target or health, then F5 to replay. Type a brief or paste a reference to switch to AI generation. [First game](docs/first-game.md) · [Benchmark](benchmarks/field/README.md) · [Godot feature comparison](docs/godot-coverage.md)
+
 **Switch languages** from the start screen or project menu. Choose one of [18 languages](docs/languages.md) or use the system default. New examples, AI output instructions and bundled player labels follow this setting. Switching languages leaves existing project text, scripts and filenames unchanged.
 
 ## Get the editor
