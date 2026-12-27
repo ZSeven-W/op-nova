@@ -1,0 +1,787 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>OP Nova · 试玩性能复查</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        --bg: #0c0e18;
+        --panel: #151827;
+        --fg: #f3f5ff;
+        --gray: #a4acc7;
+        --dim: #747e9d;
+        --line: #303650;
+        --green: #5aebcf;
+        --violet: #b194ff;
+        --warn: #ffc780;
+        --accent: #6c4dde;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        font:
+          15px/1.66 -apple-system,
+          BlinkMacSystemFont,
+          "PingFang SC",
+          "Microsoft YaHei",
+          sans-serif;
+        color: var(--fg);
+        margin: 0;
+        background: radial-gradient(ellipse at 78% -18%, #251e4b 0%, transparent 42%), var(--bg);
+        font-variant-numeric: tabular-nums;
+      }
+      main {
+        width: min(1200px, 94vw);
+        margin: 0 auto;
+        padding: 24px 0 44px;
+      }
+      .top,
+      .flex,
+      nav,
+      .row {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        flex-wrap: wrap;
+      }
+      .top,
+      .split {
+        justify-content: space-between;
+      }
+      .top {
+        border-bottom: 1px solid var(--line);
+        padding: 0 0 16px;
+      }
+      .brand {
+        display: flex;
+        align-items: center;
+        font-size: 20px;
+        font-weight: 720;
+        gap: 11px;
+      }
+      .brand img {
+        width: 34px;
+      }
+      .sub,
+      .small,
+      footer {
+        color: var(--gray);
+        font-size: 13px;
+      }
+      .overline {
+        color: var(--violet);
+        letter-spacing: 0.15em;
+        font-size: 12px;
+        font-weight: 600;
+        margin: 25px 0 0;
+      }
+      h1,
+      h2,
+      h3,
+      p {
+        margin: 0;
+      }
+      h1 {
+        font-size: clamp(25px, 3vw, 40px);
+        line-height: 1.3;
+        font-weight: 730;
+        letter-spacing: -0.03em;
+        margin: 8px 0;
+      }
+      h2 {
+        font-size: 20px;
+        letter-spacing: -0.02em;
+        margin-bottom: 4px;
+      }
+      h3 {
+        font-size: 15px;
+      }
+      p {
+        color: #bac3dc;
+        max-width: 94ch;
+      }
+      #summary {
+        max-width: 100%;
+        text-wrap: pretty;
+      }
+      p strong {
+        color: #e2e6fb;
+      }
+      .stats {
+        display: grid;
+        grid-template-columns: repeat(4, 1fr);
+        gap: 13px;
+        margin: 21px 0;
+      }
+      .stats section,
+      article {
+        border: 1px solid var(--line);
+        background: #161929;
+        box-shadow: 0 8px 28px #0001;
+        border-radius: 16px;
+      }
+      .stats section {
+        padding: 15px 21px;
+      }
+      .stats b {
+        display: block;
+        font-size: 32px;
+        line-height: 1.55;
+        letter-spacing: -0.035em;
+        font-weight: 700;
+      }
+      .stats b em {
+        font-size: 15px;
+        font-weight: 500;
+        margin-left: 5px;
+      }
+      .good {
+        color: var(--green);
+      }
+      .warn {
+        color: var(--warn);
+      }
+      em {
+        font-style: normal;
+      }
+      article {
+        padding: 22px 24px;
+        margin-bottom: 16px;
+      }
+      nav {
+        gap: 4px;
+        border: 1px solid #343951;
+        background: #0b0e19;
+        border-radius: 11px;
+        padding: 3px;
+      }
+      button,
+      select {
+        font: inherit;
+        font-size: 14px;
+        color: #b7beda;
+        cursor: pointer;
+        background: none;
+        border: 0;
+        border-radius: 8px;
+        padding: 7px 15px;
+      }
+      button[aria-pressed="true"],
+      button[aria-pressed="true"]:hover {
+        background: var(--accent);
+        color: white;
+      }
+      button:hover {
+        background: #272b42;
+        color: white;
+      }
+      button:focus-visible,
+      select:focus-visible {
+        outline: 2px solid var(--green);
+        outline-offset: 2px;
+      }
+      select {
+        background: #22263a;
+        border: 1px solid #3e435e;
+        min-height: 38px;
+        color: #d9dff3;
+      }
+      .stage {
+        display: grid;
+        grid-template-columns: 40% 1fr;
+        align-items: center;
+        gap: 24px;
+        margin: 18px 0 5px;
+      }
+      .stage img {
+        display: block;
+        width: 100%;
+        border-radius: 11px;
+        border: 1px solid #424760;
+      }
+      .chart {
+        min-width: 0;
+      }
+      svg {
+        width: 100%;
+        height: auto;
+        display: block;
+        overflow: visible;
+        margin: 11px 0 4px;
+      }
+      svg text {
+        fill: #a6b0c7;
+        font:
+          12px -apple-system,
+          BlinkMacSystemFont,
+          sans-serif;
+      }
+      #threshold {
+        fill: var(--warn);
+      }
+      .legend {
+        font-size: 12px;
+        color: var(--gray);
+        display: flex;
+        gap: 16px;
+      }
+      .legend span:before {
+        content: "";
+        display: inline-block;
+        width: 9px;
+        height: 9px;
+        border-radius: 50%;
+        background: var(--green);
+        margin-right: 6px;
+      }
+      .legend span:first-child:before {
+        background: var(--violet);
+      }
+      .kpis {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 12px;
+        font-size: 13px;
+        color: var(--gray);
+      }
+      .kpis strong {
+        color: white;
+        font-size: 19px;
+        display: block;
+      }
+      .scroll {
+        overflow: auto;
+      }
+      table {
+        border-collapse: collapse;
+        width: 100%;
+        white-space: nowrap;
+        margin: 14px 0 12px;
+      }
+      th,
+      td {
+        text-align: right;
+        padding: 11px 14px;
+        border-top: 1px solid var(--line);
+        font-size: 14px;
+      }
+      th {
+        color: var(--gray);
+        font-weight: 550;
+        font-size: 12px;
+      }
+      th:first-child,
+      td:first-child {
+        text-align: left;
+      }
+      tr.chosen td {
+        background: #292448;
+      }
+      tr:last-child {
+        border-bottom: 1px solid var(--line);
+      }
+      td:first-child {
+        font-weight: 600;
+      }
+      td small {
+        margin-left: 9px;
+        color: var(--gray);
+      }
+      .columns {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 18px;
+      }
+      .columns article {
+        margin: 0;
+      }
+      article p + p {
+        margin-top: 11px;
+      }
+      footer {
+        margin: 16px 0 0;
+        padding: 6px;
+      }
+      a {
+        color: #c2afff;
+      }
+      code {
+        font-size: 12px;
+        color: #c8d2ed;
+      }
+      .note {
+        font-size: 13px;
+        color: #929fbc;
+      }
+      .chart figcaption {
+        min-height: 20px;
+        font-size: 12px;
+        color: #b4bfdb;
+      }
+      figure {
+        margin: 0;
+      }
+      figure > figcaption {
+        margin-top: 6px;
+      }
+      .dash {
+        color: var(--dim);
+      }
+      @media (max-width: 920px) {
+        .stats {
+          grid-template-columns: repeat(2, 1fr);
+        }
+        .stage,
+        .columns {
+          grid-template-columns: 1fr;
+        }
+        .stage {
+          gap: 10px;
+        }
+        .stats section,
+        article {
+          padding: 15px;
+        }
+        .top small {
+          display: none;
+        }
+        .stats b {
+          font-size: 25px;
+        }
+        button {
+          padding: 6px 9px;
+        }
+        .stage img {
+          max-width: 540px;
+          margin: auto;
+        }
+      }
+      @media (max-width: 520px) {
+        body {
+          font-size: 14px;
+        }
+        .stats {
+          gap: 8px;
+        }
+        .stats section {
+          padding: 10px;
+        }
+        .stats b {
+          font-size: 22px;
+        }
+        nav {
+          gap: 2px;
+        }
+        button {
+          font-size: 12px;
+          padding: 5px 7px;
+        }
+        .kpis strong {
+          font-size: 15px;
+        }
+        .small,
+        .note,
+        .sub,
+        footer {
+          font-size: 12px;
+        }
+        h2 {
+          font-size: 17px;
+        }
+        .kpis {
+          gap: 6px;
+          font-size: 11px;
+        }
+        main {
+          padding-top: 12px;
+        }
+        .brand {
+          font-size: 16px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <div class="top">
+        <div class="brand">
+          <img src="../images/nova.png" alt="" />OP Nova <span class="dash">/</span>
+          <span class="sub">试玩性能复查</span>
+        </div>
+        <small class="sub">2026-12-27　·　Apple M2 Pro　·　Metal 4× MSAA</small>
+      </div>
+      <a style="display: inline-block; color: #91f6d1; margin-bottom: 18px" href="../">返回新版试玩</a>
+      <div class="overline">8 个场景　/　同一套玩家输入</div>
+      <h1>游戏流畅度，先看慢帧</h1>
+      <p id="summary"></p>
+      <div class="stats" id="stats"></div>
+      <article>
+        <div class="flex split">
+          <nav id="games" aria-label="游戏场景"></nav>
+          <div class="flex">
+            <nav id="dimensions" aria-label="画面维度"></nav>
+            <select id="round" aria-label="采样轮次"></select>
+          </div>
+        </div>
+        <div class="stage">
+          <figure>
+            <img id="shot" alt="实际游戏画面" />
+            <figcaption id="scene" class="small"></figcaption>
+          </figure>
+          <div class="chart">
+            <div class="flex split">
+              <h3>逐帧耗时 <span class="sub">· 毫秒，越低越好</span></h3>
+              <div class="legend"><span>8b51cab</span><span>1d9e626</span></div>
+            </div>
+            <svg id="plot" viewBox="0 0 620 202" role="img" aria-label="前后两版逐帧时间折线图"></svg>
+            <figcaption id="hover"></figcaption>
+            <div class="kpis" id="details" aria-live="polite"></div>
+          </div>
+        </div>
+      </article>
+      <article>
+        <h2>各场景的整体表现</h2>
+        <div class="note">
+          每个场景保留所有有效轮次。超过 16.67 毫秒意味着超出 60 Hz 单帧预算，无法直接等同显示器丢帧。
+        </div>
+        <div class="scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>游戏</th>
+                <th>旧版 P95</th>
+                <th>新版 P95</th>
+                <th>新版 P99</th>
+                <th>脚本均值</th>
+                <th>绘制与读回均值</th>
+                <th>超预算帧</th>
+              </tr>
+            </thead>
+            <tbody id="rows"></tbody>
+          </table>
+        </div>
+        <div class="note">
+          单位为毫秒。P95 表示 95% 的帧在该时间内完成。先看超预算次数，再定位具体波动。
+        </div>
+      </article>
+      <article>
+        <h2>首页启动　<span class="small">单独复测，64 次独立进程</span></h2>
+        <p>
+          原先文字排版和渲染各自扫描平台字体。复用首次扫描得到的目录，同时保留独立的字体注册与测量状态后，<strong
+            >首页首帧中位数从 171.7 降至 142.0 毫秒，减少 17.3%。</strong
+          >
+        </p>
+        <div class="scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>启动阶段</th>
+                <th>原版中位数</th>
+                <th>优化后中位数</th>
+                <th>原版 P95</th>
+                <th>优化后 P95</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>字体与 GPU 主机初始化</td>
+                <td>91.72 ms</td>
+                <td>58.72 ms</td>
+                <td>223.75 ms</td>
+                <td>111.73 ms</td>
+              </tr>
+              <tr>
+                <td>首页绘制与同步读回</td>
+                <td>77.44 ms</td>
+                <td>80.21 ms</td>
+                <td>323.83 ms</td>
+                <td>327.40 ms</td>
+              </tr>
+              <tr>
+                <td>打开空项目至取得首页首帧</td>
+                <td>171.69 ms</td>
+                <td>141.99 ms</td>
+                <td>485.67 ms</td>
+                <td>401.16 ms</td>
+              </tr>
+              <tr>
+                <td>随后 5 帧的平均耗时</td>
+                <td>3.75 ms</td>
+                <td>3.86 ms</td>
+                <td>14.91 ms</td>
+                <td>6.67 ms</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="note">
+          每个版本运行 32 次，交替次序为 ABBA、BAAB。两版使用相同的项目代码，仅切换 Jian
+          的字体初始化。所有首页截图及 18 种语言下的 77
+          组界面截图逐字节一致。计时从进程内打开空项目到读回第一个离屏画面，包含 GPU
+          初始化。系统字体和着色器缓存未清除。各行独立计算分位数，不能直接相加。这部分改动不代表游戏帧率提高。
+        </p>
+      </article>
+      <article>
+        <h2>两个实验为什么暂时不改默认值</h2>
+        <p>
+          每一行只比较同一批次里的两种策略。前两行分别采自带计时点的诊断程序和去掉计时点的程序，运行期间系统负载不同。
+        </p>
+        <div class="scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>场景与范围</th>
+                <th>现有策略</th>
+                <th>候选策略</th>
+                <th>现场记录</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>短等待 8 次和 24 次 <small>诊断</small></td>
+                <td>4.66 ms</td>
+                <td class="good">3.89 ms</td>
+                <td>超预算 133 → 73 / 6,480</td>
+              </tr>
+              <tr>
+                <td>短等待 8 次和 24 次 <small>去除计时点</small></td>
+                <td>4.25 ms</td>
+                <td>4.09 ms</td>
+                <td>超预算 52 → 53 / 8,640</td>
+              </tr>
+              <tr>
+                <td>管线创建 <small>单独测量，缓存已热</small></td>
+                <td>10.33 ms</td>
+                <td class="good">6.59 ms</td>
+                <td>串行、并行各 96 次的中位数</td>
+              </tr>
+              <tr>
+                <td>完整首页 <small>新进程</small></td>
+                <td>176.77 ms</td>
+                <td>175.15 ms</td>
+                <td>串行、并行各 16 次的中位数</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="note">
+          读回实验两版抽查的完整帧均一致。去除计时点后，进程 CPU 由 29.61% 升至 31.79%，每帧估算 CPU
+          成本由 1.26 增至 1.30 毫秒。另一次并行初始化对照中，32
+          次打开的首页图片逐字节相同。新进程仍可能使用系统级着色器缓存，这组样本没有复现两秒级冷启动。
+        </p>
+      </article>
+      <div class="columns">
+        <article>
+          <h2>最值得先做什么</h2>
+          <div id="actions"></div>
+        </article>
+        <article>
+          <h2>这次测到了什么</h2>
+          <p>
+            两版分别从对应提交构建，使用同一段固定输入、相同美术和几何。每个场景每轮跑 330 帧，前 60
+            帧单列为预热。展示的是桌面 F5 脚本、游戏画面、HUD、GPU
+            绘制及同步整帧读回，未计入操作系统呈现和 PNG 编码。
+          </p>
+          <p>
+            游戏区域取 1280×768 画布中的第 152 至 679 行。逐帧检查绘制指令数量，逐轮抽查第 0、90、210、329
+            帧。32 个抽样时刻的游戏区域 RGB 一致。界面字形位置调整后，全图哈希不相同。
+          </p>
+          <p id="limits"></p>
+        </article>
+      </div>
+      <footer>
+        OP Nova · 星启　
+        <a href="https://github.com/ZSeven-W/op-nova/commit/1d9e6260a67fb139c0ac155954feb9d0d9dbfd3f"
+          >对应源码</a
+        >　 此处只比较两版 Nova。此前 Godot 对照使用独立的移动矩形场景，不能把两种测试的数字混用。
+      </footer>
+    </main>
+    <script src="../data/legacy.js"></script>
+    <script>
+      const { metrics, frames, shots, commentary } = novaHistory;
+      const $ = (id) => document.getElementById(id),
+        names = { guard: "轨道守卫", mail: "云端邮局", sonar: "深海回声", tram: "森林夜班车" };
+      const old = "8b51cab",
+        cur = "1d9e626",
+        a = metrics[old].ALL,
+        b = metrics[cur].ALL;
+      let game = "guard",
+        dim = "3D",
+        round = 0,
+        series = [];
+      const fmt = (n) => n.toFixed(2),
+        delta = (n, m) => (((m - n) / n) * 100).toFixed(1),
+        label = (s) => names[s.split("-")[0]] + " " + s.split("-")[1];
+      $("summary").innerHTML = commentary.summary;
+      $("stats").innerHTML = [
+        ["新版 P95 帧时", fmt(b.p95_ms), "ms", "旧版 " + fmt(a.p95_ms) + " ms", ""],
+        [
+          "超预算帧占比",
+          fmt((100 * b.miss60) / b.samples),
+          "%",
+          b.miss60.toLocaleString() + " / " + b.samples.toLocaleString() + " 帧",
+          "warn",
+        ],
+        ["每帧脚本开销", fmt(b.update_ms), "ms", "绘制与读回 " + fmt(b.draw_ms) + " ms", "good"],
+        [
+          "观测物理内存峰值",
+          b.peak_mib.toFixed(1),
+          "MiB",
+          "新版 RSS 峰值 " + b.rss_mib.toFixed(1) + " MiB",
+          "",
+        ],
+      ]
+        .map(
+          ([k, v, u, p, c]) =>
+            '<section><div class="small">' +
+            k +
+            '</div><b class="' +
+            c +
+            '">' +
+            v +
+            "<em>" +
+            u +
+            '</em></b><div class="small">' +
+            p +
+            "</div></section>"
+        )
+        .join("");
+      const group = (node, map, active, set) => {
+        $(node).innerHTML = "";
+        Object.entries(map).forEach(([key, value]) => {
+          const btn = document.createElement("button");
+          btn.textContent = value;
+          btn.setAttribute("aria-pressed", key === active);
+          btn.onclick = () => {
+            set(key);
+            draw();
+          };
+          $(node).appendChild(btn);
+        });
+      };
+      for (let i = 0; i < b.round_ms.length; i++) $("round").add(new Option("第 " + (i + 1) + " 轮", i));
+      $("round").onchange = (e) => {
+        round = Number(e.target.value);
+        draw();
+      };
+      function draw() {
+        group("games", names, game, (k) => (game = k));
+        group("dimensions", { "2D": "2D", "3D": "3D" }, dim, (k) => (dim = k));
+        const key = game + "-" + dim,
+          m = metrics[cur][key],
+          before = metrics[old][key];
+        $("shot").src = shots[key];
+        $("scene").textContent = label(key) + "　·　新版实测第 210 帧";
+        series = [frames[old][round][key], frames[cur][round][key]];
+        const n = series[0].length,
+          x = (i) => 33 + (i / (n - 1)) * 577,
+          top = 40,
+          y = (v) => 172 - (158 * v) / top;
+        let html = [0.0, 10.0, 20.0, 30.0, 40.0]
+          .map(
+            (v) =>
+              '<text x="2" y="' +
+              (y(v) + 4) +
+              '">' +
+              v +
+              '</text><line x1="33" x2="610" y1="' +
+              y(v) +
+              '" y2="' +
+              y(v) +
+              '" stroke="#30374f"/>'
+          )
+          .join("");
+        html += [60, 120, 180, 240, 300, 329]
+          .map((t) => '<text x="' + x(t - 60) + '" text-anchor="middle" y="194">' + t + "</text>")
+          .join("");
+        html +=
+          '<line x1="33" x2="610" y1="' +
+          y(16.67) +
+          '" y2="' +
+          y(16.67) +
+          '" stroke="#f6b16a" stroke-dasharray="5 4"/><text id="threshold" x="460" y="' +
+          (y(16.67) - 6) +
+          '">60 Hz · 16.67 ms</text>';
+        series.forEach((row, j) => {
+          html +=
+            '<polyline points="' +
+            row.map((v, i) => x(i).toFixed(1) + "," + y(v / 1000).toFixed(1)).join(" ") +
+            '" fill="none" stroke="' +
+            (j ? "#5aebcf" : "#b194ff") +
+            '" stroke-width="1.65" opacity="' +
+            (j ? 1 : 0.78) +
+            '"/>';
+        });
+        $("plot").innerHTML =
+          html + '<line id="pointer" stroke="#e2e8ff" opacity="0.75" x1="0" x2="0" y1="13" y2="172"/>';
+        highlight(series[1].indexOf(Math.max(...series[1])));
+        $("details").innerHTML = [
+          ["本场景 P95", fmt(m.p95_ms) + " ms"],
+          ["旧版 P95", fmt(before.p95_ms) + " ms"],
+          ["本场景超预算", m.miss60 + " / " + m.samples],
+        ]
+          .map(([k, v]) => "<span>" + k + "<strong>" + v + "</strong></span>")
+          .join("");
+        $("rows").innerHTML = Object.keys(shots)
+          .map((k) => {
+            const v = metrics[cur][k],
+              prev = metrics[old][k];
+            return (
+              '<tr class="' +
+              (k === key ? "chosen" : "") +
+              '"><td>' +
+              label(k) +
+              "</td><td>" +
+              fmt(prev.p95_ms) +
+              '</td><td class="' +
+              (v.p95_ms > 16.67 ? "warn" : "") +
+              '">' +
+              fmt(v.p95_ms) +
+              "</td><td>" +
+              fmt(v.p99_ms) +
+              "</td><td>" +
+              fmt(v.update_ms) +
+              "</td><td>" +
+              fmt(v.draw_ms) +
+              "</td><td>" +
+              v.miss60 +
+              " / " +
+              v.samples +
+              "</td></tr>"
+            );
+          })
+          .join("");
+      }
+      function highlight(i) {
+        const x = 33 + (i / 269) * 577;
+        ["x1", "x2"].forEach((a) => $("pointer").setAttribute(a, x));
+        $("hover").textContent =
+          "第 " +
+          (i + 60) +
+          " 帧　·　旧版 " +
+          fmt(series[0][i] / 1000) +
+          " ms　·　新版 " +
+          fmt(series[1][i] / 1000) +
+          " ms";
+      }
+      $("plot").onpointermove = (ev) => {
+        const bounds = $("plot").getBoundingClientRect();
+        highlight(
+          Math.max(
+            0,
+            Math.min(
+              269,
+              Math.round(((((ev.clientX - bounds.left) * 620) / bounds.width - 33) * 269) / 577)
+            )
+          )
+        );
+      };
+      $("actions").innerHTML = commentary.actions.map((s) => "<p>" + s + "</p>").join("");
+      $("limits").textContent = commentary.limits;
+      draw();
+    </script>
+  </body>
+</html>

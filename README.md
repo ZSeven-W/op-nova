@@ -30,6 +30,8 @@
 
 [查看语言列表与命令行用法](docs/languages.md) · [小游戏平台接入指南](docs/game-platforms.md)
 
+**在线试玩**　[莲光锦游](https://zseven-w.github.io/op-nova/koi/) · [四款游戏的 2D 与 3D 版本](https://zseven-w.github.io/op-nova/) · [桌面帧耗时实测](https://zseven-w.github.io/op-nova/#metrics)
+
 ## 下载 OP Nova 0.3.1
 
 | 电脑 | 编辑器本体 | 怎么启动 |

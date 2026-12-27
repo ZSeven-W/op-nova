@@ -21,6 +21,8 @@ OP Nova is written in Rust. [Jian UI](https://github.com/ZSeven-W/jian) renders 
 
 **Switch languages** from the start screen or project menu. Choose one of [18 languages](docs/languages.md) or use the system default. New examples, AI output instructions and bundled player labels follow this setting. Switching languages leaves existing project text, scripts and filenames unchanged.
 
+**Play in your browser** · [Lotus Koi](https://zseven-w.github.io/op-nova/koi/) · [Four games in 2D and 3D](https://zseven-w.github.io/op-nova/) · [Desktop frame times](https://zseven-w.github.io/op-nova/#metrics)
+
 ## Get the editor
 
 | Host | Download | Start |

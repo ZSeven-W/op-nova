@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>OP Nova · 游戏试玩</title>
+  <meta property="og:title" content="OP Nova · 游戏试玩" />
+  <meta property="og:image" content="https://zseven-w.github.io/op-nova/images/koi.webp" />
+  <meta property="og:description" content="操控一只锦鲤吃发光莲子，再去深海、太空和森林里玩一局。" />
+  <meta
+    name="description"
+    content="在浏览器中试玩 OP Nova 的 2D 和 3D 游戏，查看同一场景的桌面帧耗时。"
+  />
+  <link rel="icon" href="./images/nova.png" /><link rel="stylesheet" href="style.css" />
+  <main>
+    <header>
+      <div class="brand"><img src="images/nova.png" alt="" />OP Nova <span>试玩与帧时间</span></div>
+      <nav class="links">
+        <a class="koi" href="koi/">试玩《莲光锦游》</a><a href="#metrics">性能数据</a
+        ><a href="https://github.com/ZSeven-W/op-nova">GitHub</a>
+      </nav>
+    </header>
+    <div class="flex spread hero">
+      <div>
+        <h1 id="title"></h1>
+        <p id="about"></p>
+      </div>
+      <div class="actions flex">
+        <div id="dimensions" class="switch" aria-label="画面维度">
+          <button>2D</button><button>3D</button>
+        </div>
+        <button class="play" id="play"></button>
+      </div>
+    </div>
+    <div class="main">
+      <div>
+        <div class="preview">
+          <img id="shot" alt="Nova 桌面引擎实拍" /><iframe
+            id="game"
+            sandbox="allow-scripts"
+            allow="fullscreen"
+            title="当前游戏 Web 版"
+            hidden
+          ></iframe>
+        </div>
+        <div class="keys">
+          <span id="state"></span>
+          <div id="keys"></div>
+          <button id="again" hidden>重新开始</button
+          ><a id="open" target="_blank" rel="noopener">独立窗口</a>
+        </div>
+        <nav id="games" aria-label="切换游戏"></nav>
+      </div>
+      <aside>
+        <div class="flex spread">
+          <h2>本场景实测</h2>
+          <span class="badge">桌面版 · Metal 4×</span>
+        </div>
+        <div class="measure" id="kpi"></div>
+        <div class="plot">
+          <div class="flex spread">
+            <h3>逐帧耗时 <small>　毫秒</small></h3>
+            <select id="round" aria-label="查看轮次">
+              <option value="0">第 1 轮</option>
+              <option value="1">第 2 轮</option>
+              <option value="2">第 3 轮</option>
+              <option value="3">第 4 轮</option>
+            </select>
+          </div>
+          <svg id="chart" viewBox="0 0 360 181" role="img" aria-label="逐帧时间"></svg>
+          <figcaption id="point"></figcaption>
+        </div>
+        <div class="summary" id="info"></div>
+      </aside>
+    </div>
+    <div class="table" id="metrics">
+      <h2>八个场景，四轮回放</h2>
+      <div class="intro meta" id="aggregate"></div>
+      <div class="scroll">
+        <table>
+          <thead>
+            <tr>
+              <th>场景</th>
+              <th>平均帧耗时</th>
+              <th>P95</th>
+              <th>P99</th>
+              <th>最慢一帧</th>
+              <th>超 16.67 ms</th>
+              <th>进程峰值</th>
+            </tr>
+          </thead>
+          <tbody id="rows"></tbody>
+        </table>
+      </div>
+      <details class="notes">
+        <summary>这组数据是怎么测的？</summary>
+        <p>
+          每个场景使用同一段鼠标轨迹和按键，逐轮轮换启动顺序。每轮 330 帧，前 60 帧预热，后 270
+          帧计入统计。总共绘制 10,560 帧，统计 8,640 帧。P95 表示 95% 的帧耗时不超过该值。16.67 毫秒是 60
+          Hz 的单帧预算。
+        </p>
+        <p>
+          在 Apple M2 Pro 上，以 1280 × 768 运行桌面版，使用 4× MSAA。计时从更新玩家输入开始，覆盖脚本、3D
+          场景、界面、GPU 绘制和完整帧同步读回，未包含系统呈现和图片编码。CPU 占用以一个核心为
+          100%。进程峰值指采样到的物理内存占用，包含在该进程中保留的引擎资源。
+        </p>
+        <p>
+          上方展示的是同场景桌面实拍帧。点击开始后运行独立的 Web
+          导出版本，右侧仍显示桌面回放数据。网页使用
+          WebGL，光照和材质可能与桌面有差别。这里的帧耗时不能直接换算成显示器上看到的帧数。
+        </p>
+        <p>
+          美术和场景几何已经改变。原来的双版本测试保留在<a href="history/">同画面历史对照</a
+          >，两边的数据分别展示。<a href="data/frames.zip" download>下载原始帧数据</a>
+        </p>
+      </details>
+    </div>
+    <footer>
+      <span>OP Nova · 星启　|　Apple M2 Pro　|　2026-12-27</span
+      ><a href="data/frames.zip" download>导出实测数据</a>
+    </footer>
+  </main>
+
+  <script src="data/frames.js"></script>
+  <script src="app.js"></script>
+</html>
