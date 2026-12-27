@@ -15,6 +15,33 @@ fn root() -> Result<Library> {
 }
 
 #[test]
+fn bind_valid_project_asset_only() -> Result<()> {
+    let parent = root()?;
+    let project = starter::create(&parent, 0, "3D")?;
+    let art = crate::project::art(&project)?;
+    let bind =
+        |role: &str, file: &str| api::call(&project, "game", &json!({"op":"bind","role":role,"file":file}));
+    assert!(bind("background", &art["hero"]).is_err());
+    assert!(bind("hero", &art["background"]).is_err());
+    assert!(bind("hero", "../secret.glb").is_err());
+    let broken = project.add("broken", "glb", b"invalid mesh")?;
+    assert!(bind("hero", &broken).is_err());
+    assert!(bind("no-slot", &art["hero"]).is_err());
+    assert_eq!(art, crate::project::art(&project)?);
+    let alt = project.import(&project.path(&art["hero"])?, Some("alternative"))?;
+    assert_eq!(bind("hero", &alt)?["file"], alt);
+    assert_eq!(api::call(&project, "game", &json!({}))?["art"]["hero"], alt);
+    let mut doc = crate::project::document(&project)?.unwrap();
+    let task =
+        doc["plan"]["tasks"].as_array_mut().unwrap().iter_mut().find(|t| t["role"] == "enemy").unwrap();
+    task["role"] = json!("item");
+    crate::library::atomic(&project.0.join("plan.json"), &serde_json::to_vec(&doc)?)?;
+    assert_eq!(bind("item", &alt)?["file"], alt);
+    fs::remove_dir_all(&parent.0)?;
+    Ok(())
+}
+
+#[test]
 fn starters_are_separate_projects_and_tuning_preserves_assets() -> Result<()> {
     let lib = root()?;
     fs::write(lib.0.join("game.md"), "Do not overwrite")?;
@@ -334,5 +361,63 @@ fn dimension_tabs_follow_focus_clicks_and_external_edits() -> Result<()> {
     assert_eq!(design::brief(&lib)?, "追光");
     assert_eq!(design::Design::load(&lib)?.requested, "2D");
     fs::remove_dir_all(lib.0)?;
+    Ok(())
+}
+
+#[test]
+fn starter_playback_has_bound_art_and_real_geometry() -> Result<()> {
+    use jian_ui::WgpuWindowHost;
+    let temp = root()?;
+    let mut host = WgpuWindowHost::new_offscreen(1280, 768, 1.)?;
+    for id in 0..4 {
+        for dim in ["2D", "3D"] {
+            let project = starter::create(&temp, id, dim)?;
+            let mut nova = Nova::new(project.clone())?;
+            nova.start_game()?;
+            let mapping = crate::project::art(&project)?;
+            assert!(mapping.contains_key("hero"));
+            assert_eq!(mapping.len(), nova.design.plan.as_ref().unwrap().tasks.len());
+            assert_eq!(mapping["hero"].ends_with(".glb"), dim == "3D");
+            let view = host.new_entity(|_| nova);
+            host.mount_root_view(&view);
+            for n in 0..=210 {
+                host.update_entity(&view, |s, cx| -> Result<()> {
+                    let m = s.machine_mut().unwrap();
+                    m.input.mx = 640. + 510. * (n as f32 * 0.032).sin();
+                    m.input.my = 330. + 195. * (n as f32 * 0.042).cos();
+                    m.input.fire = n % 120 < 74;
+                    m.input.click = n % 120 == 0;
+                    m.input.key("left", (74..96).contains(&(n % 120)));
+                    m.input.key("right", n % 120 >= 96);
+                    m.input.key("space", n % 173 == 10);
+                    m.step(1. / 60.)?;
+                    assert!(m.end.is_none());
+                    if n == 0 {
+                        assert_eq!(
+                            m.commands.iter().any(|c| c[0] == "model" || c[0] == "swim"),
+                            dim == "3D"
+                        );
+                    }
+                    cx.notify();
+                    Ok(())
+                })?;
+                if matches!(n, 0 | 45 | 130 | 210) {
+                    let (_, bytes) = host.render_offscreen_rgba8()?;
+                    if let Ok(dir) = std::env::var("OP_NOVA_QA") {
+                        fs::create_dir_all(&dir)?;
+                        let name = ["guard", "mail", "sonar", "tram"][id];
+                        image::save_buffer(
+                            format!("{dir}/{name}-{dim}-{n}.png"),
+                            &bytes,
+                            1280,
+                            768,
+                            image::ColorType::Rgba8,
+                        )?;
+                    }
+                }
+            }
+        }
+    }
+    fs::remove_dir_all(&temp.0)?;
     Ok(())
 }

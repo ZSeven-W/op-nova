@@ -15,8 +15,8 @@ pub fn schema() -> Vec<Value> {
     let defs = [
         (
             "publish",
-            "List game channels, prepare a local package, or upload exactly that build after explicit user confirmation. No public release.",
-            json!({"op":{"enum":["list","prepare","upload"]},"target":{"enum":crate::publish::CHANNELS},"appid":s,"dev_id":s,"version":s,"build":s,"confirm":{"type":"boolean"}}),
+            "List platforms or prepare a kit. Only upload a local build after user confirmation. Manual kits cannot be uploaded. For a Roblox save-only revision set appid to Place ID and place to an existing project .rbxl or .rbxlx filename. No public release.",
+            json!({"op":{"enum":["list","prepare","upload"]},"target":{"enum":crate::publish::CHANNELS},"appid":s,"dev_id":s,"version":s,"build":s,"place":s,"confirm":{"type":"boolean"}}),
             vec![],
         ),
         (
@@ -35,8 +35,8 @@ pub fn schema() -> Vec<Value> {
         ),
         (
             "game",
-            "Read a game, save a brief, generate a game, or tune exposed integer parameters. Set values by ID, null resets a parameter.",
-            json!({"op":{"enum":["get","save","plan","tune","starter"]},"idea":{"type":"integer","minimum":0,"maximum":3},"values":{"type":"object","additionalProperties":{"type":["integer","null"]}},"brief":s,"dimension":{"enum":["auto","2D","3D"]}}),
+            "Read a game, save a brief, generate a game, bind a project file to an art role, or tune exposed integer parameters. Set values by ID, null resets a parameter.",
+            json!({"op":{"enum":["get","save","plan","tune","starter","bind"]},"role":s,"file":s,"idea":{"type":"integer","minimum":0,"maximum":3},"values":{"type":"object","additionalProperties":{"type":["integer","null"]}},"brief":s,"dimension":{"enum":["auto","2D","3D"]}}),
             vec![],
         ),
         (
@@ -127,6 +127,36 @@ pub fn call(lib: &Library, name: &str, args: &Value) -> Result<Value> {
                         crate::starter::create(lib, i, args["dimension"].as_str().unwrap_or("auto"))?;
                     json!({"project":starter.0,"plan":crate::design::Design::load(&starter)?.plan})
                 }
+                "bind" => {
+                    let plan = doc
+                        .plan
+                        .as_ref()
+                        .context(crate::i18n::tr("请先生成游戏", "Generate a game first"))?;
+                    let (role, file) = (s("role")?, s("file")?);
+                    let index = plan
+                        .tasks
+                        .iter()
+                        .position(|t| {
+                            !role.is_empty() && crate::project::role(t) == role && t.kind != "battle"
+                        })
+                        .context(crate::i18n::tr("没有此任务", "Task not found"))?;
+                    let asset = lib
+                        .list()?
+                        .into_iter()
+                        .find(|e| e.file == file)
+                        .context(crate::i18n::tr("找不到制作结果", "Missing task output"))?;
+                    // Refuse a corrupt or renamed file before replacing a working binding.
+                    crate::art::Media::load(lib, &asset)?;
+                    crate::project::attach(lib, plan, index, file)?;
+                    anyhow::ensure!(
+                        crate::project::art(lib)?.get(role).is_some_and(|bound| bound == file),
+                        crate::i18n::tr(
+                            "素材类型与任务不符或项目已更改",
+                            "Asset type mismatch or the project changed"
+                        )
+                    );
+                    json!({"role":role,"file":file})
+                }
                 "tune" => {
                     let plan = doc
                         .plan
@@ -136,7 +166,7 @@ pub fn call(lib: &Library, name: &str, args: &Value) -> Result<Value> {
                 }
                 "plan" => generate(lib, &settings, 4, &doc.text, None)?,
                 "get" => {
-                    json!({"brief":doc.text,"plan":doc.plan,"dimension":crate::design::dimension(lib)})
+                    json!({"brief":doc.text,"plan":doc.plan,"art":crate::project::art(lib)?,"dimension":crate::design::dimension(lib)})
                 }
                 _ => bail!(crate::i18n::tr("未知游戏设计操作", "Unknown design action")),
             }

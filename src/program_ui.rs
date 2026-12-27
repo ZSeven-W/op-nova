@@ -144,6 +144,19 @@ impl Element for Canvas {
                     );
                 }
                 "line" => p.stroke_line(pos(1), pos(3), color(&v[5]), width(6)),
+                "arc" if n(3) > 0. => {
+                    let r = n(3);
+                    let start = number(&v[4]);
+                    let span = (number(&v[5]) - start).clamp(0., std::f32::consts::TAU);
+                    let count = ((r * span / 5.).ceil() as usize).clamp(2, 96);
+                    let at = |j: usize| {
+                        let a = start + span * j as f32 / count as f32;
+                        pos(1) + P::new(a.cos(), a.sin()) * r
+                    };
+                    for j in 0..count {
+                        p.stroke_line(at(j), at(j + 1), color(&v[6]), width(7));
+                    }
+                }
                 "circle" | "ring" if n(3) > 0. => {
                     let radius = n(3);
                     let square = Rect { origin: pos(1) - P::splat(radius), size: P::splat(radius * 2.) };
@@ -178,6 +191,9 @@ impl Element for Canvas {
                             p.save();
                             if number(&v[6]) != 0. {
                                 p.rotate(number(&v[6]), pos(2))
+                            }
+                            if v[7] == true {
+                                p.scale(P::new(-1., 1.), pos(2));
                             }
                             p.draw_image(dest, *id, data);
                             p.restore();
@@ -229,7 +245,13 @@ pub(super) fn game_frame(m: &crate::program::Machine, media: BTreeMap<String, Me
             _ => (),
         }
         scene = scene.child(
-            line.child(text(short(label, 96)).size(size).weight(620).color(color(&t[5])).measured()),
+            line.child(
+                text(short(label, 96))
+                    .size(size)
+                    .weight(t[7].as_u64().unwrap_or(620).clamp(200, 900) as u16)
+                    .color(color(&t[5]))
+                    .measured(),
+            ),
         );
     }
     scene

@@ -604,11 +604,16 @@ impl Nova {
                     INK,
                     650,
                 )))
-                .child(row().child(txt(tr("5 个平台", "5 channels"), 12., LILAC, 550)).child(ico(
-                    "M9 6l6 6-6 6",
-                    14.,
-                    LILAC,
-                )));
+                .child(
+                    row()
+                        .child(txt(
+                            tr_format!("{0} 个平台", "{0} channels", crate::publish::CHANNELS.len()),
+                            12.,
+                            LILAC,
+                            550,
+                        ))
+                        .child(ico("M9 6l6 6-6 6", 14., LILAC)),
+                );
             sheet = sheet
                 .child(action(platforms, v, "publish-center", |s| s.select_channel(s.publishing.selected)));
         }

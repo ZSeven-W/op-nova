@@ -1,6 +1,6 @@
 # 导出游戏与自动发布
 
-抖音小站、小红书小工具、微信小游戏、B 站 Toy 和 TapTap 小游戏使用[小游戏发布](game-platforms.md)。下方的 `wechat` 是微信小程序，小游戏目标为 `wxgame`。
+在[小游戏发布](game-platforms.md)里准备 YouTube Playables、Google Playground、Unity Spark、Roblox Build 和 Meta Horizon 的创作包，或为抖音小站、小红书小工具、微信小游戏、B 站 Toy 和 TapTap 小游戏打包。下方的 `wechat` 是微信小程序，小游戏目标为 `wxgame`。
 
 OP Nova 编辑器支持 Apple 芯片 Mac、Windows x64 与 Linux x86-64。点击「应用脚本」确认当前战斗，再从窗口右上角选择「打包应用」。未应用脚本的项目会打包成素材浏览器。每次构建写入新的 Builds 子目录，并生成 build.json。Web 与微信会同时保留可编辑的文件夹及 ZIP。
 

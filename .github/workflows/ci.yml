@@ -30,7 +30,7 @@ jobs:
           node --check native/wechat/play.js
           for script in native/mini/*.js native/mini/*.mjs; do node --check "$script"; done
           node scripts/verify-templates.cjs
-          for script in examples/instant/*.js benchmarks/field/field.js scripts/check-starters.cjs; do node --check "$script"; done
+          for script in examples/instant/*.js benchmarks/field/field.js scripts/check-starters.cjs scripts/check-creators.cjs; do node --check "$script"; done
           python3 scripts/check-locales.py
           python3 -m compileall -q scripts
           for script in scripts/*.sh native/*.sh; do bash -n "$script"; done
@@ -110,7 +110,9 @@ jobs:
       - name: Play edited 2D and 3D starters in Chrome and an offline WeChat host
         run: |
           npm install --ignore-scripts --no-audit --no-fund --prefix "$RUNNER_TEMP/starter-qa" playwright-core@1.65.2
-          NODE_PATH="$RUNNER_TEMP/starter-qa/node_modules" node scripts/check-starters.cjs target/release/op-nova
+          export NODE_PATH="$RUNNER_TEMP/starter-qa/node_modules"
+          node scripts/check-starters.cjs target/release/op-nova
+          node scripts/check-creators.cjs target/release/op-nova
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: linux-editor

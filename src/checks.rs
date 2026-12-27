@@ -90,6 +90,8 @@ fn interactive_workspace() -> Result<()> {
         click(&mut host, ("publish-channel", i).into())?;
         assert_eq!(host.read_entity(&view, |s| s.publishing.selected), i);
     }
+    snap(&mut host, "publish-horizon")?;
+    click(&mut host, ("publish-channel", 4usize).into())?;
     snap(&mut host, "publish-tap")?;
     click(&mut host, "channel-build".into())?;
     for _ in 0..600 {
@@ -839,10 +841,69 @@ fn all_language_surfaces() -> Result<()> {
             "{language:?}"
         );
         host.update_entity(&v, |s, cx| {
-            s.select_channel(i % 5).unwrap();
+            s.select_channel(i % crate::publish::CHANNELS.len()).unwrap();
             cx.notify()
         });
         snap(&mut host, &format!("{}-publish", language.code()))?;
     }
+    Ok(())
+}
+
+#[test]
+fn interactive_workspace_creator_handoffs() -> Result<()> {
+    let root = fresh();
+    let game = crate::starter::create(&root, 2, "3D")?;
+    let mut nova = Nova::new(game)?;
+    nova.select_channel(0)?;
+    let mut host = WgpuWindowHost::new_offscreen(1100, 704, 1.)?;
+    let view = host.new_entity(|_| nova);
+    host.mount_root_view(&view);
+    let click = |h: &mut WgpuWindowHost, id: ElementId| -> Result<()> {
+        h.render_offscreen_rgba8()?;
+        let r = h.window().element_bounds(&id).unwrap_or_else(|| panic!("missing {id:?}"));
+        assert!(h.click(r.origin + r.size * 0.5));
+        Ok(())
+    };
+    for (i, target) in crate::publish::CHANNELS.iter().enumerate().skip(5) {
+        click(&mut host, ("publish-channel", i).into())?;
+        assert_eq!(host.read_entity(&view, |s| s.publishing.selected), i);
+        click(&mut host, "channel-build".into())?;
+        for _ in 0..600 {
+            if !host.read_entity(&view, |s| s.publishing.pending) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            host.update_entity(&view, |s, _| s.tick())?;
+        }
+        host.read_entity(&view, |s| {
+            let p = &s.publishing;
+            assert_eq!(p.info["state"], "prepared", "{} {}", target, p.message);
+            assert_eq!(p.info["channel"], *target);
+            assert_eq!(p.info["upload"], "manual");
+            assert!(p.info.get("receipt").is_none());
+            assert!(p.info["prompt"].as_str().unwrap().contains(&s.design.plan.as_ref().unwrap().title));
+            assert!(p.preview.is_some());
+        });
+        let (_, rgba) = host.render_offscreen_rgba8()?;
+        if let Ok(dir) = std::env::var("OP_NOVA_QA") {
+            fs::create_dir_all(&dir)?;
+            image::save_buffer(
+                format!("{dir}/handoff-{target}.png"),
+                &rgba,
+                1100,
+                704,
+                image::ColorType::Rgba8,
+            )?;
+        }
+        for id in
+            ["channel-site", "channel-guide", "copy-prompt", "show-kit", "show-package", "channel-build"]
+        {
+            let r =
+                host.window().element_bounds(&id.into()).unwrap_or_else(|| panic!("missing {target} {id}"));
+            assert!(r.origin.x >= 0. && r.origin.x + r.size.x <= 1100. && r.origin.y + r.size.y <= 704.);
+        }
+        assert!(host.window().element_bounds(&"channel-upload".into()).is_none());
+    }
+    fs::remove_dir_all(root.0)?;
     Ok(())
 }

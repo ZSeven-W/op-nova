@@ -6,6 +6,7 @@ use crate::{
     library::{Library, atomic},
     play::Game,
     program::Program,
+    sculpt::Asset,
     studio::Nova,
     tuning::Parameter,
 };
@@ -85,41 +86,83 @@ pub fn plan(index: usize, requested: &str) -> Result<(Plan, bool)> {
             brief: format!("{topic} · {first} {second} · {scene_name} 16:9"),
         }],
     };
-    if !is3d && index <= 1 {
+    for &(role, asset, description) in cast(index) {
+        let label = match role {
+            "hero" => tr("玩家主角", "Player"),
+            "enemy" => tr("敌人", "Enemy"),
+            _ => asset.name(),
+        };
+        let medium = if is3d {
+            "3D, coherent silhouette, separate articulated details."
+        } else {
+            "Single full isolated painted sprite, transparent background."
+        };
         plan.tasks.push(Task {
-            kind: "image".into(),
-            role: "hero".into(),
-            name: tr("玩家主角", "Player").into(),
-            brief: format!("{topic} · {first} · top-down craft facing up, transparent background"),
-        });
-    }
-    if index == 0 && !is3d {
-        plan.tasks.push(Task {
-            role: "enemy".into(),
-            kind: "image".into(),
-            name: tr("敌人", "Enemy").into(),
-            brief: format!("{topic} · {second} · transparent spacecraft facing left"),
+            kind: if is3d { "model" } else { "image" }.into(),
+            role: role.into(),
+            name: label.into(),
+            brief: format!("{topic} · {description} {medium}"),
         });
     }
     plan.validate()?;
     Ok((plan, is3d))
 }
 
-pub fn images(index: usize, is3d: bool) -> Vec<(&'static str, &'static [u8])> {
-    let mut rows: Vec<(&str, &[u8])> = vec![];
-    if index == 0 {
-        rows.push(("background", include_bytes!("../assets/nebula.png")));
+fn cast(index: usize) -> &'static [(&'static str, Asset, &'static str)] {
+    use Asset::*;
+    match index {
+        0 => &[
+            (
+                "hero",
+                Dart,
+                "White interceptor with swept cobalt wings, amber stripes, cyan canopy and two luminous engines. Nose along -Z, up in 2D.",
+            ),
+            (
+                "enemy",
+                Hunter,
+                "Crimson raider with curved twin blades, dark armor and bright ion vents. Nose along -Z, up in 2D.",
+            ),
+        ],
+        1 => &[
+            ("hero", Courier, "Golden-winged red postal plane, nose along -Z, up in 2D."),
+            ("island", Island, "Floating grass island with a red-roofed post office, flag and trees."),
+        ],
+        2 => &[
+            (
+                "hero",
+                Diver,
+                "A yellow deep sea submersible, blue round glass dome and periscope. Faces +X.",
+            ),
+            (
+                "enemy",
+                Lionfish,
+                "A large vermilion lionfish with ivory bands, gold fin rays, cheek spots and a forked tail. Head at +X, tail at -X.",
+            ),
+            ("shoal", Shoal, "Small streamlined blue reef fish with a forked golden tail. Faces +X."),
+            (
+                "rescue",
+                Capsule,
+                "An ivory rescue capsule with a turquoise glass porthole and blinking top light.",
+            ),
+        ],
+        _ => &[
+            (
+                "hero",
+                Tram,
+                "Emerald vintage forest tram with red roof, brass lights, warm windows. Front faces +Z.",
+            ),
+            ("passenger", Rabbit, "A little cream rabbit wearing a scarlet scarf. Faces +Z."),
+            ("barrier", Barricade, "A red and white wooden crossing barrier and amber signal lamps."),
+        ],
     }
-    if index == 1 {
-        rows.push(("background", include_bytes!("../assets/clouds.png")));
+}
+fn background(index: usize) -> &'static [u8] {
+    match index {
+        0 => include_bytes!("../assets/nebula.png"),
+        1 => include_bytes!("../assets/clouds.png"),
+        2 => include_bytes!("../assets/twilight-reef.png"),
+        _ => include_bytes!("../assets/lantern-woods.png"),
     }
-    if index <= 1 && !is3d {
-        rows.push(("hero", include_bytes!("../assets/striker.png")));
-    }
-    if index == 0 && !is3d {
-        rows.push(("enemy", include_bytes!("../assets/rival.png")));
-    }
-    rows
 }
 
 pub fn create(parent: &Library, index: usize, requested: &str) -> Result<Library> {
@@ -142,9 +185,15 @@ pub fn create(parent: &Library, index: usize, requested: &str) -> Result<Library
     atomic(&folder.join(design::BRIEF), brief.as_bytes())?;
     design::change_dimension(&lib, if is3d { "3D" } else { "2D" })?;
     design::publish(&lib, &brief, &plan)?;
-    for (slot, (role, pixels)) in images(index, is3d).into_iter().enumerate() {
-        let file = lib.add(role, "png", pixels)?;
-        crate::project::attach(&lib, &plan, slot, &file)?;
+    let file = lib.add("background", "png", background(index))?;
+    crate::project::attach(&lib, &plan, 0, &file)?;
+    for (slot, &(_, asset, _)) in cast(index).iter().enumerate() {
+        let file = if is3d {
+            lib.add(asset.name(), "glb", &asset.glb())?
+        } else {
+            lib.add(asset.name(), "png", asset.sprite())?
+        };
+        crate::project::attach(&lib, &plan, slot + 1, &file)?;
     }
     Ok(lib)
 }
@@ -233,19 +282,27 @@ impl Preview {
     pub fn new(key: (usize, &'static str, crate::i18n::Language)) -> Result<Self> {
         let (plan, is3d) = plan(key.0, key.1)?;
         let Some(Game::Script { program }) = plan.game else { unreachable!() };
-        let media = images(key.0, is3d)
-            .into_iter()
-            .map(|(role, image)| {
-                use std::hash::{DefaultHasher, Hasher};
-                let mut hash = DefaultHasher::new();
-                hash.write(image);
-                let src = crate::art::Media::Photo(std::sync::Arc::new(image.to_vec()), hash.finish(), 1.);
-                (role.to_owned(), src)
-            })
-            .collect::<std::collections::BTreeMap<_, _>>();
+        use crate::art::Media;
+        use std::sync::Arc;
+        let photo = |image: &[u8]| {
+            use std::hash::{DefaultHasher, Hasher};
+            let mut hash = DefaultHasher::new();
+            hash.write(image);
+            Media::Photo(Arc::new(image.to_vec()), hash.finish(), 1.)
+        };
+        let mut media = std::collections::BTreeMap::new();
+        media.insert("background".to_owned(), photo(background(key.0)));
+        for &(role, asset, _) in cast(key.0) {
+            let source = if is3d {
+                Media::Imported(Arc::new(crate::imported::load(&asset.glb())?))
+            } else {
+                photo(asset.sprite())
+            };
+            media.insert(role.into(), source);
+        }
         let art = media.keys().map(|role| (role.clone(), String::new())).collect();
         let mut game = crate::program::Machine::new(&program, &art)?;
-        for _ in 0..8 {
+        for _ in 0..5 {
             game.step(1. / 30.)?;
         }
         Ok(Self { key, game, media, title: plan.title, goal: program.goal, is3d })

@@ -18,6 +18,23 @@
 
 四个示例都能在试玩前切换 2D 或 3D。按 Tab 选中模式栏，左右键切换，Home 和 End 跳到两端，再按 Tab 进入输入框。点击「使用示例」只会把灵感放进输入框。输入自己的描述或粘贴截图、视频后，点「AI 生成游戏」。首次使用会打开[两步 AI 配置向导](scheduling.md)。完成配置后再次点生成，Nova 会按当前分工生成新玩法，可能消耗模型额度。示例只实现灵感中的核心操作，生成自己的项目时可以补充故事和机制。
 
+![深海回声在 Nova 引擎中的 3D 试玩画面](screenshots/deep-echoes.jpg)
+
+### 带入自己的 3D 模型
+
+打开「深海回声」并选择 3D。游戏中的潜艇、小鱼、巨兽和救援浮标是独立模型。2D 版本使用同一造型渲染的透明精灵。四个示例分别用战机瞄准标记、邮戳、声呐和车票表达进度。
+
+自定义脚本可用 `g.loft` 连接多个截面生成机翼、鱼身或叶片。鱼类 GLB 的头部应朝局部 +X，尾部朝 −X。`g.swim` 会让身体从头到尾依次弯曲，改变 phase 就能控制摆尾速度。旧项目可继续使用 `g.model`。
+
+如果你已有 Tripo 等工具导出的自包含 GLB，在 CLI 或 MCP 中先用 `game get` 查看任务的 role，再导入并绑定模型。把示例文件名换成导入结果的 file。绑定后按 F5 检查。文件损坏、素材种类不符或任务已失效时会拒绝绑定。
+
+```sh
+op-nova --project ./Game game '{"op":"get"}'
+op-nova --project ./Game import '{"path":"/path/to/Koi.glb"}'
+op-nova --project ./Game game '{"op":"bind","role":"hero","file":"Koi.glb"}'
+```
+
+
 ## 给自己的脚本加可调参数
 
 在 `plan.json` 的 `plan.game` 里为脚本声明 `parameters`。下例设置初始速度 6，每次增减 1。

@@ -117,7 +117,14 @@ if (host) {
 } else {
   document.title = data.title;
   window.addEventListener("resize", resize);
-  document.addEventListener("visibilitychange", () => background(document.hidden));
+  let platformPaused = false;
+  const updateVisibility = () => background(platformPaused || document.hidden);
+  document.addEventListener("visibilitychange", updateVisibility);
+  if (window.NovaPlatform) window.NovaPlatform.bind((value) => {
+    platformPaused = value;
+    updateVisibility();
+  });
+  updateVisibility();
   window.addEventListener("blur", clear);
   for (const type of ["keydown", "keyup"])
     window.addEventListener(type, (e) => {
@@ -173,14 +180,14 @@ function strokeRect(x, y, w, h, color, r = 0, width = 2) {
   roundPath(x, y, w, h, r);
   ctx.stroke();
 }
-function text(value, x, y, size, color, align) {
-  ctx.font = "600 " + size + "px sans-serif";
+function text(value, x, y, size, color, align, weight = 600) {
+  ctx.font = Math.round(Math.max(200, Math.min(900, weight)) / 100) * 100 + " " + size + "px sans-serif";
   ctx.fillStyle = color;
   ctx.textAlign = align;
   ctx.textBaseline = "middle";
   ctx.fillText(value, x, y);
 }
-function sprite(id, x, y, w, h, angle) {
+function sprite(id, x, y, w, h, angle, mirror = false) {
   if (!data.files[id] || !(w > 0 && h > 0)) return;
   let image = images[id];
   if (!image && data.files[id].mesh) {
@@ -197,6 +204,7 @@ function sprite(id, x, y, w, h, angle) {
   ctx.save();
   ctx.translate(x, y);
   ctx.rotate(angle || 0);
+  if (mirror) ctx.scale(-1, 1);
   ctx.drawImage(image, -w / 2, -h / 2, w, h);
   ctx.restore();
 }
@@ -236,6 +244,13 @@ function paint(commands, dt) {
         rect(x - w, y - w, w * 2, w * 2, g);
         break;
       }
+      case "arc":
+        ctx.beginPath();
+        ctx.arc(x, y, Math.max(0, w), h, h + Math.min(2 * Math.PI, Math.max(0, color - h)));
+        ctx.strokeStyle = r;
+        ctx.lineWidth = c[7];
+        ctx.stroke();
+        break;
       case "circle":
       case "ring":
         ctx.beginPath();
@@ -265,7 +280,7 @@ function paint(commands, dt) {
         ctx.fill();
         break;
       case "sprite":
-        sprite(data.roles[x], y, w, h, color, r);
+        sprite(data.roles[x], y, w, h, color, r, c[7]);
         break;
       case "image":
         sprite(x, y, w, h, color, r);
@@ -302,6 +317,7 @@ function tick(now) {
       const [commands, result] = JSON.parse(step(dt, JSON.stringify(input)));
       paint(commands, dt);
       if (host && host.painted) host.painted();
+      if (!host && window.NovaPlatform) window.NovaPlatform.painted();
       end = result;
       input.hit = {};
       input.dx = input.dy = 0;

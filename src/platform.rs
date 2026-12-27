@@ -60,6 +60,27 @@ pub fn choose(folder: bool) -> Result<Option<PathBuf>> {
     })?;
     Ok(out.status.success().then(|| PathBuf::from(String::from_utf8_lossy(&out.stdout).trim_end())))
 }
+pub fn choose_place() -> Result<Option<PathBuf>> {
+    #[cfg(windows)]
+    {
+        Ok(rfd::FileDialog::new()
+            .set_title("Roblox Studio")
+            .add_filter("Place", &["rbxl", "rbxlx"])
+            .pick_file())
+    }
+    #[cfg(not(windows))]
+    {
+        #[cfg(target_os = "macos")]
+        let out = Command::new("osascript")
+            .args(["-e", r#"POSIX path of (choose file with prompt "Roblox Studio • .rbxl / .rbxlx")"#])
+            .output()?;
+        #[cfg(target_os = "linux")]
+        let out = Command::new("zenity")
+            .args(["--file-selection", "--title=Roblox Studio", "--file-filter=Place | *.rbxl *.rbxlx"])
+            .output()?;
+        Ok(out.status.success().then(|| PathBuf::from(String::from_utf8_lossy(&out.stdout).trim_end())))
+    }
+}
 pub fn model_id() -> Result<Option<String>> {
     let prompt = tr("输入工具支持的模型 ID", "Enter a model ID supported by this tool");
     #[cfg(windows)]

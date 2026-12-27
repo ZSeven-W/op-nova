@@ -32,6 +32,33 @@ function scene3D(canvas, decode) {
     return prog;
   }
 
+  // Use the same 17 stations as the Jian skin. Both shadow and main passes
+  // bend in normalized model coordinates after the per-part transform.
+  const swimShader = `
+      uniform vec2 swim;
+      vec3 offsetAt(float t){
+        float f=max(0.,(t-.2)/.8);
+        float a=swim.x-5.5*t;
+        return vec3(.025*pow(abs(sin(a)),2.),.068*sin(a),.143*cos(a))*f*f;
+      }
+      vec3 turn(vec3 v,vec3 axis, float cosine){
+        return v+cross(axis,v)+cross(axis,cross(axis,v))/(1.+cosine);
+      }
+      vec3 joint(vec3 p,float t){
+        vec3 center=vec3(.5-t,0.,0.);
+        vec3 slope=(offsetAt(t+.001)-offsetAt(t-.001))/.002;
+        vec3 dir=normalize(vec3(1.,0.,0.)-slope);
+        return center+offsetAt(t)+turn(p-center,vec3(0.,-dir.z,dir.y),dir.x);
+      }
+      vec3 worldPoint(vec3 p) {
+        if(swim.y<=0.)return (root*part*vec4(p,1.)).xyz;
+        vec3 unitPos=(part*vec4(p,1.)).xyz/swim.y;
+        float j=clamp(.5-unitPos.x,0.,1.)*16.;
+        float first=min(15.,floor(j));
+        vec3 onSpine=mix(joint(unitPos,first/16.),joint(unitPos,(first+1.)/16.),j-first);
+        return (root*vec4(onSpine*swim.y,1.)).xyz;
+      }
+  `;
   let shadowProg = null,
     shadowFBO = null,
     shadowTex = null;
@@ -41,10 +68,11 @@ function scene3D(canvas, decode) {
       `#version 300 es
       layout(location=0) in vec3 pos;
       uniform mat4 root,part;
+      ${swimShader}
       uniform vec3 lEye,lSide,lUp,lFwd;
       uniform float lSpan;
       void main(){
-        vec3 wp=(root*part*vec4(pos,1.)).xyz-lEye;
+        vec3 wp=worldPoint(pos)-lEye;
         gl_Position=vec4(dot(wp,lSide)/lSpan,dot(wp,lUp)/lSpan,(dot(wp,lFwd)-52.)/50.,1.);
       }`,
       `#version 300 es
@@ -89,6 +117,7 @@ function scene3D(canvas, decode) {
       layout(location=1) in vec3 normal;
       layout(location=2) in vec3 tint;
       uniform mat4 root,part;
+      ${swimShader}
       uniform vec3 eye,side,up,forward,base,lEye,lSide,lUp,lFwd;
       uniform vec2 lens;
       uniform bool ortho;
@@ -97,7 +126,7 @@ function scene3D(canvas, decode) {
       out float Z;
       void main(){
         mat4 m=root*part;
-        vec3 wp=(m*vec4(pos,1.)).xyz;
+        vec3 wp=worldPoint(pos);
         vec3 q=wp-eye;
         float z=dot(q,forward);
         vec2 xy=vec2(dot(q,side),dot(q,up))*lens;
@@ -112,6 +141,7 @@ function scene3D(canvas, decode) {
       : `
       attribute vec3 pos,normal,tint;
       uniform mat4 root,part;
+      ${swimShader}
       uniform vec3 eye,side,up,forward,base;
       uniform vec2 lens;
       uniform bool ortho;
@@ -119,7 +149,7 @@ function scene3D(canvas, decode) {
       varying float Z;
       void main(){
         mat4 m=root*part;
-        vec3 q=(m*vec4(pos,1.)).xyz-eye;
+        vec3 q=worldPoint(pos)-eye;
         float z=dot(q,forward);
         vec2 xy=vec2(dot(q,side),dot(q,up))*lens;
         gl_Position=ortho?vec4(xy,2.*(z-.035)/(1500.-.035)-1.,1.):vec4(xy,1.00004667*z-.07000163,z);
@@ -183,6 +213,7 @@ function scene3D(canvas, decode) {
     "forward",
     "lens",
     "ortho",
+    "swim",
     "sun",
     "ambient",
     "haze",
@@ -197,7 +228,7 @@ function scene3D(canvas, decode) {
   ])
     loc[k] = gl.getUniformLocation(program, k);
   if (shLoc) {
-    for (const k of ["root", "part", "lEye", "lSide", "lUp", "lFwd", "lSpan"])
+    for (const k of ["root", "part", "swim", "lEye", "lSide", "lUp", "lFwd", "lSpan"])
       shLoc[k] = gl.getUniformLocation(shadowProg, k);
   }
   for (const k of ["pos", "normal", "tint"]) {
@@ -382,6 +413,57 @@ function scene3D(canvas, decode) {
     cyl = primitive("cylinder"),
     cone = primitive("cone"),
     ring = primitive("ring3d");
+  const loftCache = new Map();
+  function loft(rows) {
+    const key = JSON.stringify(rows);
+    if (loftCache.has(key)) return loftCache.get(key);
+    if (loftCache.size >= 96) {
+      for (const shape of loftCache.values()) {
+        gl.deleteBuffer(shape.v);
+        gl.deleteBuffer(shape.i);
+      }
+      loftCache.clear();
+      active = null;
+    }
+    const a = [],
+      idx = [],
+      sides = 16;
+    for (let i = 0; i < rows.length; i++) {
+      const [z, xr, yr, cx, cy] = rows[i];
+      for (let j = 0; j < sides; j++) {
+        const theta = (j * 2 * Math.PI) / sides,
+          c = Math.cos(theta),
+          s = Math.sin(theta);
+        const at = (r) => [r[3] + c * r[1], r[4] + s * r[2], r[0]];
+        const prev = at(rows[Math.max(0, i - 1)]),
+          next = at(rows[Math.min(rows.length - 1, i + 1)]);
+        const tangent = [-xr * s, yr * c, 0],
+          along = next.map((x, k) => x - prev[k]);
+        a.push(cx + xr * c, cy + yr * s, z, ...cross(tangent, along));
+        if (i + 1 < rows.length) {
+          const x = i * sides + j,
+            y = i * sides + ((j + 1) % sides);
+          idx.push(x, y, x + sides, y, y + sides, x + sides);
+        }
+      }
+    }
+    for (const i of [0, rows.length - 1]) {
+      const start = a.length / 6,
+        r = rows[i],
+        nz = i === 0 ? -1 : 1;
+      a.push(r[3], r[4], r[0], 0, 0, nz);
+      for (let j = 0; j < sides; j++) {
+        let k = (i * sides + j) * 6;
+        a.push(a[k], a[k + 1], a[k + 2], 0, 0, nz);
+        const x = start + j + 1,
+          y = start + ((j + 1) % sides) + 1;
+        idx.push(start, i === 0 ? y : x, i === 0 ? x : y);
+      }
+    }
+    const geom = uploadPrimitive(a, idx);
+    loftCache.set(key, geom);
+    return geom;
+  }
   function mesh(id) {
     if (!shapes.has(id)) {
       const bytes = decode(data.shapes[id]),
@@ -467,10 +549,14 @@ function scene3D(canvas, decode) {
   }
   function emitGeometry(commands, dt, advance) {
     const live = new Set();
+    const wave = depthPass ? shLoc.swim : loc.swim;
+    gl.uniform2f(wave, 0, 0);
     setRoot(identity);
     for (const c of commands) {
       const k = c[0];
       if (k === "box") draw(cube, matrix(...c.slice(1, 7), ...c.slice(8)), c[7]);
+      else if (k === "loft") draw(loft(c[4]), matrix(c[1], c[2], c[3], 1, 1, 1, c[6], c[7], c[8]), c[5]);
+      else if (k === "ellipsoid") draw(ball, matrix(...c.slice(1, 7), ...c.slice(8)), c[7]);
       else if (k === "sphere" && c[4] > 0) draw(ball, matrix(c[1], c[2], c[3], c[4], c[4], c[4]), c[5]);
       else if (k === "cylinder" && c[4] > 0 && c[5] > 0)
         draw(cyl, matrix(c[1], c[2], c[3], c[4] * 2, c[5], c[4] * 2, c[7], c[8], c[9]), c[6]);
@@ -482,12 +568,14 @@ function scene3D(canvas, decode) {
         live.add(c[1]);
         actorPose(c, dt, advance);
         setRoot(identity);
-      } else if (k === "model") {
+      } else if (k === "model" || k === "swim") {
         const model = data.files[data.roles[c[1]]];
         if (!model || !model.mesh) continue;
         const sc = c[5] / model.scale;
+        if (k === "swim" && model.scale === 258) gl.uniform2f(wave, c[9], model.scale);
         setRoot(matrix(c[2], c[3], c[4], sc, sc, sc, c[6], c[7], c[8]));
         for (const p of model.mesh.parts) draw(mesh(p[0]), p[1], p[3]);
+        if (k === "swim") gl.uniform2f(wave, 0, 0);
         setRoot(identity);
       }
     }
@@ -536,7 +624,7 @@ function scene3D(canvas, decode) {
     gl.uniform3fv(loc.forward, forward);
     gl.uniform3fv(loc.side, side);
     gl.uniform3fv(loc.up, cross(side, forward));
-    gl.uniform1i(loc.ortho,ortho ? 1 : 0);
+    gl.uniform1i(loc.ortho, ortho ? 1 : 0);
     gl.uniform2f(loc.lens, (lens * canvas.height) / canvas.width, lens);
     gl.uniform3fv(loc.sun, sunDir);
     gl.uniform1f(loc.ambient, light[4]);

@@ -683,6 +683,7 @@ impl Nova {
                 match result {
                     Ok(v) => {
                         self.publishing.message.clear();
+                        self.publishing.preview = crate::publish::preview(&v);
                         self.publishing.info = v;
                     }
                     Err(e) => {

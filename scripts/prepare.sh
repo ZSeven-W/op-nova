@@ -2,7 +2,7 @@
 # Fetch the exact public sources needed by the Rust path dependencies.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-oprev=e7e0dcedeaf518f327c177f5f216449e1d6c5db5
+oprev=c0f8433121b75c0845e28c46d870f8fe5f5beb6e
 dest=".deps/op"
 if [[ -f "$dest/docs/examples/linked-panel.op" && -f "$dest/.ready" && "$(cat "$dest/.ready")" == "$oprev" ]]; then exit 0; fi
 mkdir -p .deps

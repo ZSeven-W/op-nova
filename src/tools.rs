@@ -369,8 +369,10 @@ pub fn execute(
             "Use the built-in image generation tool to produce ONE new image. Copy the generated image into the current working directory as result.png. Do not edit other files. No code drawing or substitute graphics. Creative brief: {prompt}"
         ),
         _ => format!(
-            r##"Design a 3D asset. Reply only with one JSON object, no tools, no code or Markdown. Format {{"name":"{}","parts":[{{"id":"body","kind":"sphere","at":[0,0,0],"size":[110,90,80],"rotate":[0,0,0],"color":"#ff9900"}}]}}. Use 1-48 uniquely named parts. Allowed kinds box, sphere, cylinder, torus, cone, capsule. +Y up, +Z toward viewer, rotation XYZ degrees, size 1..230, center model around origin with overall size 200 units. Brief: {prompt}"##,
-            format_args!("{} name", crate::i18n::language())
+            "{}\nName language: {}. Brief: {}",
+            include_str!("model_prompt.txt"),
+            crate::i18n::language(),
+            prompt
         ),
     };
     let mut reference = None;
@@ -627,6 +629,14 @@ pub fn execute(
         }
         let name = v["name"].as_str().unwrap_or(tr("新模型", "New Model")).to_owned();
         crate::library::check(&name)?;
+        if let Some(profiles) = v.get("lofts") {
+            ensure!(v.get("parts").is_none(), tr("模型回复应是对象", "Expected a model object"));
+            let bytes = crate::sculpt::loft_model(&name, profiles)?;
+            crate::imported::load(&bytes)?;
+            let dest = folder.join("model.glb");
+            atomic(&dest, &bytes)?;
+            return Ok(Product::File(dest, Some(name)));
+        }
         v.as_object_mut().context(tr("模型回复应是对象", "Expected a model object"))?.remove("name");
         let mut spec: Model3d = serde_json::from_value(v)?;
         spec.softbox = true;

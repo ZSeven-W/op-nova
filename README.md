@@ -152,6 +152,10 @@ python3 scripts/record-demo.py --binary "out/OP Nova.app/Contents/MacOS/op-nova"
 
 ### 小游戏发布
 
+**main 开发版新增 5 个创作入口。** 用当前项目生成 YouTube Playables Builder、Google Playground、Unity Spark、Roblox Build 和 Meta Horizon 所需的创意、试玩图和素材。YouTube 另有带 SDK 的网页包，Quest 支持窗口版 PWA。在 Roblox Studio 中已有 Place 的开发者可单独保存未发布版本。导出后需在相应平台完成导入和审核。
+
+![Nova 从深海回声导出 YouTube 创作包](docs/screenshots/game-platforms.png)
+
 在「打包 → 小游戏发布」选择抖音小站、小红书小工具、微信小游戏、B 站 Toy 或 TapTap 小游戏。先在本地生成 ZIP，再用已授权的官方 CLI 确认上传。微信小游戏和原来的微信小程序分别打包。小红书 CLI 未开放管理权限时，可用创作后台上传离线包。
 
 [查看平台接入、账号要求和验收范围](docs/game-platforms.md) · [查看导出指南](docs/exports.md) · [打包目标与依赖](#打包目标)

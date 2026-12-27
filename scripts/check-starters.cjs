@@ -23,7 +23,7 @@ function call(root, project, method, args) {
   );
 }
 
-async function replay(browser, root, folder, idea, wx) {
+async function replay(browser, root, folder, idea, dimension, wx) {
   const page = await browser.newPage({ viewport: { width: 640, height: 360 }, hasTouch: true });
   const errors = [];
   page.on("pageerror", (err) => errors.push(err.message));
@@ -134,7 +134,10 @@ async function replay(browser, root, folder, idea, wx) {
   assert(after.includes("1 / 3"), JSON.stringify([idea, wx, after, errors]));
   if (process.env.OP_NOVA_QA)
     await page.screenshot({
-      path: path.join(process.env.OP_NOVA_QA, "game-" + idea + "-" + (wx ? "wx" : "h5") + ".png"),
+      path: path.join(
+        process.env.OP_NOVA_QA,
+        "game-" + idea + "-" + dimension + "-" + (wx ? "wx" : "h5") + ".png"
+      ),
     });
   assert.deepEqual(errors, []);
   await page.close();
@@ -148,16 +151,20 @@ async function replay(browser, root, folder, idea, wx) {
     args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--disable-background-networking"],
   });
   try {
-    for (let idea = 0; idea < 4; idea++) {
-      const dimension = idea % 2 ? "3D" : "2D";
-      const { project } = call(root, path.join(root, "studio"), "game", { op: "starter", idea, dimension });
-      call(root, project, "game", { op: "tune", values: { goal: 3, speed: 8, lives: 9 } });
-      for (const target of ["xiaohongshu", "wxgame"]) {
-        const { folder } = call(root, project, "publish", { op: "prepare", target });
-        await replay(browser, root, folder, idea, target === "wxgame");
-        console.log(idea, dimension, target, "target 3, first point earned");
+    for (const dimension of ["2D", "3D"])
+      for (let idea = 0; idea < 4; idea++) {
+        const { project } = call(root, path.join(root, "studio"), "game", {
+          op: "starter",
+          idea,
+          dimension,
+        });
+        call(root, project, "game", { op: "tune", values: { goal: 3, speed: 8, lives: 9 } });
+        for (const target of ["xiaohongshu", "wxgame"]) {
+          const { folder } = call(root, project, "publish", { op: "prepare", target });
+          await replay(browser, root, folder, idea, dimension, target === "wxgame");
+          console.log(idea, dimension, target, "target 3, first point earned");
+        }
       }
-    }
   } finally {
     await browser.close();
     fs.rmSync(root, { recursive: true, force: true });

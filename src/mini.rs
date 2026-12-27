@@ -208,6 +208,8 @@ pub fn build(lib: &Library, target: &str, name: Option<&str>, appid: &str) -> Re
     let mib = 1024 * 1024;
     let limit = match target {
         "wxgame" => 4 * mib,
+        "youtube" => 30 * mib - 1,
+        "unity-spark" => 250_000_000,
         "douyin" => 50 * mib - 1,
         "xiaohongshu" => 10 * mib,
         "btoy" => 50_000_000,
@@ -254,9 +256,36 @@ pub fn build(lib: &Library, target: &str, name: Option<&str>, appid: &str) -> Re
         crate::export_i18n::template(include_str!("../native/mini/player.js"))
     );
     fs::write(folder.join("game.js"), js)?;
-    let sizes =
-        fs::read_dir(&folder)?.map(|e| Ok(e?.metadata()?.len())).collect::<std::io::Result<Vec<_>>>()?;
+    let handoff = if crate::creator::creator(target) {
+        Some(
+            crate::creator::Build {
+                lib,
+                root: &folder,
+                title,
+                game: &game,
+                roles: &assets.roles,
+                dimension,
+                portrait,
+            }
+            .adapt(target)?,
+        )
+    } else {
+        None
+    };
+    let sizes = crate::creator::sizes(&folder)?;
     let raw = sizes.iter().sum::<u64>();
+    if matches!(target, "youtube" | "unity-spark") {
+        // All media in this runtime is preloaded. Count every byte, before compression.
+        ensure!(
+            raw <= limit && (target != "unity-spark" || sizes.len() <= 50),
+            tr_format!(
+                "{0} 压缩包超过 {1} 字节，请精简资源",
+                "{0} package exceeds {1} bytes. Reduce assets.",
+                target,
+                limit
+            )
+        );
+    }
     if wx && raw > limit {
         bail!(crate::i18n::tr(
             "微信小游戏主包超出 4 MiB，请精简资源或网格",
@@ -287,11 +316,16 @@ pub fn build(lib: &Library, target: &str, name: Option<&str>, appid: &str) -> Re
             limit
         )
     );
-    let info = json!({
+    let mut info = json!({
         "target":target,"name":title,"path":path,"folder":folder,
         "bytes":bytes,"unpacked_bytes":raw,"entries":sizes.len(),"assets":assets.files.len(),
         "dimension":dimension,"portrait":portrait,"battle":matches!(game,Game::Battle{..})
     });
+    if let Some(extra) = handoff {
+        for key in ["prompt", "kit", "handoff"] {
+            info[key] = extra[key].clone();
+        }
+    }
     fs::write(dir.join("build.json"), serde_json::to_vec_pretty(&info)?)?;
     Ok(info)
 }

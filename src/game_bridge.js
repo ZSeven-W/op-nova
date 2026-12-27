@@ -89,9 +89,21 @@
         return {x:cam.x+(cam.ortho?ox:0)+dx*t,z:cam.z+(cam.ortho?oz:0)+dz*t};
     }
     const valueOr=(v,fallback)=>v==null?fallback:v;
+    function loft(x,y,z,profile,color,yaw=0,pitch=0,roll=0){
+        if (!Array.isArray(profile)||profile.length<2||profile.length>24) throw new RangeError("loft profile");
+        let prev=-Infinity;
+        const rows=profile.map(([z,rx,ry,ox=0,oy=0])=>{
+            if(![z,rx,ry,ox,oy].every(v=>Number.isFinite(v)&&Math.abs(v)<=20000)||rx<=0||ry<=0||z<=prev)throw new RangeError("loft radii and Z");
+            prev=z;
+            return [z,rx,ry,ox,oy];
+        });
+        emit("loft",x,y,z,rows,color,yaw,pitch,roll);
+    }
     const gfx=Object.freeze({
         width:W, height:H, has:role=>art.has(role), ray,
-        camera,project,unprojectY,param,sweepCircle,
+        camera,project,unprojectY,param,sweepCircle,loft,
+        swim:(role,x,y,z,size,yaw=0,pitch=0,roll=0,phase=0)=>emit("swim",role,x,y,z,size,yaw,pitch,roll,phase),
+        ellipsoid:(x,y,z,rx,ry,rz,color,yaw=0,pitch=0,roll=0)=>emit("ellipsoid",x,y,z,rx,ry,rz,color,yaw,pitch,roll),
         ortho:(x,y,z,tx,ty,tz,height=12)=>camera(x,y,z,tx,ty,tz,60,Math.max(.01,Math.min(20000,height))),
         actor:(id,x,y,z,opt={})=>emit("actor",String(id),x,y,z,valueOr(opt.yaw,0),valueOr(opt.height,1.82),valueOr(opt.runSpeed,0),valueOr(opt.weapon,"none"),!!opt.fire,valueOr(opt.color,"#556777")),
         light:(x,y,z,ambient=.45,fog="#8898B3",distance=0)=>emit("light",x,y,z,ambient,fog,distance),
@@ -111,12 +123,13 @@
             emit("gradient",x,y,w,h,"#111B2FEF","#08111FDF",92,r);
             emit("rect",x+r,y,w-2*r,1,accent+"60",0);
         },
+        arc:(x,y,r,start,end,color,width=2)=>emit("arc",x,y,r,start,end,color,width),
         circle:(x,y,r,color)=>emit("circle",x,y,r,color),
         ring:(x,y,r,color,w=2)=>emit("ring",x,y,r,color,w),
         line:(x,y,u,v,color,w=2)=>emit("line",x,y,u,v,color,w),
         poly:(points,color)=>emit("poly",points.slice(0,128),color),
-        text:(label,x,y,size=18,color="#ffffff",align="left")=>emit("text",String(label).slice(0,96),x,y,size,color,align),
-        sprite:(role,x,y,w,h=w,angle=0)=>emit("sprite",String(role).slice(0,40),x,y,w,h,angle),
+        text:(label,x,y,size=18,color="#ffffff",align="left",weight=620)=>emit("text",String(label).slice(0,96),x,y,size,color,align,weight),
+        sprite:(role,x,y,w,h=w,angle=0,mirror=false)=>emit("sprite",String(role).slice(0,40),x,y,w,h,angle,!!mirror),
         finish:(won,message)=>{if(!done)done=[!!won,String(message).slice(0,50)];}
     });
     const step=(() => {

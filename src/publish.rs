@@ -1,6 +1,7 @@
 //! Developer uploads only. Never launch a CLI, choose an account or submit a
 //! review from a project file. The offline step works without any vendor tools.
 use crate::{
+    creator,
     i18n::tr,
     library::{self, Library},
     tools,
@@ -17,7 +18,18 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub const CHANNELS: &[&str] = &["douyin", "xiaohongshu", "wxgame", "btoy", "taptap"];
+pub const CHANNELS: &[&str] = &[
+    "douyin",
+    "xiaohongshu",
+    "wxgame",
+    "btoy",
+    "taptap",
+    "youtube",
+    "playground",
+    "unity-spark",
+    "roblox",
+    "meta-horizon",
+];
 pub fn label(id: &str) -> &'static str {
     match id {
         "douyin" => tr("抖音小站", "Douyin"),
@@ -25,6 +37,11 @@ pub fn label(id: &str) -> &'static str {
         "wxgame" => tr("微信小游戏", "WeChat Games"),
         "btoy" => tr("B 站 Toy", "Bilibili Toy"),
         "taptap" => tr("TapTap 小游戏", "TapTap H5"),
+        "youtube" => "YouTube Playables Builder",
+        "playground" => "Google Playground",
+        "unity-spark" => "Unity Spark",
+        "roblox" => "Roblox Build",
+        "meta-horizon" => "Meta Horizon",
         _ => unreachable!(),
     }
 }
@@ -37,6 +54,26 @@ pub fn detail(id: &str) -> &'static str {
         "wxgame" => tr("通过微信开发者工具上传开发版", "Upload a development build via WeChat DevTools."),
         "btoy" => tr("新建 Toy 预览，返回预览链接", "Create a Toy preview and get its link."),
         "taptap" => tr("上传并创建 H5 开发版本", "Upload and create an H5 development version."),
+        "youtube" => tr(
+            "在 Builder 粘贴创意，或用受邀账号在开发者后台上传 SDK 包。",
+            "Paste the prompt in Builder or upload the SDK ZIP in the invite-only portal.",
+        ),
+        "playground" => tr(
+            "粘贴创意，添加试玩截图或 PNG、JPG 素材作为参考。",
+            "Paste the prompt and add a game screenshot or PNG/JPG references.",
+        ),
+        "unity-spark" => tr(
+            "在 Spark 导入模型和图片，粘贴创意后继续编辑。",
+            "Import models and images into Spark, then paste the prompt to keep editing.",
+        ),
+        "roblox" => tr(
+            "在 Build 粘贴创意，素材可导入 Studio。也可单独保存已有 Place。",
+            "Paste into Build and import art in Studio, or save an existing Place separately.",
+        ),
+        "meta-horizon" => tr(
+            "在 Create 或 Studio 粘贴创意。Quest 窗口版可部署为 HTTPS 网页。",
+            "Paste into Create or Studio. Host the windowed Quest game over HTTPS.",
+        ),
         _ => unreachable!(),
     }
 }
@@ -47,6 +84,11 @@ pub fn portal(id: &str) -> &'static str {
         "wxgame" => "https://mp.weixin.qq.com/",
         "btoy" => "https://www.bilibili.com/toy/publish",
         "taptap" => "https://developer.taptap.cn/",
+        "youtube" => "https://www.youtube.com/playablesbuilder/",
+        "playground" => "https://playground.google/create",
+        "unity-spark" => "https://spark.unity.com/",
+        "roblox" => "https://www.roblox.com/",
+        "meta-horizon" => "https://developers.meta.com/horizon/",
         _ => unreachable!(),
     }
 }
@@ -57,6 +99,13 @@ pub fn guide(id: &str) -> &'static str {
         "wxgame" => "https://developers.weixin.qq.com/miniprogram/dev/devtools/download.html",
         "btoy" => "https://github.com/bilibili/toy",
         "taptap" => "https://developer.taptap.cn/v3/cli/",
+        "youtube" => "https://developers.google.com/youtube/gaming/playables/developer_portal",
+        "playground" => "https://playground.google/helpcenter",
+        "unity-spark" => {
+            "https://docs.unity.com/en-us/unity-spark/create/assets/add-files/supported-file-formats"
+        }
+        "roblox" => "https://create.roblox.com/docs/cloud/guides/usage-place-publishing",
+        "meta-horizon" => "https://developers.meta.com/vr/documentation/web/pwa-packaging/",
         _ => unreachable!(),
     }
 }
@@ -67,10 +116,15 @@ pub fn tool(id: &str) -> &'static str {
         "wxgame" => "wechat-devtools-cli",
         "btoy" => "toy",
         "taptap" => "taptap-cli",
+        "roblox" => "curl",
+        "youtube" | "playground" | "unity-spark" | "meta-horizon" => "",
         _ => unreachable!(),
     }
 }
 pub fn executable(id: &str) -> Option<PathBuf> {
+    if tool(id).is_empty() {
+        return None;
+    }
     let key = format!("OP_NOVA_{}_CLI", id.to_ascii_uppercase());
     if let Some(path) = std::env::var_os(key) {
         let path = PathBuf::from(path);
@@ -146,6 +200,11 @@ impl Profile {
                             && x.bytes().all(|b| b.is_ascii_digit())),
                 crate::i18n::tr("版本格式示例 1.0.0", "Example version 1.0.0")
             );
+        } else if id == "roblox" {
+            ensure!(
+                number(&self.appid) && !self.appid.starts_with('0'),
+                tr("Place ID 应为正整数", "Use a positive integer for the Place ID")
+            );
         } else if id == "taptap" {
             ensure!(
                 number(&self.appid) && number(&self.dev_id),
@@ -159,6 +218,7 @@ impl Profile {
     }
     pub fn ready(&self, id: &str) -> bool {
         match id {
+            "roblox" => !self.appid.is_empty() && crate::roblox::has_key(),
             "wxgame" => !self.appid.is_empty() && !self.version.is_empty(),
             "taptap" => !self.appid.is_empty() && !self.dev_id.is_empty(),
             _ => true,
@@ -169,12 +229,31 @@ fn check_target(id: &str) -> Result<()> {
     ensure!(CHANNELS.contains(&id), crate::i18n::tr("不支持的小游戏平台", "Unsupported platform"));
     Ok(())
 }
+fn upload_mode(id: &str) -> &'static str {
+    match id {
+        "roblox" => "place-save-only",
+        _ if creator::creator(id) => "manual",
+        _ => "developer-cli",
+    }
+}
+pub fn console(id: &str) -> &'static str {
+    match id {
+        "youtube" => "https://www.youtube.com/playables_portal",
+        "roblox" => "https://create.roblox.com/dashboard/creations",
+        "unity-spark" => "https://docs.unity.com/en-us/unity-spark/publish/send-to-playground",
+        "meta-horizon" => {
+            "https://developers.meta.com/blog/meta-connect-recap-horizon-create-and-horizon-studio/"
+        }
+        _ => portal(id),
+    }
+}
 pub fn list() -> Value {
     json!(
         CHANNELS
             .iter()
             .map(|id| json!({"target":id,"label":label(id),"action":detail(id),
-        "cli":tool(id),"installed":executable(id).is_some(),"guide":guide(id),"portal":portal(id)}))
+        "cli":tool(id),"installed":executable(id).is_some(),"guide":guide(id),"portal":portal(id),
+        "mode":creator::mode(id),"upload":upload_mode(id),"console":console(id)}))
             .collect::<Vec<_>>()
     )
 }
@@ -187,12 +266,27 @@ pub fn prepare(lib: &Library, id: &str, name: Option<&str>, appid: Option<&str>)
     if let Some(appid) = appid {
         p.appid = appid.into()
     }
-    prepare_profile(lib, id, name, &p)
+    prepare_profile(lib, id, name, &p, None)
 }
-fn prepare_profile(lib: &Library, id: &str, name: Option<&str>, p: &Profile) -> Result<Value> {
+fn prepare_profile(
+    lib: &Library,
+    id: &str,
+    name: Option<&str>,
+    p: &Profile,
+    place: Option<&Path>,
+) -> Result<Value> {
     check_target(id)?;
     p.validate(id)?;
-    let mut info = crate::mini::build(lib, id, name, &p.appid)?;
+    let mut info = if let Some(path) = place {
+        ensure!(id == "roblox", tr("不支持的小游戏平台", "Unsupported platform"));
+        crate::roblox::bundle(lib, path)?
+    } else {
+        crate::mini::build(lib, id, name, &p.appid)?
+    };
+    let direct = !creator::creator(id) || place.is_some();
+    info["mode"] = json!(if place.is_some() { "place-save-only" } else { creator::mode(id) });
+    info["upload"] = json!(if direct { upload_mode(id) } else { "manual" });
+    info["console"] = json!(console(id));
     let path = Path::new(info["path"].as_str().unwrap());
     let ticket = path.parent().unwrap().file_name().unwrap().to_str().unwrap().to_owned();
     let hash = digest(&fs::read(path)?);
@@ -203,13 +297,17 @@ fn prepare_profile(lib: &Library, id: &str, name: Option<&str>, p: &Profile) -> 
     info["sha256"] = json!(hash);
     info["state"] = json!("prepared");
     info["channel"] = json!(id);
-    info["configured"] = json!(p.ready(id));
-    info["installed"] = json!(bin.is_some());
+    info["configured"] = json!(!direct || p.ready(id));
+    info["installed"] = json!(direct && bin.is_some());
     info["profile"] = json!(p);
-    info["cli"] = json!(tool(id));
+    info["cli"] = json!(if direct { tool(id) } else { "" });
     info["portal"] = json!(portal(id));
     info["guide"] = json!(guide(id));
-    info["action"] = json!(detail(id));
+    info["action"] = json!(if place.is_some() {
+        tr("仅保存未发布版本", "Save an unpublished revision only")
+    } else {
+        detail(id)
+    });
     // The trusted ticket is outside the game. Do not trust a build.json supplied by a project.
     library::atomic(&local.join(format!("{ticket}.json")), &serde_json::to_vec(&info)?)?;
     Ok(info)
@@ -398,8 +496,19 @@ fn upload(lib: &Library, id: &str, ticket: &str) -> Result<Value> {
         info["state"] == "prepared",
         crate::i18n::tr("该构建已有回执，请先在平台核对", "Receipt exists. Check the portal.")
     );
+    ensure!(
+        !creator::creator(id)
+            || (id == "roblox" && info["mode"] == "place-save-only" && info["upload"] == "place-save-only"),
+        tr("请在平台内完成导入", "Complete the import on the platform")
+    );
     let profile: Profile = serde_json::from_value(info["profile"].clone())?;
     profile.validate(id)?;
+    if id == "roblox" {
+        ensure!(
+            crate::roblox::has_key(),
+            tr("请设置 OP_NOVA_ROBLOX_API_KEY", "Set OP_NOVA_ROBLOX_API_KEY")
+        );
+    }
     ensure!(
         profile.ready(id),
         crate::i18n::tr(
@@ -430,6 +539,16 @@ fn upload(lib: &Library, id: &str, ticket: &str) -> Result<Value> {
         "该包已尝试上传，请核对平台记录后重新打包",
         "Upload attempted. Check the portal first.",
     ))?;
+    if id == "roblox" {
+        let receipt = crate::roblox::save(&bin, &stage, bytes, &profile.appid)?;
+        info["receipt"] = receipt;
+        info["state"] = json!("saved");
+        library::atomic(
+            &root.join("prepared").join(format!("{ticket}.json")),
+            &serde_json::to_vec(&info)?,
+        )?;
+        return Ok(info);
+    }
     if matches!(id, "douyin" | "wxgame") {
         let mut zip = zip::ZipArchive::new(Cursor::new(bytes))?;
         zip.extract(stage.join("game"))?;
@@ -477,7 +596,7 @@ fn upload(lib: &Library, id: &str, ticket: &str) -> Result<Value> {
 }
 pub fn api(lib: &Library, a: &Value) -> Result<Value> {
     let id = a["target"].as_str().unwrap_or("");
-    for key in ["op", "target", "appid", "dev_id", "version", "build"] {
+    for key in ["op", "target", "appid", "dev_id", "version", "build", "place"] {
         ensure!(
             a.get(key).is_none_or(Value::is_string),
             tr_format!("参数 {0} 需要字符串", "Expected a string for {0}", key)
@@ -497,7 +616,8 @@ pub fn api(lib: &Library, a: &Value) -> Result<Value> {
             if let Some(v) = a["version"].as_str() {
                 p.version = v.into()
             }
-            prepare_profile(lib, id, None, &p)
+            let place = a["place"].as_str().map(|file| lib.path(file)).transpose()?;
+            prepare_profile(lib, id, None, &p, place.as_deref())
         }
         "upload" => {
             ensure!(
@@ -516,9 +636,30 @@ pub fn api(lib: &Library, a: &Value) -> Result<Value> {
     }
 }
 
+pub fn preview(info: &Value) -> Option<crate::art::Media> {
+    if info["handoff"]["preview"] != "Preview.png" {
+        return None;
+    }
+    let path = Path::new(info["kit"].as_str()?).join("Preview.png");
+    if path.is_symlink() || path.metadata().ok()?.len() > 8 * 1024 * 1024 {
+        return None;
+    }
+    let bytes = fs::read(path).ok()?;
+    let hash = Sha256::digest(&bytes);
+    let id = u64::from_le_bytes(hash[..8].try_into().ok()?);
+    Some(crate::art::Media::Photo(
+        std::sync::Arc::new(bytes),
+        id,
+        if info["portrait"] == true { 9. / 16. } else { 16. / 9. },
+    ))
+}
+
 #[derive(Default)]
 pub struct Panel {
     pub selected: usize,
+    pub place: Option<PathBuf>,
+    pub preview: Option<crate::art::Media>,
+    pub copied: bool,
     pub profile: Profile,
     pub info: Value,
     pub pending: bool,
@@ -546,7 +687,7 @@ impl crate::studio::Nova {
     }
     pub fn publish_job(&mut self, send: bool) -> Result<()> {
         ensure!(self.busy.is_none(), tr("请等待当前任务结束", "Wait for the current task to finish"));
-        if self.mode == 3 {
+        if self.mode == 3 && self.publishing.place.is_none() {
             ensure!(
                 self.lab.applied,
                 crate::i18n::tr("请先应用当前战斗脚本", "Apply the current battle script first")
@@ -555,6 +696,7 @@ impl crate::studio::Nova {
         let id = CHANNELS[self.publishing.selected];
         let lib = self.lib.clone();
         let p = self.publishing.profile.clone();
+        let place = self.publishing.place.clone();
         let info = &self.publishing.info;
         let ticket = info["build"].as_str().unwrap_or_default().to_string();
         if send {
@@ -566,13 +708,18 @@ impl crate::studio::Nova {
             self.publishing.info = Value::Null;
         }
         self.publishing.message.clear();
+        self.publishing.copied = false;
+        self.publishing.preview = None;
         self.publishing.pending = true;
         self.open_menu(crate::studio::Menu::Publish);
         let (tx, rx) = std::sync::mpsc::channel();
         self.busy = Some((rx, Instant::now()));
         std::thread::spawn(crate::i18n::inherit(move || {
-            let _ =
-                tx.send(if send { upload(&lib, id, &ticket) } else { prepare_profile(&lib, id, None, &p) });
+            let _ = tx.send(if send {
+                upload(&lib, id, &ticket)
+            } else {
+                prepare_profile(&lib, id, None, &p, place.as_deref())
+            });
         }));
         Ok(())
     }

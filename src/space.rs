@@ -159,6 +159,31 @@ fn ring3d_mesh() -> Mesh3d {
     })
     .clone()
 }
+// Cache bounded profiles by value. Author animation through transforms so
+// an unchanged surface keeps the same GPU allocation on subsequent frames.
+fn loft(profile: &Value) -> Result<Mesh3d> {
+    use std::cell::RefCell;
+    type LoftCache = BTreeMap<Vec<u32>, Mesh3d>;
+    thread_local! {static LOFTS:RefCell<LoftCache>=const{RefCell::new(BTreeMap::new())};}
+    let rows: Vec<[f32; 5]> = serde_json::from_value(profile.clone())?;
+    ensure!(
+        (2..=24).contains(&rows.len()),
+        crate::i18n::tr("3D 场景的几何体过多", "3D scene exceeds geometry budget")
+    );
+    let key = rows.iter().flatten().map(|v| v.to_bits()).collect::<Vec<_>>();
+    LOFTS.with_borrow_mut(|cache| {
+        if let Some(mesh) = cache.get(&key) {
+            return Ok(mesh.clone());
+        }
+        let mesh = Mesh3d::loft_z(&rows, 16).map_err(anyhow::Error::msg)?;
+        if cache.len() >= 96 {
+            cache.clear();
+        }
+        cache.insert(key, mesh.clone());
+        Ok(mesh)
+    })
+}
+
 pub fn build(
     commands: &[Value],
     assets: &BTreeMap<String, Media>,
@@ -199,7 +224,18 @@ pub fn build(
                     scene.fog = Some((color(&v[5]), number(&v[6]) * 0.32, number(&v[6])));
                 }
             }
-            Some("box" | "sphere") => {
+            Some("loft") => {
+                let mesh = loft(&v[4])?;
+                triangles += mesh.indices().len() / 3;
+                let rot = Quat::from_euler(EulerRot::YXZ, number(&v[6]), number(&v[7]), number(&v[8]));
+                scene.objects.push(Object3d::new(
+                    scene.objects.len() as u64,
+                    mesh,
+                    Mat4::from_rotation_translation(rot, vec3(v, 1)),
+                    color(&v[5]),
+                ));
+            }
+            Some("box" | "sphere" | "ellipsoid") => {
                 let ball = v[0] == "sphere";
                 let scale = if ball { Vec3::splat(number(&v[4])) } else { vec3(v, 4) };
                 if scale.min_element() <= 0. {
@@ -207,7 +243,7 @@ pub fn build(
                 }
                 let rot = Quat::from_euler(EulerRot::YXZ, number(&v[8]), number(&v[9]), number(&v[10]));
                 let transform = Mat4::from_scale_rotation_translation(scale, rot, vec3(v, 1));
-                let mesh = primitive(ball);
+                let mesh = primitive(ball || v[0] == "ellipsoid");
                 triangles += mesh.indices().len() / 3;
                 scene.objects.push(Object3d::new(
                     scene.objects.len() as u64,
@@ -243,19 +279,26 @@ pub fn build(
                     crate::i18n::tr("3D 场景的几何体过多", "3D scene exceeds geometry budget")
                 );
             }
-            Some("model") => {
+            Some("model" | "swim") => {
                 let key = v[1].as_str().unwrap_or("");
                 let Some(media) = assets.get(key) else { continue };
-                let models = instances.entry(key.into()).or_insert_with(|| match media {
-                    Media::Imported(m) => m.pieces.clone(),
-                    Media::Model(m) => art::scene(m, Default::default(), 1.).objects.clone(),
-                    Media::Photo(..) => vec![],
-                });
+                let swimming = v[0] == "swim" && matches!(media, Media::Imported(_));
+                let models: &[Object3d] = match media {
+                    Media::Imported(m) if swimming => m.swimming_parts()?,
+                    Media::Imported(m) => &m.pieces,
+                    Media::Model(m) => instances
+                        .entry(key.into())
+                        .or_insert_with(|| art::scene(m, Default::default(), 1.).objects.clone()),
+                    Media::Photo(..) => continue,
+                };
                 let scale = number(&v[5]) / if matches!(media, Media::Imported(_)) { 258. } else { 200. };
                 let rot = Quat::from_euler(EulerRot::YXZ, number(&v[6]), number(&v[7]), number(&v[8]));
                 let root = Mat4::from_scale_rotation_translation(Vec3::splat(scale), rot, vec3(v, 2));
                 for model in models {
                     let mut object = model.clone();
+                    if swimming {
+                        crate::swim::pose(&mut object, number(&v[9]))?;
+                    }
                     object.transform = root * object.transform;
                     object.id = scene.objects.len() as u64;
                     triangles += object.mesh.indices().len() / 3;
@@ -269,6 +312,10 @@ pub fn build(
             _ => (),
         }
     }
+    ensure!(
+        scene.objects.len() <= 4096 && triangles <= 3_000_000,
+        crate::i18n::tr("3D 场景的几何体过多", "3D scene exceeds geometry budget")
+    );
     ensure!(
         scene.camera.view_projection(aspect).is_some() && !scene.objects.is_empty(),
         crate::i18n::tr("3D 视图为空或无效", "Empty or invalid 3D view")

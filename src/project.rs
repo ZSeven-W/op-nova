@@ -75,9 +75,11 @@ pub fn attach(lib: &Library, plan: &Plan, index: usize, file: &str) -> Result<()
         .find(|a| a.file == file)
         .context(crate::i18n::tr("找不到制作结果", "Missing task output"))?
         .image;
-    if image != (task.kind == "image" || design::flat(lib))
-        || (matches!(slot, "background" | "item" | "exit" | "wall") && !image)
-    {
+    // Board tile roles are image-only. A script can instead put a 3D model
+    // at any of those roles and address it through g.model or g.swim.
+    let board_only = !matches!(plan.game, Some(Game::Script { .. }))
+        && matches!(slot, "background" | "item" | "exit" | "wall");
+    if image != (task.kind == "image" || design::flat(lib)) || (board_only && !image) {
         return Ok(());
     }
     doc["art"][slot] = json!(file);

@@ -130,6 +130,8 @@ Open **OP Nova.app**. The editor uses your previous default project and settings
 
 Every editor can build games for Windows, Linux, Android, offline Web and WeChat Mini Programs. Apple targets require a Mac with Xcode. For Android, install SDK 36, Build Tools 36.1.0 and JDK 17 or newer. Set ANDROID_HOME and OP_NOVA_JAVA_HOME for nonstandard installations.
 
+**Creator platforms on main** · Generate a project brief, screenshots for real-time games and supported assets for YouTube Playables Builder, Google Playground, Unity Spark, Roblox Build and Meta Horizon. YouTube also gets a Playables SDK bundle and Quest gets a windowed PWA. Existing Roblox Studio places support a separately confirmed, unpublished revision. [Import steps and platform limits](docs/game-platforms.md)
+
 **Game platforms** — Choose **Build → Game platforms** to prepare a local package for Douyin, RedNote MiniTool, WeChat Games, Bilibili Toy or TapTap H5. Uploading requires a separate confirmation and a signed-in platform CLI. Toy stops at preview. TapTap creates a development version. Douyin may start first-screen checks. For RedNote CLI versions without upload access, use Creator Center. See the [platform guide in Chinese](docs/game-platforms.md) for the CLI and MCP workflow.
 
 Open the extracted Web build’s index.html directly. Import the WeChat project into WeChat DevTools with your own AppID. Mini Program verification is offline only.

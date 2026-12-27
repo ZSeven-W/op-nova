@@ -74,7 +74,18 @@ impl Program {
         let objects = run.commands.iter().any(|c| {
             matches!(
                 c[0].as_str(),
-                Some("box" | "sphere" | "cylinder" | "cone" | "ring3d" | "model" | "actor")
+                Some(
+                    "box"
+                        | "sphere"
+                        | "loft"
+                        | "ellipsoid"
+                        | "swim"
+                        | "cylinder"
+                        | "cone"
+                        | "ring3d"
+                        | "model"
+                        | "actor"
+                )
             )
         });
         ensure!(
@@ -247,12 +258,12 @@ impl Machine {
                         false
                     }
                 }
-                "camera" | "box" | "sphere" | "cylinder" | "cone" | "ring3d" | "model" | "light"
-                | "actor" => true,
+                "camera" | "box" | "sphere" | "loft" | "ellipsoid" | "swim" | "cylinder" | "cone"
+                | "ring3d" | "model" | "light" | "actor" => true,
                 "rect" | "strokeRect" | "line" | "sprite" => {
                     c[1].is_number() || kind == "sprite" && c[1].is_string()
                 }
-                "circle" | "ring" | "poly" | "text" | "gradient" | "glow" => true,
+                "circle" | "ring" | "arc" | "poly" | "text" | "gradient" | "glow" => true,
                 _ => false,
             };
             ensure!(

@@ -1,12 +1,57 @@
 # 小游戏发布
 
-在编辑器里打开游戏，按 F5 确认能玩。点击右上角 **打包 → 小游戏发布**，选择平台并点 **本地打包**。打开「查看包」可检查 ZIP，只有点击「确认上传」后，Nova 才调用当前账号的官方工具。正式发布、填写资料、绑定笔记或视频仍由创作者在平台完成。
+在 Nova 打开游戏，按 F5 确认能玩。点击右上角 **打包 → 小游戏发布**，再选择平台。原有五个渠道使用官方工具上传开发版本或创建预览。新增五个入口准备适合各平台的创作材料或运行包。所有入口都先在本地生成文件，不会自动对外发布。
 
-此入口从 v0.3.0 开始提供，面板和游戏内置提示支持[18 种界面语言](languages.md)。旧版编辑器可从「项目 → 软件更新」检查升级。
+![小游戏发布面板中的项目实拍和创作包](screenshots/game-platforms.png)
 
-![小游戏发布面板中的平台列表和本地包信息](screenshots/game-platforms.png)
+## 五个创作平台
 
-## 五个平台
+这部分来自 main 开发版。v0.3.1 安装包仍显示原来的五个平台。新入口沿用「打包 → 小游戏发布」，支持 18 种语言。
+
+打开项目，按 F5 确认玩法。选择一个创作平台并点「生成创作包」。预览图来自当前项目的第一帧。点「复制创意」可取出游戏目标、操作、机制和当前调参值。点「素材」可直接打开目录。平台使用自己的生成工具时，玩法和画面可能发生变化。要保留 Nova 的原始玩法，请使用随包导出的网页。
+
+| 目标 | 交给平台的内容 | 在哪里继续 |
+| --- | --- | --- |
+| YouTube Playables Builder `youtube` | Builder 用创意和预览图。另有面向 Playables 开发者的 HTML5 ZIP，入口为根目录的 `index.html`。 | 在 [Builder](https://www.youtube.com/playablesbuilder/) 中创作。受邀开发者可进入 [Playables 开发者后台](https://developers.google.com/youtube/gaming/playables/developer_portal) 上传 ZIP，配置元数据并测试。两个入口分开。 |
+| Google Playground `playground` | `Prompt.txt`、可用的试玩截图和项目已绑定的 PNG、JPG 图片。 | 打开 [Playground](https://playground.google/create)，粘贴创意并按需上传图片。图片用于引导生成，原始视频和模型不会被当成图片发送。参见[创作帮助](https://playground.google/helpcenter)。 |
+| Unity Spark `unity-spark` | 已绑定的 GLB、自包含 glTF、PNG、JPG 和创意。原生 .op 模型转换成 GLB。 | 在 [Spark](https://spark.unity.com/) 里导入 Creator/Assets 中的[支持格式](https://docs.unity.com/en-us/unity-spark/create/assets/add-files/supported-file-formats)，再粘贴创意。可在 Spark 内通过[发送到 Playground](https://docs.unity.com/en-us/unity-spark/publish/send-to-playground)完成授权与审核流程。 |
+| Roblox Build `roblox` | Build 用文字创意。模型和图片供 Studio 继续制作，附带原游戏的网页预览。 | 在 Roblox 应用的 [Build 页面](https://about.roblox.com/what-is-roblox-build-ai-prompted-game-development)粘贴创意。可在 Studio 中进一步编辑。向现有 Place 保存版本需另外选择工程，见下文。 |
+| Meta Horizon `meta-horizon` | 移动端创意和预览图，另有 Quest 窗口版 PWA，含 manifest、图标和离线缓存。 | 在 [Horizon Create 或 Studio](https://developers.meta.com/blog/meta-connect-recap-horizon-create-and-horizon-studio/) 粘贴创意。Quest 网页按下文部署。PWA 在窗口里运行，不提供原生 VR 交互。 |
+
+**创作包的目录**
+
+- 每个构建都有单独的目录。Creator 下的 `Handoff.json` 给出目标、官方入口、创意文件、可选预览和资产列表。相对路径以该文件所在的目录为准。
+- Playground、Spark 和 Roblox 创作包在 ZIP 里附带 Creator 目录。在这三个平台使用时，解压后分别使用提示和素材，不能把整个 ZIP 当成原生项目。YouTube SDK 和 Quest 网页包把 Creator 目录放在 ZIP 旁边，避免部署时把说明文档公开。
+- 实时脚本游戏在有图形设备时生成 `Preview.png`。地图、剧情和战斗可从 `index.html` 试玩。没有绑定美术时也能导出玩法，没有可用素材的项目不会附带示例图。
+- 提示中不附加原始需求文件、模型提供方设置或本机路径。输出包含游戏代码和已绑定的美术，上传前请检查文字、资产元数据和授权。
+
+**YouTube 和 Quest 网页**
+
+YouTube 包在运行代码前加载[官方 SDK](https://developers.google.com/youtube/gaming/playables/reference/getting_started)，首次画面绘制后依次调用 `firstFrameReady` 和 `gameReady`，处理[暂停、恢复和声音偏好](https://developers.google.com/youtube/gaming/playables/reference/sdk)。当前 Canvas 游戏没有音轨。所有资源在首帧前加载，因此 Nova 对展开后的整个首包执行[小于 30 MiB 的检查](https://developers.google.com/youtube/gaming/playables/certification/requirements_stability)。需在官方测试环境另做认证。
+
+Quest 包在同一个 HTTPS 子目录部署。首次联网打开并等待工作线程安装后，可以离线重新进入游戏。工作线程只缓存本项目清单中的同源文件。要制作商店可用的 Android 包，请按 [Meta 的 PWA 打包文档](https://developers.meta.com/vr/documentation/web/pwa-packaging/) 安装官方 Bubblewrap 工具，在空目录执行下面的命令。替换示例地址，并自行保管签名密钥、配置数字资产链接和提交审核。
+
+```sh
+bubblewrap init --manifest=https://example.com/game/manifest.webmanifest --metaquest
+bubblewrap build
+```
+
+**保存 Roblox Studio 工程**
+
+在 Roblox Build 页面点「选择 Place」，指定已有的 `.rbxl` 或 `.rbxlx` 文件，粘贴目标 Place ID。设置本机环境变量 `OP_NOVA_ROBLOX_API_KEY` 后启动 Nova。密钥只需目标体验的 `universe-places:write` 权限。请勿把密钥放进游戏、命令行参数、截图或版本库。
+
+本地打包只包含选中的 Place。核对文件和 ID，点「仅保存未发布版本」后才会调用 [Open Cloud](https://create.roblox.com/docs/cloud/guides/usage-place-publishing)。Nova 明确发送 `published=false`，等待异步操作完成，检查 Place、版本编号和未发布状态。只有结果可确认时才返回 `saved`。网页预览不能转换成 Place，脚本也不会自动改写成 Luau。
+
+通过 CLI 或 MCP 保存时，先把已有的 Place 放在项目根目录并传入文件名。下面只演示本地打包。使用 `upload` 时必须明确授权这个文件和目标 Place，并使用对应构建编号。
+
+```sh
+op-nova --project ./Game publish '{"op":"prepare","target":"roblox","place":"Level.rbxlx","appid":"123456"}'
+```
+
+
+## 五个小游戏渠道
+
+这些渠道从 v0.3.0 起提供。选择平台后点「本地打包」，再点「查看包」检查 ZIP。点「确认上传」才会调用已授权的官方工具。正式发布、填写资料、绑定笔记或视频仍由创作者在平台内完成。
 
 | 目标 | 本地产物 | 上传操作与前提 |
 | --- | --- | --- |
@@ -22,10 +67,17 @@
 
 `publish` 提供三个操作。省略 op 时列出平台，`prepare` 只在本地构建。CLI 和 MCP 使用相同参数。`package` 也支持上表中的目标，用于离线打包。
 
+输出中的 `upload` 说明下一步可以做什么。`manual` 需在平台内继续，命令行会拒绝直传。`developer-cli` 可在授权后调用官方工具。`place-save-only` 只用于用户指定的 Roblox Studio 文件。
+
 ```sh
 nova=target/debug/op-nova
 project="/path/to/project"
 "$nova" --project "$project" publish '{"op":"list"}'
+"$nova" --project "$project" publish '{"op":"prepare","target":"youtube"}'
+"$nova" --project "$project" publish '{"op":"prepare","target":"playground"}'
+"$nova" --project "$project" publish '{"op":"prepare","target":"unity-spark"}'
+"$nova" --project "$project" publish '{"op":"prepare","target":"roblox"}'
+"$nova" --project "$project" publish '{"op":"prepare","target":"meta-horizon"}'
 "$nova" --project "$project" publish '{"op":"prepare","target":"btoy"}'
 "$nova" --project "$project" publish '{"op":"prepare","target":"wxgame","appid":"wx0123456789abcdef","version":"1.0.0"}'
 "$nova" --project "$project" publish '{"op":"prepare","target":"taptap","appid":"123","dev_id":"456"}'
@@ -48,3 +100,4 @@ project="/path/to/project"
 - 只打包玩法、对应的素材和必要的运行代码。脚本会在目标平台的 JavaScript 环境执行，请在上传前审查代码和素材使用权。原始参考图、视频、私密配置和项目目录不会整体进入 ZIP。
 - 图片按预算缩放。微信小游戏采用 4 MiB 本地主包预算。小红书按 10 MiB 压缩、30 MiB 展开、2000 项检查。B 站按 [Toy FAQ](https://www.bilibili.com/opus/1241171666570051585) 检查 50 MB 包体与 1 MB 入口。平台转换后的最终体积和兼容性要以官方工具及真机验证为准。
 - 本地回归命令为 `python3 scripts/check-publish.py target/debug/op-nova`。测试使用临时项目和模拟命令，不读取真实账号。Windows 覆盖导出与启动，macOS 和 Linux 还覆盖模拟上传、错误回执、确认与包被修改时的拦截。
+- `node scripts/check-creators.cjs target/release/op-nova` 需要 Chrome 和 playwright-core。在本地模拟 YouTube SDK，验证首帧顺序、暂停恢复和声音偏好。在回环地址检查 Quest 网页安装缓存及断网重开。Roblox 回执通过隔离的模拟接口核对。以上测试不登录平台、不写入真实 Place，也不代表通过了平台审核。

@@ -7,6 +7,7 @@ pub struct Imported {
     pub names: Vec<String>,
     pub triangles: usize,
     pub clips: usize,
+    pub swimming: std::sync::OnceLock<Vec<Object3d>>,
 }
 pub fn external(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
@@ -41,11 +42,34 @@ pub fn load(bytes: &[u8]) -> Result<Imported> {
         tr("空模型或尺寸无效", "Empty model or invalid size")
     );
     let fit = Mat4::from_scale(Vec3::splat(258. / size)) * Mat4::from_translation(-(low + high) * 0.5);
-    for o in &mut pieces {
-        o.transform = fit * o.transform
+    for (o, name) in pieces.iter_mut().zip(model.part_names()) {
+        o.transform = fit * o.transform;
+        // Nova-generated models use a named set of finishes. Imported meshes
+        // without those names keep their authored appearance.
+        let (metallic, roughness, emission) = match name {
+            "Nova Ceramic" => (0.18, 0.39, 0.),
+            "Nova Alloy" => (0.46, 0.41, 0.),
+            "Nova Crystal" => (0.41, 0.23, 0.14),
+            "Nova Lights" => (0., 0.57, 0.88),
+            "Nova Matte" => (0., 0.74, 0.),
+            _ => continue,
+        };
+        o.mesh = o
+            .mesh
+            .clone()
+            .with_finish(jian_ui::scene3d::Finish3d {
+                metallic,
+                roughness,
+                emission,
+                opacity: 1.,
+                normal_scale: 1.,
+                normal_map: None,
+            })
+            .map_err(anyhow::Error::msg)?;
     }
     Ok(Imported {
         pieces,
+        swimming: Default::default(),
         triangles,
         clips: model.clips().len(),
         names: model.part_names().map(str::to_owned).collect(),
