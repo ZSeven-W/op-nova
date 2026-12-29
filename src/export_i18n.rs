@@ -67,8 +67,10 @@ pub(crate) fn template(raw: &str) -> String {
     }
     let mut out = String::with_capacity(raw.len());
     let labels = labels();
+    // Some labels start with an ASCII name such as WebGL.
+    let initials: Vec<_> = labels.iter().filter_map(|(src, _)| src.chars().next()).collect();
     let mut rest = raw;
-    while let Some(at) = rest.find(|c: char| ('\u{3400}'..='\u{9fff}').contains(&c)) {
+    while let Some(at) = rest.find(initials.as_slice()) {
         out.push_str(&rest[..at]);
         rest = &rest[at..];
         if let Some((src, val)) = labels.iter().find(|(k, _)| rest.starts_with(k)) {
