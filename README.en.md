@@ -1,7 +1,7 @@
 <p align="center"><img src="assets/nova.png" alt="OP Nova" width="104"></p>
 <h1 align="center">OP Nova · 星启</h1>
 <p align="center">An AI-native game engine for 2D and 3D games, from the first gameplay idea to a playable export.</p>
-<p align="center"><a href="https://github.com/ZSeven-W/op-nova/releases/tag/v0.3.1">Download v0.3.1</a> · <a href="README.md">简体中文</a> · <a href="examples/orbital-defense">Example project</a> · <a href="LICENSE">MIT</a></p>
+<p align="center"><a href="https://github.com/ZSeven-W/op-nova/releases/tag/v0.3.2">Download v0.3.2</a> · <a href="README.md">简体中文</a> · <a href="examples/orbital-defense">Example project</a> · <a href="LICENSE">MIT</a></p>
 
 <p align="center">
   <a href="https://github.com/ZSeven-W/op-nova/actions/workflows/ci.yml"><img alt="Build and test" src="https://github.com/ZSeven-W/op-nova/actions/workflows/ci.yml/badge.svg?branch=main"></a>
@@ -11,13 +11,13 @@
 
 ![OP Nova's English start screen](docs/screenshots/start-en.png)
 
-**Describe what players do and press F5 to play.** OP Nova 0.3.1 generates project-specific rules, controls and artwork tasks. Build a convoy escort, a first-person extraction game or a two-lane siege from the same editor. The editor supports 18 interface languages.
+**Describe what players do and press F5 to play.** OP Nova 0.3.2 generates project-specific rules, controls and artwork tasks. Build a convoy escort, a first-person extraction game or a two-lane siege from the same editor. The editor supports 18 interface languages.
 
 You work in the visual editor. AI agents use the CLI or one of 16 MCP tools to work on the same project. Start with a game brief, let an agent break it into tasks, and choose different models for planning, art, 3D modeling and combat rules. Generate assets in parallel, edit the results and playtest a draft before applying it.
 
 OP Nova is written in Rust. [Jian UI](https://github.com/ZSeven-W/jian) renders the editor and 3D viewport. [OP Studio](https://github.com/ZSeven-W/op-studio) supplies model editing and GLB export.
 
-**On main** · Start in an empty project with **Play & edit**. No account or model setup is needed. Press Esc to adjust the speed, target or health, then F5 to replay. Type a brief or paste a reference to switch to AI generation. [First game](docs/first-game.md) · [Benchmark](benchmarks/field/README.md) · [Godot feature comparison](docs/godot-coverage.md)
+**Play first** · Start in an empty project with **Play & edit**. No account or model setup is needed. Press Esc to adjust the speed, target or health, then F5 to replay. Type a brief or paste a reference to switch to AI generation. [First game](docs/first-game.md) · [Benchmark](benchmarks/field/README.md) · [Godot feature comparison](docs/godot-coverage.md)
 
 **Switch languages** from the start screen or project menu. Choose one of [18 languages](docs/languages.md) or use the system default. New examples, AI output instructions and bundled player labels follow this setting. Switching languages leaves existing project text, scripts and filenames unchanged.
 
@@ -27,11 +27,11 @@ OP Nova is written in Rust. [Jian UI](https://github.com/ZSeven-W/jian) renders 
 
 | Host | Download | Start |
 | --- | --- | --- |
-| Apple silicon · macOS 14+ | [Mac ZIP](https://github.com/ZSeven-W/op-nova/releases/download/v0.3.1/OP-Nova-v0.3.1-macOS-arm64.zip) | Move OP Nova.app to Applications. The build is ad-hoc signed and has not been notarized. |
-| Windows 10/11 x64 | [Windows ZIP](https://github.com/ZSeven-W/op-nova/releases/download/v0.3.1/OP-Nova-v0.3.1-Windows-x64.zip) | Extract the entire archive and launch OP Nova.exe. It is unsigned. |
-| Linux x86-64 | [Linux tar.gz](https://github.com/ZSeven-W/op-nova/releases/download/v0.3.1/OP-Nova-v0.3.1-Linux-x64.tar.gz) | Extract and run ./op-nova from the op-nova directory on a graphical desktop. |
+| Apple silicon · macOS 14+ | [Mac ZIP](https://github.com/ZSeven-W/op-nova/releases/download/v0.3.2/OP-Nova-v0.3.2-macOS-arm64.zip) | Move OP Nova.app to Applications. The build is ad-hoc signed and has not been notarized. |
+| Windows 10/11 x64 | [Windows ZIP](https://github.com/ZSeven-W/op-nova/releases/download/v0.3.2/OP-Nova-v0.3.2-Windows-x64.zip) | Extract the entire archive and launch OP Nova.exe. It is unsigned. |
+| Linux x86-64 | [Linux tar.gz](https://github.com/ZSeven-W/op-nova/releases/download/v0.3.2/OP-Nova-v0.3.2-Linux-x64.tar.gz) | Extract and run ./op-nova from the op-nova directory on a graphical desktop. |
 
-[Source for this build](https://github.com/ZSeven-W/op-nova/releases/download/v0.3.1/OP-Nova-v0.3.1-source.tar.gz) · [SHA-256 checksums](https://github.com/ZSeven-W/op-nova/releases/download/v0.3.1/SHA256SUMS)
+[Source for this build](https://github.com/ZSeven-W/op-nova/releases/download/v0.3.2/OP-Nova-v0.3.2-source.tar.gz) · [SHA-256 checksums](https://github.com/ZSeven-W/op-nova/releases/download/v0.3.2/SHA256SUMS)
 
 Linux builds target Ubuntu 24.04. Install a graphics driver, CJK fonts, zenity, xdg-utils and either wl-clipboard or xclip.
 
@@ -132,7 +132,7 @@ Open **OP Nova.app**. The editor uses your previous default project and settings
 
 Every editor can build games for Windows, Linux, Android, offline Web and WeChat Mini Programs. Apple targets require a Mac with Xcode. For Android, install SDK 36, Build Tools 36.1.0 and JDK 17 or newer. Set ANDROID_HOME and OP_NOVA_JAVA_HOME for nonstandard installations.
 
-**Creator platforms on main** · Generate a project brief, screenshots for real-time games and supported assets for YouTube Playables Builder, Google Playground, Unity Spark, Roblox Build and Meta Horizon. YouTube also gets a Playables SDK bundle and Quest gets a windowed PWA. Existing Roblox Studio places support a separately confirmed, unpublished revision. [Import steps and platform limits](docs/game-platforms.md)
+**Creator platforms in v0.3.2** · Generate a project brief, screenshots for real-time games and supported assets for YouTube Playables Builder, Google Playground, Unity Spark, Roblox Build and Meta Horizon. YouTube also gets a Playables SDK bundle and Quest gets a windowed PWA. Existing Roblox Studio places support a separately confirmed, unpublished revision. [Import steps and platform limits](docs/game-platforms.md)
 
 **Game platforms** — Choose **Build → Game platforms** to prepare a local package for Douyin, RedNote MiniTool, WeChat Games, Bilibili Toy or TapTap H5. Uploading requires a separate confirmation and a signed-in platform CLI. Toy stops at preview. TapTap creates a development version. Douyin may start first-screen checks. For RedNote CLI versions without upload access, use Creator Center. See the [platform guide in Chinese](docs/game-platforms.md) for the CLI and MCP workflow.
 
@@ -142,7 +142,7 @@ Open the extracted Web build’s index.html directly. Import the WeChat project 
 
 ## Local tools and privacy
 
-**Set up AI on main** · Open **Set up AI** on the start screen, or **AI setup** in Model routing. Check local tools and sign-in, then review the assignments. Finishing setup returns to your draft or queue. Select Generate or Start again to submit the task. Offline play and CLI/MCP workflows stay available without the wizard.
+**Set up AI** · Open **Set up AI** on the start screen, or **AI setup** in Model routing. Check local tools and sign-in, then review the assignments. Finishing setup returns to your draft or queue. Select Generate or Start again to submit the task. Offline play and CLI/MCP workflows stay available without the wizard.
 
 Press **Cmd + comma** on macOS or **Ctrl + comma** on Windows and Linux for routing settings. You can set ordered model preferences for planning, prompt editing, image generation, modeling and battle scripting. The editor discovers local CLIs and supports opt-in ACP clients and custom CLI/MCP adapters. External tools, accounts and credentials are not included.
 

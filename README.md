@@ -3,7 +3,7 @@
 <p align="center">面向 2D 和 3D 游戏的 AI 原生游戏引擎。和 AI 在同一个项目里设计玩法、制作素材、试玩和打包。</p>
 
 <p align="center">
-  <a href="https://github.com/ZSeven-W/op-nova/releases/tag/v0.3.1">下载 v0.3.1</a> ·
+  <a href="https://github.com/ZSeven-W/op-nova/releases/tag/v0.3.2">下载 v0.3.2</a> ·
   <a href="README.en.md">English</a> ·
   <a href="examples/orbital-defense">示例工程</a> ·
   <a href="docs/scheduling.md">模型调度</a> ·
@@ -18,13 +18,13 @@
 
 ![在引擎内试玩《星潮突围》](docs/screenshots/survival.jpg)
 
-**v0.3.1 支持从设计到小游戏发布。** 写下玩家要做的事、世界规则与胜负条件，Nova 会设计操作、交互和关卡逻辑。你可以直接按 F5 试玩，再让 AI 补齐场景和角色。现有回合制项目和内置示例仍可打开。
+**v0.3.2 支持从设计到小游戏发布。** 写下玩家要做的事、世界规则与胜负条件，Nova 会设计操作、交互和关卡逻辑。你可以直接按 F5 试玩，再让 AI 补齐场景和角色。现有回合制项目和内置示例仍可打开。
 
 可视化编辑器、CLI 和 16 个 MCP 工具读写同一项目。可以为策划、生图、建模和战斗脚本[分别指定模型](docs/scheduling.md)。
 
 引擎用 Rust 编写。[Jian UI](https://github.com/ZSeven-W/jian) 提供编辑器界面和 3D 视口，[OP Studio](https://github.com/ZSeven-W/op-studio) 提供模型编辑与导出能力。
 
-**开发版 · 先玩再改**　打开空项目，点「试玩并修改」。不用登录或配置模型。按 Esc 退出，调速度、目标数量和生命值，再按 F5 试一局。写入自己的创意或粘贴参考后，按钮会切回「AI 生成游戏」。[第一款游戏](docs/first-game.md) · [性能实测](benchmarks/field/README.md) · [与 Godot 的能力差距](docs/godot-coverage.md)
+**先玩再改**　打开空项目，点「试玩并修改」。不用登录或配置模型。按 Esc 退出，调速度、目标数量和生命值，再按 F5 试一局。写入自己的创意或粘贴参考后，按钮会切回「AI 生成游戏」。[第一款游戏](docs/first-game.md) · [性能实测](benchmarks/field/README.md) · [与 Godot 的能力差距](docs/godot-coverage.md)
 
 **切换语言**　在启动页或项目菜单中打开「语言」。从 v0.3.0 开始，编辑器提供 18 种界面语言和「跟随系统」。切换会保存到本机，新建示例、内置 AI 输出指令和导出界面跟随所选语言。已有项目的文字、脚本和文件名保持原样。
 
@@ -32,15 +32,15 @@
 
 **在线试玩**　[莲光锦游](https://zseven-w.github.io/op-nova/koi/) · [四款游戏的 2D 与 3D 版本](https://zseven-w.github.io/op-nova/) · [桌面帧耗时实测](https://zseven-w.github.io/op-nova/#metrics)
 
-## 下载 OP Nova 0.3.1
+## 下载 OP Nova 0.3.2
 
 | 电脑 | 编辑器本体 | 怎么启动 |
 | --- | --- | --- |
-| macOS 14+ · Apple 芯片 | [Mac ZIP](https://github.com/ZSeven-W/op-nova/releases/download/v0.3.1/OP-Nova-v0.3.1-macOS-arm64.zip) | 解压，把 OP Nova.app 拖到「应用程序」 |
-| Windows 10/11 · x64 | [Windows ZIP](https://github.com/ZSeven-W/op-nova/releases/download/v0.3.1/OP-Nova-v0.3.1-Windows-x64.zip) | 完整解压，保留 Resources 文件夹，双击 OP Nova.exe |
-| Linux · x86-64 | [Linux tar.gz](https://github.com/ZSeven-W/op-nova/releases/download/v0.3.1/OP-Nova-v0.3.1-Linux-x64.tar.gz) | 在图形桌面解压，进入 op-nova 文件夹运行 ./op-nova |
+| macOS 14+ · Apple 芯片 | [Mac ZIP](https://github.com/ZSeven-W/op-nova/releases/download/v0.3.2/OP-Nova-v0.3.2-macOS-arm64.zip) | 解压，把 OP Nova.app 拖到「应用程序」 |
+| Windows 10/11 · x64 | [Windows ZIP](https://github.com/ZSeven-W/op-nova/releases/download/v0.3.2/OP-Nova-v0.3.2-Windows-x64.zip) | 完整解压，保留 Resources 文件夹，双击 OP Nova.exe |
+| Linux · x86-64 | [Linux tar.gz](https://github.com/ZSeven-W/op-nova/releases/download/v0.3.2/OP-Nova-v0.3.2-Linux-x64.tar.gz) | 在图形桌面解压，进入 op-nova 文件夹运行 ./op-nova |
 
-[版本说明](docs/release-notes.md) · [构建源码](https://github.com/ZSeven-W/op-nova/releases/download/v0.3.1/OP-Nova-v0.3.1-source.tar.gz) · [SHA-256 校验文件](https://github.com/ZSeven-W/op-nova/releases/download/v0.3.1/SHA256SUMS)
+[版本说明](docs/release-notes.md) · [构建源码](https://github.com/ZSeven-W/op-nova/releases/download/v0.3.2/OP-Nova-v0.3.2-source.tar.gz) · [SHA-256 校验文件](https://github.com/ZSeven-W/op-nova/releases/download/v0.3.2/SHA256SUMS)
 
 Mac 版采用临时签名，未经 Apple 公证。Windows 版未签名。Linux 版以 Ubuntu 24.04 为构建环境，需要 Vulkan 或 OpenGL 驱动和中文字体。文件对话框使用 zenity，打开文件依赖 xdg-utils，剪贴板使用 wl-clipboard 或 xclip。
 
@@ -132,7 +132,7 @@ python3 scripts/record-demo.py --binary "out/OP Nova.app/Contents/MacOS/op-nova"
 
 ### 选择模型与工具
 
-**开发版**　在空白项目点「配置 AI」，跟随[两步引导](docs/scheduling.md)检查本机工具并确认分工。完成后回到原草稿，再点生成才会提交任务。
+**配置 AI**　在空白项目点「配置 AI」，跟随[两步引导](docs/scheduling.md)检查本机工具并确认分工。完成后回到原草稿，再点生成才会提交任务。
 
 在已有项目点「模型调度」，或按 **Cmd / Ctrl + 逗号**。工坊可以识别本机的 Codex、Claude Code、Antigravity、DSH、OpenCode、Grok Build 和已启用的 ACP 工具。外部 CLI、登录状态和平台 SDK 需自行准备。Google Flow 使用网页生成，再手动导入。
 
@@ -154,7 +154,7 @@ python3 scripts/record-demo.py --binary "out/OP Nova.app/Contents/MacOS/op-nova"
 
 ### 小游戏发布
 
-**main 开发版新增 5 个创作入口。** 用当前项目生成 YouTube Playables Builder、Google Playground、Unity Spark、Roblox Build 和 Meta Horizon 所需的创意、试玩图和素材。YouTube 另有带 SDK 的网页包，Quest 支持窗口版 PWA。在 Roblox Studio 中已有 Place 的开发者可单独保存未发布版本。导出后需在相应平台完成导入和审核。
+**v0.3.2 新增 5 个创作入口。** 用当前项目生成 YouTube Playables Builder、Google Playground、Unity Spark、Roblox Build 和 Meta Horizon 所需的创意、试玩图和素材。YouTube 另有带 SDK 的网页包，Quest 支持窗口版 PWA。在 Roblox Studio 中已有 Place 的开发者可单独保存未发布版本。导出后需在相应平台完成导入和审核。
 
 ![Nova 从深海回声导出 YouTube 创作包](docs/screenshots/game-platforms.png)
 

@@ -1,6 +1,6 @@
 # 第一款游戏
 
-这些步骤适用于从当前主分支构建的编辑器。已发布的 v0.3.1 还没有「试玩并修改」。
+「试玩并修改」从 v0.3.2 起提供。使用旧版的创作者可以在项目菜单中检查软件更新。
 
 1. 打开一个空项目。先留空输入框，右侧是游戏实景。点「试玩并修改」或按 F5，立即进入《轨道守卫》。想换个玩法就先点「换个灵感」。
 2. 按左右键移动，松开空格时战机会自动开火。按住空格或在画面上拖动，护盾能撞毁敌舰。别让敌舰穿过底线。
@@ -62,4 +62,4 @@ MCP 的 `game` 工具使用相同的 JSON。序号 0 到 3 依次对应表中的
 
 ## First game
 
-On the current source build, leave the brief empty and choose **Play & edit**. Use the arrow keys and hold Space to shield. Press Esc, open **Tune game**, lower the target to three and press F5. The game saves to its own numbered folder under `Games`. Select **Reset values** to restore the original settings. Typed briefs and pasted references use the configured planner and may incur provider charges.
+In v0.3.2 or later, leave the brief empty and choose **Play & edit**. Use the arrow keys and hold Space to shield. Press Esc, open **Tune game**, lower the target to three and press F5. The game saves to its own numbered folder under `Games`. Select **Reset values** to restore the original settings. Typed briefs and pasted references use the configured planner and may incur provider charges.
