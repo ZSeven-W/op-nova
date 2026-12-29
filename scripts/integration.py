@@ -46,6 +46,11 @@ with tempfile.TemporaryDirectory() as wd:
     assert not send(3,'tools/call',name='patch',arguments=patch).get('isError',False)
     assert call('inspect',file=sample)['parts'][0]['color']=='#3050ee'
     assert send(4,'tools/call',name='patch',arguments=dict(patch,patch={'at':[99999,0,0]}))['isError']
+    platforms = send(5, 'tools/call', name='publish', arguments={'op':'list'})
+    assert 'structuredContent' not in platforms
+    assert json.loads(platforms['content'][0]['text']) == call('publish', op='list')
+    assets = send(6, 'tools/call', name='assets', arguments={})
+    assert assets['structuredContent'] == json.loads(assets['content'][0]['text']) == call('assets')
     assert Path(call('export',file=sample)['path']).read_bytes().startswith(b'glTF')
     p.stdin.close(); assert p.wait(timeout=3)==0
     print("MCP server handshake, sixteen tools, named edits, validation and CLI roundtrip OK")
