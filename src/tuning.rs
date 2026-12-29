@@ -60,20 +60,14 @@ pub fn check(params: &[Parameter]) -> Result<()> {
 pub fn values(params: &[Parameter]) -> BTreeMap<&str, i32> {
     params.iter().map(|p| (p.id.as_str(), p.current())).collect()
 }
-pub fn tune(lib: &Library, expected: &Plan, changes: &Value) -> Result<Plan> {
-    let _lock = lib.lock()?;
-    let changed = tr("项目已变更，请刷新后运行", "Project changed. Refresh before playing.");
-    let mut doc = crate::project::document(lib)?.context(changed)?;
-    ensure!(serde_json::from_value::<Plan>(doc["plan"].clone())? == *expected, changed);
-    let mut next = expected.clone();
-    let Some(Game::Script { program }) = &mut next.game else { anyhow::bail!("{}", changed) };
-    check(&program.parameters)?;
+pub(crate) fn amend(parameters: &mut [Parameter], changes: &Value) -> Result<bool> {
+    check(parameters)?;
     let err = tr("玩法参数无效，请检查范围和步长", "Check the parameter range and step");
     let input = changes.as_object().context(err)?;
     ensure!(!input.is_empty(), err);
     let mut modified = false;
     for (key, val) in input {
-        let p = program.parameters.iter_mut().find(|p| p.id == *key).context(err)?;
+        let p = parameters.iter_mut().find(|p| p.id == *key).context(err)?;
         let value = if val.is_null() {
             p.default
         } else {
@@ -84,6 +78,16 @@ pub fn tune(lib: &Library, expected: &Plan, changes: &Value) -> Result<Plan> {
         modified |= p.value != next_value;
         p.value = next_value;
     }
+    Ok(modified)
+}
+pub fn tune(lib: &Library, expected: &Plan, changes: &Value) -> Result<Plan> {
+    let _lock = lib.lock()?;
+    let changed = tr("项目已变更，请刷新后运行", "Project changed. Refresh before playing.");
+    let mut doc = crate::project::document(lib)?.context(changed)?;
+    ensure!(serde_json::from_value::<Plan>(doc["plan"].clone())? == *expected, changed);
+    let mut next = expected.clone();
+    let Some(Game::Script { program }) = &mut next.game else { anyhow::bail!("{}", changed) };
+    let modified = amend(&mut program.parameters, changes)?;
     if !modified {
         return Ok(next);
     }

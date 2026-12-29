@@ -260,41 +260,69 @@ impl Nova {
     fn tasks(&self, v: &Entity<Self>, width: f32, height: f32, compact: bool) -> Div {
         let plan = self.design.plan.as_ref().unwrap();
         let inner = width - 48.;
+        let can_try = matches!(plan.game, Some(crate::play::Game::Script { .. })) || self.draft_pending;
         let show_tuning = compact
+            && !self.draft_pending
             && matches!(plan.game.as_ref(), Some(crate::play::Game::Script {program}) if !program.parameters.is_empty());
         let mut panel = glass(v_flex().w(width).h(height).p(23.).gap(14.), 0.94).child(
             row()
                 .w(inner)
                 .justify_between()
                 .child(txt(
-                    short(&plan.title, ((inner - if show_tuning { 250. } else { 136. }) / 24.) as usize),
+                    short(
+                        &plan.title,
+                        ((inner - if show_tuning { 250. } else { 136. } - if can_try { 145. } else { 0. })
+                            / 24.)
+                            .max(2.) as usize,
+                    ),
                     24.,
                     INK,
                     700,
                 ))
-                .when(show_tuning, |d| {
-                    d.child(menu(
-                        chip(117., 32., ACTIVE).child(ico(SLIDERS, 15., LILAC)).child(txt(
-                            tr("调玩法", "Tune game"),
-                            13.,
-                            INK,
-                            600,
+                .child(
+                    row()
+                        .gap(9.)
+                        .when(can_try, |d| {
+                            let text = if self.draft_pending {
+                                tr("继续试改", "Resume draft")
+                            } else {
+                                tr("试改", "Try changes")
+                            };
+                            d.child(action(
+                                chip(132., 32., 0x292447)
+                                    .border_color(c(0x625491))
+                                    .child(ico(SPARK, 15., LILAC))
+                                    .child(txt(text, 12., INK, 580).measured()),
+                                v,
+                                "open-trial",
+                                Nova::open_trial,
+                            ))
+                        })
+                        .when(show_tuning, |d| {
+                            d.child(menu(
+                                chip(117., 32., ACTIVE).child(ico(SLIDERS, 15., LILAC)).child(txt(
+                                    tr("调玩法", "Tune game"),
+                                    13.,
+                                    INK,
+                                    600,
+                                )),
+                                v,
+                                "open-tuning",
+                                Menu::Tuning,
+                            ))
+                        })
+                        .child(action(
+                            chip(106., 32., FIELD)
+                                .child(txt(tr("修改整体描述", "Edit brief"), 12., INK, 550).measured()),
+                            v,
+                            "edit-brief",
+                            |s| {
+                                s.design.editing = true;
+                                s.typing = true;
+                                Ok(())
+                            },
                         )),
-                        v,
-                        "open-tuning",
-                        Menu::Tuning,
-                    ))
-                })
-                .child(action(
-                    chip(106., 32., FIELD).child(txt(tr("修改整体描述", "Edit brief"), 12., INK, 550)),
-                    v,
-                    "edit-brief",
-                    |s| {
-                        s.design.editing = true;
-                        s.typing = true;
-                        Ok(())
-                    },
-                )),
+                ),
         );
         for line in wrap(&plan.pitch, inner / 14. - 2.).into_iter().take(2) {
             panel = panel.child(txt(&plan.pitch[line], 14., 0xc9cbe1, 450))

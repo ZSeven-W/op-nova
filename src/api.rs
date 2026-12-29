@@ -35,8 +35,8 @@ pub fn schema() -> Vec<Value> {
         ),
         (
             "game",
-            "Read a game, save a brief, generate a game, bind a project file to an art role, or tune exposed integer parameters. Set values by ID, null resets a parameter.",
-            json!({"op":{"enum":["get","save","plan","tune","starter","bind"]},"role":s,"file":s,"idea":{"type":"integer","minimum":0,"maximum":3},"values":{"type":"object","additionalProperties":{"type":["integer","null"]}},"brief":s,"dimension":{"enum":["auto","2D","3D"]}}),
+            "Read a game, save a brief, generate a game, bind a project file to an art role, or tune exposed integer parameters. Set values by ID, null resets a parameter. For script games use op=draft, action=start/status. With its revision use edit (values, bindings or patch), revise (explicitly send a prompt and code to the planner), export (local Web ZIP only), accept or discard. Normal play, package and publish use the saved project.",
+            json!({"op":{"enum":["get","save","plan","tune","starter","bind","draft"]},"action":{"enum":["start","status","edit","revise","export","accept","discard"]},"revision":s,"prompt":s,"patch":{"type":"object"},"bindings":{"type":"object","additionalProperties":{"type":["string","null"]}},"role":s,"file":s,"idea":{"type":"integer","minimum":0,"maximum":3},"values":{"type":"object","additionalProperties":{"type":["integer","null"]}},"brief":s,"dimension":{"enum":["auto","2D","3D"]}}),
             vec![],
         ),
         (
@@ -104,6 +104,7 @@ pub fn call(lib: &Library, name: &str, args: &Value) -> Result<Value> {
         )?,
         "review" => crate::review::review(lib)?,
         "battle" => crate::battle::api(lib, args)?,
+        "game" if args["op"] == "draft" => crate::trial::api(lib, &settings, args)?,
         "game" => {
             let mut doc = crate::design::Design::load(lib)?;
             match args["op"].as_str().unwrap_or("get") {
@@ -166,7 +167,7 @@ pub fn call(lib: &Library, name: &str, args: &Value) -> Result<Value> {
                 }
                 "plan" => generate(lib, &settings, 4, &doc.text, None)?,
                 "get" => {
-                    json!({"brief":doc.text,"plan":doc.plan,"art":crate::project::art(lib)?,"dimension":crate::design::dimension(lib)})
+                    json!({"brief":doc.text,"plan":doc.plan,"art":crate::project::art(lib)?,"draft_pending":crate::trial::pending(lib),"dimension":crate::design::dimension(lib)})
                 }
                 _ => bail!(crate::i18n::tr("未知游戏设计操作", "Unknown design action")),
             }

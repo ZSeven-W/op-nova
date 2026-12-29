@@ -105,6 +105,7 @@ jobs:
         run: |
           scripts/bundle-linux.sh
           python3 scripts/check-publish.py target/release/op-nova
+          xvfb-run -a cargo test --release --locked interactive_workspace_script_draft -- --test-threads=1
           xvfb-run -a -s "-screen 0 1600x1000x24" python3 scripts/check-linux.py
           printf %s "$GITHUB_SHA" > out/linux/LINUX_COMMIT
       - name: Play edited 2D and 3D starters in Chrome and an offline WeChat host

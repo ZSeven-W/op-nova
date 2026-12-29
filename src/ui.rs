@@ -22,6 +22,8 @@ mod menus;
 mod play_ui;
 #[path = "publish_ui.rs"]
 mod publish_ui;
+#[path = "trial_ui.rs"]
+mod trial_ui;
 #[path = "tuning_ui.rs"]
 mod tuning_ui;
 use dispatch_ui::{ROUTE, settings_button};
@@ -772,6 +774,10 @@ impl Render for Nova {
         }
         if self.arena.is_some() {
             return self.survival_screen(&v, w, h);
+        }
+        if self.trial.is_some() && !self.panel.open {
+            self.trial_thumbnails(w, h);
+            return self.trial_screen(&v, self.trial.as_ref().unwrap(), w, h, win);
         }
         let left = (0.194 * w).clamp(224., 302.).floor();
         let right = (0.211 * w).clamp(270., 325.).floor();

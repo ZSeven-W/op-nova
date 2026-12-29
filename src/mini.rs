@@ -18,7 +18,12 @@ struct Assets {
     imported: std::collections::BTreeSet<usize>,
 }
 
-fn assets(lib: &Library, game: &Game, plan: Option<&design::Plan>) -> Result<Assets> {
+fn assets(
+    lib: &Library,
+    game: &Game,
+    plan: Option<&design::Plan>,
+    draft: Option<&crate::trial::Draft>,
+) -> Result<Assets> {
     if let Game::Battle { rules } = game {
         let scene = portable::Scene::load(lib, &rules.title, Some(rules))?;
         return Ok(Assets {
@@ -32,7 +37,11 @@ fn assets(lib: &Library, game: &Game, plan: Option<&design::Plan>) -> Result<Ass
         Assets { files: vec![], roles: Default::default(), refs: vec![], imported: Default::default() };
     let entries = lib.list()?;
     let mut seen = std::collections::BTreeMap::new();
-    for (role, file) in crate::project::art(lib)? {
+    let art = match draft {
+        Some(d) => d.art.clone(),
+        None => crate::project::art(lib)?,
+    };
+    for (role, file) in art {
         if role.is_empty() || !plan.is_some_and(|p| p.tasks.iter().any(|t| crate::project::role(t) == role))
         {
             continue;
@@ -140,13 +149,33 @@ fn write_files(dir: &Path, data: &mut Value, assets: &Assets, limit: u64) -> Res
 }
 
 pub fn build(lib: &Library, target: &str, name: Option<&str>, appid: &str) -> Result<Value> {
-    let wx = target == "wxgame";
     let doc = design::Design::load(lib)?;
     ensure!(
         !lib.0.join("plan.json").exists() || doc.plan.is_some(),
         crate::i18n::tr("设计已更改，请先重新生成游戏", "The brief changed. Generate again.")
     );
-    let plan = doc.plan.as_ref();
+    build_game(lib, target, name, appid, doc.plan.as_ref(), None)
+}
+
+// Drafts use the normal Web runtime but never a platform adapter or upload.
+pub(crate) fn draft_web(
+    lib: &Library,
+    mut plan: design::Plan,
+    draft: &crate::trial::Draft,
+) -> Result<Value> {
+    plan.game = Some(Game::Script { program: draft.program.clone() });
+    build_game(lib, "web", None, "", Some(&plan), Some(draft))
+}
+fn build_game(
+    lib: &Library,
+    target: &str,
+    name: Option<&str>,
+    appid: &str,
+    plan: Option<&design::Plan>,
+    draft: Option<&crate::trial::Draft>,
+) -> Result<Value> {
+    let wx = target == "wxgame";
+    let label = if draft.is_some() { "web-draft" } else { target };
     let game = match plan.and_then(|p| p.game.as_ref()) {
         Some(g) if !matches!(g, Game::Battle { .. }) => {
             g.validate(lib)?;
@@ -169,10 +198,10 @@ pub fn build(lib: &Library, target: &str, name: Option<&str>, appid: &str) -> Re
         _ => "OP Nova",
     });
     ensure!(crate::play::valid(title, 120), crate::i18n::tr("游戏名称无效", "Invalid game name"));
-    let dir = lib.0.join("Builds").join(format!("{target}-{}", stamp()));
+    let dir = lib.0.join("Builds").join(format!("{label}-{}", stamp()));
     let folder = dir.join("game");
     fs::create_dir_all(&folder)?;
-    let assets = assets(lib, &game, plan)?;
+    let assets = assets(lib, &game, plan, draft)?;
     let mut data = json!({"title":title,"roles":assets.roles,"refs":assets.refs});
     let mut program = String::from("null");
     let (portrait, dimension) = match &game {
@@ -304,7 +333,7 @@ pub fn build(lib: &Library, target: &str, name: Option<&str>, appid: &str) -> Re
             crate::i18n::tr("Toy 入口超过 1 MB", "Toy entry exceeds 1 MB")
         )
     }
-    let path = dir.join(format!("{target}.zip"));
+    let path = dir.join(format!("{label}.zip"));
     crate::platform::zip_contents(&folder, &path, target == "taptap")?;
     let bytes = path.metadata()?.len();
     ensure!(
@@ -321,6 +350,13 @@ pub fn build(lib: &Library, target: &str, name: Option<&str>, appid: &str) -> Re
         "bytes":bytes,"unpacked_bytes":raw,"entries":sizes.len(),"assets":assets.files.len(),
         "dimension":dimension,"portrait":portrait,"battle":matches!(game,Game::Battle{..})
     });
+    if let Some(d) = draft {
+        info["edition"] = json!("draft");
+        info["revision"] = json!(d.revision());
+    } else if crate::trial::pending(lib) {
+        info["edition"] = json!("original");
+        info["draft_pending"] = json!(true);
+    }
     if let Some(extra) = handoff {
         for key in ["prompt", "kit", "handoff"] {
             info[key] = extra[key].clone();

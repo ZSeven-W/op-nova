@@ -47,6 +47,10 @@ mod studio;
 mod survival;
 mod swim;
 mod tools;
+mod trial;
+mod trial_editor;
+#[cfg(test)]
+mod trial_tests;
 mod tuning;
 mod ui;
 mod update;
@@ -87,7 +91,7 @@ fn main() -> Result<()> {
     i18n::init_commands();
     if matches!(command, "-h" | "--help" | "help") {
         println!(
-            "OP Nova {}\nUsage: op-nova [--project DIR] [gui [--setup-ai] | play | init | mcp | survival [--auto] | survival-export | demo [2D|3D] | COMMAND '[JSON object]']\n{}",
+            "OP Nova {}\nUsage: op-nova [--project DIR] [gui [--setup-ai] | play [--draft] | init | mcp | survival [--auto] | survival-export | demo [2D|3D] | capture FILE [small] [8] [--draft] | COMMAND '[JSON object]']\n{}",
             env!("CARGO_PKG_VERSION"),
             serde_json::to_string_pretty(&api::schema())?
         );
@@ -114,7 +118,11 @@ fn main() -> Result<()> {
             Ok(())
         }
         "mcp" => api::serve(&lib),
-        "play" => desktop::play(lib, args.iter().any(|a| a == "--smoke-test")),
+        "play" => desktop::play(
+            lib,
+            args.iter().any(|a| a == "--smoke-test"),
+            args.iter().any(|a| a == "--draft"),
+        ),
         "gui" => desktop::launch(
             lib,
             args.iter().any(|a| a == "--smoke-test"),
@@ -143,7 +151,8 @@ fn main() -> Result<()> {
             lib,
             args.get(1).map(String::as_str).unwrap_or("nova.png"),
             args.iter().any(|v| v == "small"),
-            args.iter().find_map(|v| v.parse::<usize>().ok()),
+            args.iter().skip(2).find_map(|v| v.parse::<usize>().ok()),
+            args.iter().any(|v| v == "--draft"),
         ),
         name => {
             let params = serde_json::from_str(args.get(1).map(|v| v.as_str()).unwrap_or("{}"))?;

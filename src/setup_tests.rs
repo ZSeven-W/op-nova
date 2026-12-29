@@ -23,8 +23,14 @@ fn local_planner() -> Result<()> {
         return Ok(());
     }
     let request: serde_json::Value = serde_json::from_reader(std::io::stdin())?;
-    assert_eq!(request["prompt"], "小船穿过灯塔");
     assert_eq!(request["model"], "demo-local");
+    if request["prompt"] == "把小船改成蓝色" {
+        assert!(request["brief"].as_str().unwrap().contains("#fda043"));
+        assert!(request["reference"].is_null());
+        println!("{}", json!({"summary":"船身改成蓝色","edits":[{"before":"#fda043","after":"#4499ff"}]}));
+        return Ok(());
+    }
+    assert_eq!(request["prompt"], "小船穿过灯塔");
     fs::write(tools::support().join("requested"), "1")?;
     println!(
         "{}",
@@ -211,6 +217,43 @@ exit 1
     click(&mut host, "run-plan".into())?;
     assert!(host.read_entity(&view, |s| s.session.is_some()));
     click(&mut host, "play-stop".into())?;
+
+    // A project may have come from another creator and need its first local
+    // planner setup. The guide must keep the typed request and not auto-send.
+    fs::remove_file(root.join("ai-setup-v1.done"))?;
+    let saved = fs::read(lib.path("plan.json")?)?;
+    click(&mut host, "open-trial".into())?;
+    click(&mut host, "draft-prompt".into())?;
+    host.update_entity(&view, |s, cx| {
+        s.type_str("把小船改成蓝色");
+        cx.notify();
+    });
+    click(&mut host, "draft-request".into())?;
+    assert!(host.read_entity(&view, |s| s.panel.guide.is_some() && s.busy.is_none()));
+    click(&mut host, "setup-next".into())?;
+    click(&mut host, "setup-done".into())?;
+    assert!(host.read_entity(&view, |s| !s.panel.open
+        && s.busy.is_none()
+        && s.trial.as_ref().unwrap().prompt.value() == "把小船改成蓝色"));
+    assert_eq!(crate::dispatch::history(&lib).len(), 1);
+    click(&mut host, "draft-request".into())?;
+    let begin = Instant::now();
+    while host.read_entity(&view, |s| s.busy.is_some()) {
+        assert!(begin.elapsed() < Duration::from_secs(15));
+        std::thread::sleep(Duration::from_millis(20));
+        host.update_entity(&view, |s, _| s.tick())?;
+    }
+    assert_eq!(fs::read(lib.path("plan.json")?)?, saved);
+    assert_eq!(crate::dispatch::history(&lib).len(), 2);
+    snap(&mut host, "revision")?;
+    assert!(host.read_entity(&view, |s| {
+        let p = s.trial.as_ref().unwrap();
+        p.prompt.value().is_empty() && p.draft.program.code.contains("#4499ff") && p.modified()
+    }));
+    click(&mut host, "trial-accept".into())?;
+    assert!(fs::read_to_string(lib.path("plan.json")?)?.contains("#4499ff"));
+    assert!(!crate::trial::pending(&lib));
+
     click(&mut host, "queue".into())?;
     click(&mut host, "start-batch".into())?;
     assert!(host.read_entity(&view, |s| s.panel.guide.is_some() && s.busy.is_none()));
@@ -239,7 +282,7 @@ exit 1
     assert_eq!(guide.image, Some(4));
     assert!(guide.devices.iter().all(|d| d.name != "Claude Code"));
     assert!(reopened.busy.is_none());
-    assert_eq!(crate::dispatch::history(&reopened.lib).len(), 1);
+    assert_eq!(crate::dispatch::history(&reopened.lib).len(), 2);
     // Agents should see the same reference-aware availability as the guide.
     let preview = crate::dispatch::api(
         &reopened.lib,

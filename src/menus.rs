@@ -103,9 +103,8 @@ impl Nova {
                 Language::OPTIONS.iter().map(|l| l.label().to_owned()).collect(),
                 Language::OPTIONS.iter().position(|option| *option == i18n::current()),
             ),
-            Menu::Project => (
-                tr("项目", "Project"),
-                labels(&[
+            Menu::Project => {
+                let mut items: Vec<String> = labels(&[
                     tr("新建或打开项目文件夹…", "New or open project…"),
                     tr("打开当前项目目录", "Show project folder"),
                     tr("试玩 · 星潮突围", "Play Star Surge"),
@@ -113,9 +112,12 @@ impl Nova {
                     tr("回到设计实验室", "Return to Design Lab"),
                     tr("语言", "Language"),
                     tr("软件更新…", "Software update…"),
-                ]),
-                None,
-            ),
+                ]);
+                if self.draft_pending {
+                    items.push(tr("继续试改", "Resume draft").to_owned());
+                }
+                (tr("项目", "Project"), items, None)
+            }
             Menu::Add => {
                 let mut items = labels(&[
                     tr("导入图片、.op、GLB 或 glTF…", "Import image, .op, GLB or glTF…"),
@@ -164,7 +166,11 @@ impl Nova {
             ),
             Menu::Publish | Menu::Tuning => unreachable!(),
             Menu::Package if self.nonbattle() => (
-                tr("打包当前游戏", "Build current game"),
+                if self.draft_pending {
+                    tr("打包原版 · 未含草稿", "Build original · Draft excluded")
+                } else {
+                    tr("打包当前游戏", "Build current game")
+                },
                 labels(&[
                     match std::env::consts::OS {
                         "macos" => crate::i18n::tr("macOS / Apple 芯片 .app", "macOS / Apple silicon .app"),
@@ -352,6 +358,7 @@ impl Nova {
                 1 => show(&self.lib.0)?,
                 2 => self.start_survival(false)?,
                 3 => self.open_demo()?,
+                7 if self.draft_pending => self.open_trial()?,
                 5 => self.open_menu(Menu::Language),
                 6 => {
                     self.open_menu(Menu::Updates);

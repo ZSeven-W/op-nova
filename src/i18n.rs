@@ -119,6 +119,10 @@ pub fn init_commands() {
         init();
     }
 }
+#[cfg(test)]
+pub(crate) fn test_language(language: Language) {
+    CURRENT.set(language);
+}
 pub fn current() -> Language {
     CURRENT.get()
 }

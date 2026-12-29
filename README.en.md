@@ -105,6 +105,10 @@ Open **OP Nova.app**. The editor uses your previous default project and settings
 - Run `review` to replay a solution and capture frames at two sizes. The legacy exporter supports applied turn-based battles and asset galleries.
 - Export native macOS and iOS simulator apps, an unsigned iOS device IPA or a debug-signed Android APK. Apple targets require Xcode and their SDKs. Android requires SDK 36, Build Tools 36.1.0 and a JDK such as Android Studio's JBR.
 
+### Try changes on an existing game
+
+**Available on `main` after v0.3.2.** Open Deep Echoes, select **Try changes** and ask for two extra seconds at each buoy and a rescue target of four. Switch between **Original** and **Draft** and press **F5** to play each version. Apply the changes when ready, or [export a separate Web draft](docs/try-changes.md#try-changes).
+
 ## Turn-based game and gallery exports
 
 <p align="center">

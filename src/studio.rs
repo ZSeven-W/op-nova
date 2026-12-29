@@ -45,6 +45,8 @@ pub struct Nova {
     pub dimension_focus: jian_ui::FocusHandle,
     pub session: Option<crate::play::Session>,
     pub starter: Option<crate::starter::Preview>,
+    pub trial: Option<crate::trial_editor::Panel>,
+    pub draft_pending: bool,
     pub return_mode: Option<usize>,
     pub task_index: Option<usize>,
     pub bound: std::collections::BTreeMap<String, String>,
@@ -100,6 +102,8 @@ impl Nova {
             dimension_focus: Default::default(),
             session: None,
             starter: None,
+            trial: None,
+            draft_pending: !player_only && crate::trial::pending(&lib),
             return_mode: None,
             task_index: None,
             bound: Default::default(),
@@ -522,6 +526,14 @@ impl Nova {
         Ok(())
     }
     pub fn type_str(&mut self, input: &str) {
+        if let Some(p) = self.trial.as_mut()
+            && !self.panel.open
+        {
+            if self.typing && p.section == 2 && self.busy.is_none() {
+                p.insert(input)
+            }
+            return;
+        }
         if self.mode == 0 && self.typing {
             let r = self.design.insert(&self.lib, input, self.select_all, false);
             self.select_all = false;
@@ -674,6 +686,9 @@ impl Nova {
             }
         {
             self.busy = None;
+            if let Some(p) = self.trial.as_mut() {
+                p.exporting = false;
+            }
             self.batch_running = false;
             if self.panel.open {
                 self.refresh_dispatch();
@@ -695,7 +710,9 @@ impl Nova {
             }
             let v = result?;
             self.menu = None;
-            if v["references"] == true {
+            if v["state"] == "draft" {
+                self.trial_result(&v)?;
+            } else if v["references"] == true {
                 self.refresh_refs()?;
                 self.note(tr(
                     "已添加参考 · 生成时仅发送图片和关键帧",
@@ -761,6 +778,9 @@ impl Nova {
             dirty = true;
         }
         if self.last_scan.elapsed().as_millis() > 900 {
+            let pending = crate::trial::pending(&self.lib);
+            dirty |= pending != self.draft_pending;
+            self.draft_pending = pending;
             dirty |= self.scan()?;
             if self.panel.open && (self.busy.is_some() || dirty) {
                 self.refresh_dispatch();

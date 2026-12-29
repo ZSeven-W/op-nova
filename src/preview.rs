@@ -126,6 +126,9 @@ impl Nova {
         let mut d = pos(bounds.origin.x, bounds.origin.y, w, h).flex_col().justify_center().items_center();
         let meta = match game {
             Game::Script { program } => {
+                if self.draft_pending && w >= 325. {
+                    return d.child(self.saved_overview(v, program, (w - 8.).min(426.), false));
+                }
                 if !program.parameters.is_empty() && w >= 325. {
                     return d.child(self.tuning_card(v, program, (w - 8.).min(426.), false));
                 }

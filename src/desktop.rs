@@ -29,9 +29,13 @@ pub fn launch(lib: Library, smoke: bool, start: Startup) -> Result<()> {
     }
     run_state(state, smoke)
 }
-pub fn play(lib: Library, smoke: bool) -> Result<()> {
+pub fn play(lib: Library, smoke: bool, draft: bool) -> Result<()> {
     let mut app = Nova::new(lib)?;
-    app.start_game()?;
+    if draft {
+        app.preview_saved_draft()?;
+    } else {
+        app.start_game()?;
+    }
     run_state(app, smoke)
 }
 pub fn standalone(lib: Library, smoke: bool) -> Result<()> {
@@ -114,6 +118,7 @@ pub(crate) fn dimension_key(
     if !host.read_entity(view, |s| {
         s.mode == 0
             && s.design.editing
+            && s.trial.is_none()
             && !s.typing
             && s.session.is_none()
             && s.arena.is_none()
@@ -167,6 +172,9 @@ pub(crate) fn key(s: &mut Nova, key: &Key, text: Option<&str>, mods: ModifiersSt
             _ => (),
         }
         return Ok(());
+    }
+    if s.trial.is_some() && !s.panel.open {
+        return s.trial_key(key, text, mods);
     }
     if *key == Key::Named(NamedKey::F5)
         && s.panel.guide.is_none()
@@ -662,7 +670,12 @@ impl ApplicationHandler for Desktop {
                 if s.session.is_some() || s.return_mode.is_some() {
                     return;
                 }
-                let r = if s.mode == 0 && s.design.editing && crate::references::accepted(&path) {
+                let r = if s.trial.is_some() {
+                    if s.panel.open || !s.trial.as_ref().is_some_and(|p| p.section == 1 && !p.original) {
+                        return;
+                    }
+                    s.trial_import(&path)
+                } else if s.mode == 0 && s.design.editing && crate::references::accepted(&path) {
                     s.add_refs(vec![crate::references::Source::File(path)])
                 } else {
                     s.import(&path)
@@ -791,11 +804,17 @@ impl ApplicationHandler for Desktop {
     }
 }
 
-pub fn capture(lib: Library, out: &str, small: bool, mode: Option<usize>) -> Result<()> {
+pub fn capture(lib: Library, out: &str, small: bool, mode: Option<usize>, draft: bool) -> Result<()> {
     let (w, h) = if small { (1100, 704) } else { (1440, 900) };
     let mut host = WgpuWindowHost::new_offscreen(w, h, 1.)?;
     let mut studio = Nova::new(lib)?;
-    if let Some(k) = mode {
+    if draft {
+        match mode {
+            None => studio.show_saved_trial()?,
+            Some(8) => studio.preview_saved_draft()?,
+            _ => anyhow::bail!(tr("无效工作区", "Invalid workspace")),
+        }
+    } else if let Some(k) = mode {
         anyhow::ensure!(k <= 10, crate::i18n::tr("无效工作区", "Invalid workspace"));
         if matches!(k, 9 | 10) {
             // Capture both onboarding steps without submitting a task or

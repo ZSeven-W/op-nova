@@ -96,6 +96,10 @@ python3 scripts/record-demo.py --binary "out/OP Nova.app/Contents/MacOS/op-nova"
 
 项目的 `plan.json` 保存玩法和制作清单。脚本在 QuickJS 中运行，使用引擎提供的输入、绘图和结算接口。仅运行可信项目。设计变更后，旧脚本和示例关卡不会自动代替缺失的玩法。
 
+### 试改已有游戏
+
+**开发版 `main`，v0.3.2 安装包尚未包含。** 打开《深海回声》，点「试改」，告诉 AI “每个浮标多给我两秒，通关救到 4 个就够了”。切换原版和草稿，按 F5 各玩一局。满意后点「采纳修改」，也可以先[导出草稿给朋友试玩](docs/try-changes.md)。
+
 ### 用参考画面开始
 
 在创意框中用 **Cmd+V** 或 **Ctrl+V** 粘贴图片、复制的视频文件，也可以直接拖入。支持 PNG、JPEG、WebP、MP4、MOV、M4V、WebM、MKV 和 AVI。最多添加 4 项，单张图片最多 64 MiB，单个视频最多 1 GiB。点击缩略图可预览，点 × 仅移除项目里的参考副本。

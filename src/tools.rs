@@ -313,6 +313,7 @@ pub enum Product {
     Plan(crate::design::Plan),
     Battle(crate::battle::Rules),
     Text(String),
+    Revision(String, Box<crate::trial::Change>),
     Model(String, Model3d),
     File(PathBuf, Option<String>),
 }
@@ -323,11 +324,17 @@ pub fn execute(
     prompt: &str,
     source: Option<&str>,
     before: Option<&crate::battle::Rules>,
+    draft: Option<&crate::trial::Draft>,
 ) -> Result<Product> {
-    let planning = k == 4;
+    let planning = k == 4 && draft.is_none();
+    let context;
+    let prompt = if k == 4 {
+        prompt
+    } else {
+        context = crate::design::context(lib, prompt)?;
+        &context
+    };
     let k = crate::routing::slot(k);
-    let request = if planning { prompt.to_string() } else { crate::design::context(lib, prompt)? };
-    let prompt = request.as_str();
     let provider = &target.provider;
     let model = &target.model;
     if provider == "Google Flow" {
@@ -336,44 +343,49 @@ pub fn execute(
             "Open Google Flow on the web and drag the image back into the editor"
         ))
     }
-    let folder = support().join("Runs").join(stamp().to_string());
+    let folder = support().join("Runs").join(stamp());
     fs::create_dir_all(&folder)?;
-    let mut brief = match k {
-        0 if planning => crate::design::prompt(&tr_format!(
-            "{0}。{1}",
-            "{0}. {1}",
-            if crate::design::preference(lib) == "auto" {
-                tr(
-                    "根据用户玩法和参考画面自主选 2D 或真正的 3D。需要纵深、第一人称、驾驶、飞行或自由镜头时优先 3D。",
-                    "Choose 2D or true 3D from the brief and visual references. Prefer 3D for perspective, driving, flight and first-person navigation.",
-                )
-            } else if crate::design::flat(lib) {
-                tr(
-                    "2D 游戏。角色使用透明背景精灵，全部美术任务用 image 类型，不要生成 model 类型",
-                    "2D game. Use transparent sprites for characters. Use image for all artwork and never request model tasks",
-                )
-            } else {
-                tr("3D 游戏", "3D game")
-            },
-            prompt
-        )),
-        3 => {
-            crate::battle::brief(before.context(tr("缺少战斗脚本", "Missing battle script"))?, prompt, lib)?
+    let mut brief = if let Some(draft) = draft {
+        draft.request(prompt)?
+    } else {
+        match k {
+            0 if planning => crate::design::prompt(&tr_format!(
+                "{0}。{1}",
+                "{0}. {1}",
+                if crate::design::preference(lib) == "auto" {
+                    tr(
+                        "根据用户玩法和参考画面自主选 2D 或真正的 3D。需要纵深、第一人称、驾驶、飞行或自由镜头时优先 3D。",
+                        "Choose 2D or true 3D from the brief and visual references. Prefer 3D for perspective, driving, flight and first-person navigation.",
+                    )
+                } else if crate::design::flat(lib) {
+                    tr(
+                        "2D 游戏。角色使用透明背景精灵，全部美术任务用 image 类型，不要生成 model 类型",
+                        "2D game. Use transparent sprites for characters. Use image for all artwork and never request model tasks",
+                    )
+                } else {
+                    tr("3D 游戏", "3D game")
+                },
+                prompt
+            )),
+            3 => crate::battle::brief(
+                before.context(tr("缺少战斗脚本", "Missing battle script"))?,
+                prompt,
+                lib,
+            )?,
+            0 => format!(
+                "Rewrite the idea as a concrete visual design prompt in {}. Return only the prompt, up to 180 characters. Do not run tools.\n{prompt}",
+                crate::i18n::language()
+            ),
+            1 => format!(
+                "Use the built-in image generation tool to produce ONE new image. Copy the generated image into the current working directory as result.png. Do not edit other files. No code drawing or substitute graphics. Creative brief: {prompt}"
+            ),
+            _ => format!(
+                "{}\nName language: {}. Brief: {}",
+                include_str!("model_prompt.txt"),
+                crate::i18n::language(),
+                prompt
+            ),
         }
-
-        0 => format!(
-            "Rewrite the idea as a concrete visual design prompt in {}. Return only the prompt, up to 180 characters. Do not run tools.\n{prompt}",
-            crate::i18n::language()
-        ),
-        1 => format!(
-            "Use the built-in image generation tool to produce ONE new image. Copy the generated image into the current working directory as result.png. Do not edit other files. No code drawing or substitute graphics. Creative brief: {prompt}"
-        ),
-        _ => format!(
-            "{}\nName language: {}. Brief: {}",
-            include_str!("model_prompt.txt"),
-            crate::i18n::language(),
-            prompt
-        ),
     };
     let mut reference = None;
     if let Some(file) = source {
@@ -551,6 +563,10 @@ pub fn execute(
     }
     fs::write(folder.join("reply.txt"), &answer)?;
     let trace = folder.join("run.log");
+    if let Some(d) = draft {
+        let change = serde_json::from_value(parse_json(&answer)?)?;
+        return Ok(Product::Revision(d.revision(), Box::new(change)));
+    }
     if planning {
         let (header, program) =
             answer.split_once("---NOVA-JS---").map_or((answer.as_str(), None), |(h, c)| (h, Some(c)));

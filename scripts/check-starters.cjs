@@ -23,7 +23,7 @@ function call(root, project, method, args) {
   );
 }
 
-async function replay(browser, root, folder, idea, dimension, wx) {
+async function replay(browser, root, folder, idea, dimension, wx, goal = 3, seconds) {
   const page = await browser.newPage({ viewport: { width: 640, height: 360 }, hasTouch: true });
   const errors = [];
   page.on("pageerror", (err) => errors.push(err.message));
@@ -37,6 +37,12 @@ async function replay(browser, root, folder, idea, dimension, wx) {
   await page.addInitScript(() => {
     window.requestAnimationFrame = (fn) => (window.advance = fn);
     window.words = [];
+    // Observe the visible countdown arc without changing the game state.
+    const arc = CanvasRenderingContext2D.prototype.arc;
+    CanvasRenderingContext2D.prototype.arc = function (x, y, radius, start, end, ...rest) {
+      if (radius === 49 && start < 0) window.remaining = (end - start) / (Math.PI * 2);
+      return arc.call(this, x, y, radius, start, end, ...rest);
+    };
     const draw = CanvasRenderingContext2D.prototype.fillText;
     CanvasRenderingContext2D.prototype.fillText = function (text, ...args) {
       window.words.push(text);
@@ -106,7 +112,13 @@ async function replay(browser, root, folder, idea, dimension, wx) {
       return window.words;
     }, frames);
   const words = await tick(1);
-  assert(words.includes("0 / 3"), JSON.stringify([words, errors]));
+  assert(words.includes("0 / " + goal), JSON.stringify([words, errors]));
+  if (seconds) {
+    const a = await page.evaluate(() => window.remaining);
+    await tick(1);
+    const b = await page.evaluate(() => window.remaining);
+    assert(Math.abs(0.04 / (a - b) - seconds) < 0.01, JSON.stringify({ a, b, seconds }));
+  }
   const [x, y] = [
     [530, 265],
     [425, 114],
@@ -131,12 +143,12 @@ async function replay(browser, root, folder, idea, dimension, wx) {
   if (idea === 0) await touch("lift");
   const after = await tick([15, 16, 16, 42][idea]);
   if (idea !== 0) await touch("lift");
-  assert(after.includes("1 / 3"), JSON.stringify([idea, wx, after, errors]));
+  assert(after.includes("1 / " + goal), JSON.stringify([idea, wx, after, errors]));
   if (process.env.OP_NOVA_QA)
     await page.screenshot({
       path: path.join(
         process.env.OP_NOVA_QA,
-        "game-" + idea + "-" + dimension + "-" + (wx ? "wx" : "h5") + ".png"
+        "game-" + idea + "-" + dimension + "-" + (wx ? "wx" : "h5") + (seconds ? "-" + seconds : "") + ".png"
       ),
     });
   assert.deepEqual(errors, []);
@@ -159,6 +171,29 @@ async function replay(browser, root, folder, idea, dimension, wx) {
           dimension,
         });
         call(root, project, "game", { op: "tune", values: { goal: 3, speed: 8, lives: 9 } });
+        if (idea === 2) {
+          const draft = (action, options) => call(root, project, "game", { op: "draft", action, ...options });
+          const { revision } = draft("start");
+          const d = draft("edit", {
+            revision,
+            values: { goal: 4 },
+            patch: {
+              edits: [
+                { before: "timer = 6,", after: "timer = 8," },
+                { before: "timer = 6;", after: "timer = 8;" },
+                { before: "(tau * timer) / 6", after: "(tau * timer) / 8" },
+              ],
+            },
+          });
+          const sample = draft("export", { revision: d.revision });
+          const original = call(root, project, "package", { target: "web" });
+          assert.equal(sample.edition, "draft");
+          assert.equal(original.edition, "original");
+          await replay(browser, root, sample.folder, idea, dimension, false, 4, 8);
+          await replay(browser, root, original.folder, idea, dimension, false, 3, 6);
+          console.log(dimension, "draft 8 s, original 6 s, both earned first point");
+          // Leave the draft open. Both platform builds below must still use the original.
+        }
         for (const target of ["xiaohongshu", "wxgame"]) {
           const { folder } = call(root, project, "publish", { op: "prepare", target });
           await replay(browser, root, folder, idea, dimension, target === "wxgame");

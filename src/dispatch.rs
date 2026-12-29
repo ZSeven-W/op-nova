@@ -70,6 +70,9 @@ fn save(lib: &Library, project: &str, old: Option<&battle::Rules>, product: Prod
             battle::save(lib, battle::DRAFT, &rules, old)?;
             json!({"battle":rules,"applied":false})
         }
+        Product::Revision(rev, change) => {
+            crate::trial::edit(lib, &rev, Some(*change), None, None, None)?.reply(false)
+        }
         Product::Text(t) => json!({"text":t}),
         Product::Model(name, m) => json!({"file":lib.add_model(&name,&m)?}),
         Product::File(path, name) => json!({"file":lib.import(&path,name.as_deref())?}),
@@ -87,7 +90,14 @@ pub struct Job {
     pub prompt: String,
 }
 impl Job {
-    fn run(&self, lib: &Library, source: Option<&str>, project: &str, dimension: &str) -> Result<Value> {
+    fn run(
+        &self,
+        lib: &Library,
+        source: Option<&str>,
+        project: &str,
+        dimension: &str,
+        draft: Option<&crate::trial::Draft>,
+    ) -> Result<Value> {
         let mut record = Record {
             id: self.trace.clone(),
             kind: self.kind,
@@ -97,7 +107,7 @@ impl Job {
             status: "等待".into(),
             output: None,
         };
-        let result = self.try_next(lib, source, project, dimension, &mut record);
+        let result = self.try_next(lib, source, project, dimension, &mut record, draft);
         if result.is_err() {
             if let Some(last) = record.attempts.last_mut()
                 && matches!(last.status.as_str(), "运行中" | "输出已验证")
@@ -119,6 +129,7 @@ impl Job {
         project: &str,
         dimension: &str,
         record: &mut Record,
+        draft: Option<&crate::trial::Draft>,
     ) -> Result<Value> {
         ensure!(
             !self.prompt.trim().is_empty() && self.prompt.len() <= 24000,
@@ -185,7 +196,7 @@ impl Job {
             record.attempts.push(Attempt { target: t.clone(), status: "运行中".into(), ms: 0 });
             record.write(lib)?;
             let start = Instant::now();
-            let output = tools::execute(lib, t, self.kind, &self.prompt, source, old.as_ref());
+            let output = tools::execute(lib, t, self.kind, &self.prompt, source, old.as_ref(), draft);
             let attempt = record.attempts.last_mut().unwrap();
             attempt.ms = start.elapsed().as_millis() as u64;
             match output {
@@ -272,7 +283,20 @@ pub fn generate(
         route,
         prompt: prompt.into(),
     }
-    .run(lib, source, &design::brief(lib)?, design::dimension(lib))
+    .run(lib, source, &design::brief(lib)?, design::dimension(lib), None)
+}
+
+pub fn revise(lib: &Library, settings: &Settings, revision: &str, instruction: &str) -> Result<Value> {
+    let (_, draft) = crate::trial::current(lib, Some(revision))?;
+    let job = Job {
+        trace: stamp(),
+        kind: 4,
+        name: tr("试改", "Try changes").into(),
+        ids: vec![],
+        route: routing::resolve(settings, 4, false),
+        prompt: instruction.into(),
+    };
+    job.run(lib, None, &design::brief(lib)?, design::dimension(lib), Some(&draft))
 }
 
 // Independent assets may run in parallel. All battle requirements are folded into
@@ -399,7 +423,7 @@ pub fn batch_jobs(
                 design::read_plan(lib, &project).as_ref() == Some(plan),
                 crate::i18n::tr("制作清单已更新", "Task list updated")
             );
-            let value = j.run(lib, None, &project, dimension)?;
+            let value = j.run(lib, None, &project, dimension, None)?;
             if let Some(file) = value["file"].as_str() {
                 crate::project::attach(lib, plan, j.ids[0], file)?;
             }
