@@ -395,6 +395,7 @@
   "Image references unsupported": "ไม่รองรับรูปอ้างอิง",
   "Image-{0}": "รูปภาพ-{0}",
   "Images up to 64 MiB, movies up to 1 GiB": "ภาพสูงสุด 64 มิลลิเมตร ภาพยนตร์สูงสุด 1 GiB",
+  "Import .op, GLB, embedded glTF, PNG, JPEG or WebP": "นำเข้าไฟล์ .op, GLB, glTF ที่ฝังข้อมูลไว้, PNG, JPEG หรือ WebP",
   "Import image, .op, GLB or glTF…": "นําเข้าภาพ .op, GLB หรือ glTF…",
   "Import model or image": "รูปแบบหรือภาพนําเข้า",
   "Import models and images into Spark, then paste the prompt to keep editing.": "นำเข้าโมเดลและรูปภาพใน Spark แล้ววางพรอมต์เพื่อแก้ไขต่อ",

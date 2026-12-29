@@ -23,21 +23,40 @@ pub fn choose(folder: bool) -> Result<Option<PathBuf>> {
             .pick_file()
     })
 }
+
+#[cfg(unix)]
+fn selected_path(out: std::process::Output) -> Option<PathBuf> {
+    use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
+    // Both pickers append one newline. Other trailing whitespace belongs to the path.
+    out.status.success().then(|| {
+        let bytes = out.stdout.strip_suffix(b"\n").unwrap_or(&out.stdout);
+        PathBuf::from(OsStr::from_bytes(bytes))
+    })
+}
+
 #[cfg(target_os = "macos")]
-pub fn choose(folder: bool) -> Result<Option<PathBuf>> {
-    let script = if folder {
-        tr(
-            r#"POSIX path of (choose folder with prompt "新建或选择 OP Nova 项目文件夹")"#,
-            r#"POSIX path of (choose folder with prompt "Create or choose an OP Nova project folder")"#,
-        )
+fn picker_command(folder: bool) -> Command {
+    let (kind, prompt) = if folder {
+        ("folder", tr("新建或选择 OP Nova 项目文件夹", "Create or choose an OP Nova project folder"))
     } else {
-        tr(
-            r#"POSIX path of (choose file with prompt "导入 .op、GLB、内嵌 glTF、PNG、JPEG 或 WebP")"#,
-            r#"POSIX path of (choose file with prompt "Import .op, GLB, embedded glTF, PNG, JPEG or WebP")"#,
+        (
+            "file",
+            tr(
+                "导入 .op、GLB、内嵌 glTF、PNG、JPEG 或 WebP",
+                "Import .op, GLB, embedded glTF, PNG, JPEG or WebP",
+            ),
         )
     };
-    let out = Command::new("osascript").args(["-e", script]).output()?;
-    Ok(out.status.success().then(|| PathBuf::from(String::from_utf8_lossy(&out.stdout).trim())))
+    let script =
+        format!("on run argv\nreturn POSIX path of (choose {kind} with prompt (item 1 of argv))\nend run");
+    let mut cmd = Command::new("osascript");
+    cmd.args(["-e", &script, prompt]);
+    cmd
+}
+
+#[cfg(target_os = "macos")]
+pub fn choose(folder: bool) -> Result<Option<PathBuf>> {
+    Ok(selected_path(picker_command(folder).output()?))
 }
 
 #[cfg(target_os = "linux")]
@@ -58,7 +77,7 @@ pub fn choose(folder: bool) -> Result<Option<PathBuf>> {
             e
         ))
     })?;
-    Ok(out.status.success().then(|| PathBuf::from(String::from_utf8_lossy(&out.stdout).trim_end())))
+    Ok(selected_path(out))
 }
 pub fn choose_place() -> Result<Option<PathBuf>> {
     #[cfg(windows)]
@@ -78,7 +97,7 @@ pub fn choose_place() -> Result<Option<PathBuf>> {
         let out = Command::new("zenity")
             .args(["--file-selection", "--title=Roblox Studio", "--file-filter=Place | *.rbxl *.rbxlx"])
             .output()?;
-        Ok(out.status.success().then(|| PathBuf::from(String::from_utf8_lossy(&out.stdout).trim_end())))
+        Ok(selected_path(out))
     }
 }
 pub fn model_id() -> Result<Option<String>> {
@@ -201,4 +220,44 @@ pub fn zip_contents(root: &Path, target: &Path, wrap: bool) -> Result<()> {
     )?;
     zip.finish()?;
     Ok(())
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_picker_uses_the_catalog_for_prompts() {
+        use crate::i18n::{self, Language};
+
+        let previous = i18n::current();
+        for folder in [true, false] {
+            i18n::test_language(Language::English);
+            let english = super::picker_command(folder);
+            let original = english.get_args().collect::<Vec<_>>();
+            for &language in &Language::OPTIONS[1..] {
+                i18n::test_language(language);
+                let command = super::picker_command(folder);
+                let args = command.get_args().collect::<Vec<_>>();
+                assert_eq!(args.len(), 3);
+                assert_eq!(args[..2], original[..2]);
+                if language != Language::English {
+                    assert_ne!(args[2], original[2], "{language:?}");
+                }
+            }
+        }
+        i18n::test_language(previous);
+    }
+
+    #[test]
+    fn picker_removes_only_the_output_newline() {
+        use std::{os::unix::process::ExitStatusExt, path::Path, process::Output};
+
+        let output = |status| Output {
+            status: ExitStatusExt::from_raw(status),
+            stdout: b"/tmp/lake \n\n".to_vec(),
+            stderr: Vec::new(),
+        };
+        assert_eq!(super::selected_path(output(0)).as_deref(), Some(Path::new("/tmp/lake \n")));
+        assert!(super::selected_path(output(1 << 8)).is_none());
+    }
 }

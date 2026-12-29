@@ -395,6 +395,7 @@
   "Image references unsupported": "Görsel desteklenmiyor",
   "Image-{0}": "Görüntü-{0}",
   "Images up to 64 MiB, movies up to 1 GiB": "64 MB'a kadar görüntü, 1 GB'a kadar film",
+  "Import .op, GLB, embedded glTF, PNG, JPEG or WebP": ".op, GLB, gömülü veriler içeren glTF, PNG, JPEG veya WebP dosyasını içe aktarın",
   "Import image, .op, GLB or glTF…": "İthalat görüntü, .op, GLB veya glTF…",
   "Import model or image": "İthalat Modeli veya Görüntü",
   "Import models and images into Spark, then paste the prompt to keep editing.": "Modelleri ve görselleri Spark’a aktarın, ardından düzenleme için istemi yapıştırın.",

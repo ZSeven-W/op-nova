@@ -395,6 +395,7 @@
   "Image references unsupported": "Geen beeldinvoer",
   "Image-{0}": "Afbeelding-{0}",
   "Images up to 64 MiB, movies up to 1 GiB": "Afbeeldingen tot 64 MB, films tot 1 GB",
+  "Import .op, GLB, embedded glTF, PNG, JPEG or WebP": "Importeer .op, GLB, glTF met ingesloten gegevens, PNG, JPEG of WebP",
   "Import image, .op, GLB or glTF…": "Importeer beeld, .op, GLB of glTF…",
   "Import model or image": "Importiemodel of beeld",
   "Import models and images into Spark, then paste the prompt to keep editing.": "Importeer modellen en afbeeldingen in Spark en plak de prompt om verder te werken.",

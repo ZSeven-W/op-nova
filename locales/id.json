@@ -395,6 +395,7 @@
   "Image references unsupported": "Tidak mendukung gambar",
   "Image-{0}": "Gambar-{0}",
   "Images up to 64 MiB, movies up to 1 GiB": "Gambar hingga 64 MB, film hingga 1 GB",
+  "Import .op, GLB, embedded glTF, PNG, JPEG or WebP": "Impor .op, GLB, glTF dengan data tersemat, PNG, JPEG, atau WebP",
   "Import image, .op, GLB or glTF…": "Impor gambar, .op, GLB atau glTF…",
   "Import model or image": "Impor atau image",
   "Import models and images into Spark, then paste the prompt to keep editing.": "Impor model dan gambar ke Spark, lalu tempel prompt untuk melanjutkan penyuntingan.",

@@ -395,6 +395,7 @@
   "Image references unsupported": "이미지 입력 미지원",
   "Image-{0}": "이미지-{0}",
   "Images up to 64 MiB, movies up to 1 GiB": "이미지 최대 64 MiB, 영화 최대 1 GiB",
+  "Import .op, GLB, embedded glTF, PNG, JPEG or WebP": ".op, GLB, 데이터가 포함된 glTF, PNG, JPEG 또는 WebP 파일 가져오기",
   "Import image, .op, GLB or glTF…": "가져오는 이미지, .op, GLB 또는 glTF…",
   "Import model or image": "수입 모델 또는 이미지",
   "Import models and images into Spark, then paste the prompt to keep editing.": "Spark로 모델과 이미지를 가져온 후 프롬프트를 붙여 넣어 편집을 계속하세요.",

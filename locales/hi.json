@@ -395,6 +395,7 @@
   "Image references unsupported": "चित्र समर्थित नहीं",
   "Image-{0}": "चित्र-{0}",
   "Images up to 64 MiB, movies up to 1 GiB": "64 मिबी तक की छवियों, 1 जीबी तक की फिल्मों",
+  "Import .op, GLB, embedded glTF, PNG, JPEG or WebP": ".op, GLB, एम्बेड किए गए डेटा वाली glTF, PNG, JPEG या WebP फ़ाइल आयात करें",
   "Import image, .op, GLB or glTF…": "आयातित छवि, .op, GLB या glTF…",
   "Import model or image": "आयात मॉडल या छवि",
   "Import models and images into Spark, then paste the prompt to keep editing.": "मॉडल और तस्वीरें Spark में इंपोर्ट करें और संपादन के लिए प्रॉम्प्ट पेस्ट करें।",
