@@ -14,6 +14,29 @@ fn root() -> Result<Library> {
     Library::open(&std::env::temp_dir().join(format!("nova-starter-{}", stamp())), false)
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn desktop_package_name_only_changes_the_export() -> Result<()> {
+    let parent = root()?;
+    let project = starter::create(&parent, 0, "2D")?;
+    let saved = fs::read(project.0.join("plan.json"))?;
+    let build = |name: &str| api::call(&project, "package", &json!({"target":"macos","name":name}));
+    let built = build("Nova Survivor")?;
+    let app = std::path::Path::new(built["path"].as_str().unwrap());
+    let data: crate::star_pack::Project =
+        serde_json::from_slice(&fs::read(app.join("Contents/Resources/project.json"))?)?;
+    assert_eq!(data.title, "Nova Survivor");
+    assert_eq!(app.file_name().unwrap(), "NovaSurvivor.app");
+    let info = fs::read_to_string(app.join("Contents/Info.plist"))?;
+    assert!(info.contains("<key>CFBundleName</key><string>NovaSurvivor</string>"));
+    assert!(info.contains("<key>CFBundleExecutable</key><string>NovaGame</string>"));
+    assert!(build("   ").is_err());
+    assert!(build("line\nbreak").is_err());
+    assert_eq!(fs::read(project.0.join("plan.json"))?, saved);
+    fs::remove_dir_all(parent.0)?;
+    Ok(())
+}
+
 #[test]
 fn bind_valid_project_asset_only() -> Result<()> {
     let parent = root()?;
