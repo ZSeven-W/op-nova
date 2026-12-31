@@ -1,6 +1,6 @@
 use super::*;
 impl Nova {
-    pub(super) fn composer(&self, v: &Entity<Self>, x: f32, y: f32, w: f32) -> Div {
+    pub(super) fn composer(&self, v: &Entity<Self>, x: f32, y: f32, w: f32, win: &Window) -> Div {
         let k = self.mode;
         let hint = if k == 3 {
             tr(
@@ -23,7 +23,7 @@ impl Nova {
         } else {
             raw
         };
-        let input = row().w(w - 36.).h(38.).rounded(8.).child(ico(SPARK, 20., LILAC)).child(txt(
+        let input = row().w(w - 32.).h(32.).rounded(7.).child(ico(SPARK, 17., LILAC)).child(txt(
             value,
             14.,
             if self.prompt.is_empty() {
@@ -35,10 +35,11 @@ impl Nova {
             },
             450,
         ));
-        let mut d = pos(x, y, w, 107.)
+        let mut d = pos(x, y, w, 93.)
+            .id("composer")
             .border_1()
-            .border_color(c(if self.typing { 0xb49cff } else { 0x595976 }))
-            .rounded(17.)
+            .border_color(c(if self.typing { 0xb49cff } else { 0x404459 }))
+            .rounded(13.)
             .bg(Color::rgba_u8(22, 23, 36, 0.93))
             .block_mouse()
             .px(15.)
@@ -56,15 +57,19 @@ impl Nova {
                 s.typing = true;
                 Ok(())
             }));
-        let mut buttons = row().gap(9.);
+        let mut buttons = row().gap(6.);
         if matches!(k, 1 | 2)
             && !self.current.is_empty()
             && (self.spec().is_some() && k == 2 || !self.is_model())
         {
             buttons = buttons.child(action(
-                chip(102., 33., if self.reference { ACTIVE } else { FIELD })
-                    .child(ico(LAYERS, 14., LILAC))
-                    .child(txt(tr("参考当前", "Reference"), 12., INK, 500)),
+                controls::fit(
+                    win,
+                    w * 0.21,
+                    tr("参考当前", "Reference"),
+                    LAYERS,
+                    if self.reference { Tone::Accent } else { Tone::Secondary },
+                ),
                 v,
                 "ref",
                 |s| {
@@ -75,12 +80,7 @@ impl Nova {
         }
         if !self.design.text.is_empty() {
             buttons = buttons.child(action(
-                subtle(row().h(32.).px(7.)).child(ico(BOOK, 15., LILAC)).child(txt(
-                    tr("引用游戏设定", "Game brief"),
-                    12.,
-                    MUTED,
-                    500,
-                )),
+                controls::fit(win, w * 0.235, tr("引用游戏设定", "Game brief"), BOOK, Tone::Quiet),
                 v,
                 "context",
                 |s| {
@@ -91,33 +91,27 @@ impl Nova {
             ));
         }
         let send = action(
-            chip(117., 37., PRIMARY)
-                .child(ico(if self.busy.is_some() { ROTATE } else { SEND }, 16., INK))
-                .child(txt(
-                    if self.busy.is_some() {
-                        tr("处理中", "Working…")
-                    } else if k == 3 {
-                        tr("生成脚本", "Write script")
-                    } else if k == 1 {
-                        tr("生成图片", "Create image")
-                    } else {
-                        tr("生成模型", "Build model")
-                    },
-                    13.,
-                    INK,
-                    650,
-                )),
+            controls::fit(
+                win,
+                w * 0.27,
+                if self.busy.is_some() {
+                    tr("处理中", "Working…")
+                } else if k == 3 {
+                    tr("生成脚本", "Write script")
+                } else if k == 1 {
+                    tr("生成图片", "Create image")
+                } else {
+                    tr("生成模型", "Build model")
+                },
+                if self.busy.is_some() { ROTATE } else { SEND },
+                Tone::Primary,
+            ),
             v,
             "send",
             move |s| s.run(k),
         );
         let enhance = action(
-            chip(69., 33., FIELD).child(ico(SPARK, 14., LILAC)).child(txt(
-                tr("润色", "Refine"),
-                12.,
-                INK,
-                500,
-            )),
+            controls::fit(win, w * 0.165, tr("润色", "Refine"), SPARK, Tone::Quiet),
             v,
             "enhance",
             |s| s.run(0),

@@ -29,30 +29,9 @@ fn lines(s: &str, w: f32, pt: f32, max: usize, color: u32) -> Div {
     }
     d
 }
-fn button(win: &Window, w: f32, label: &str, symbol: &'static str, primary: bool) -> Div {
-    chip(w, 42., if primary { PRIMARY } else { FIELD })
-        .gap(8.)
-        .child(ico(symbol, 16., if primary { INK } else { LILAC }))
-        .child(text_fit(win, label, w - 46., 14., INK, 620))
-}
-pub(super) fn entry(v: &Entity<Nova>, compact: bool, trial: bool) -> Div {
+pub(super) fn entry(v: &Entity<Nova>, compact: bool) -> Div {
     let label = tr("手机试玩", "Phone test");
-    let body = if compact {
-        subtle(row().w(36.).h(34.).justify_center()).child(ico(PHONE, 19., LILAC))
-    } else {
-        let h = if trial { 40. } else { 34. };
-        let wide = label.chars().count() > 14;
-        row()
-            .h(h)
-            .px(11.)
-            .rounded(9.)
-            .gap(6.)
-            .bg(c(0x28253f))
-            .border_1()
-            .border_color(c(0x544877))
-            .child(ico(PHONE, 17., LILAC))
-            .child(txt(label, if wide { 11.5 } else { 13. }, 0xe4dcff, 590).measured())
-    };
+    let body = if compact { controls::tool(PHONE) } else { controls::button(label, PHONE, Tone::Accent) };
     action(body.a11y_label(label), v, "phone-test", Nova::phone_open)
 }
 
@@ -65,32 +44,30 @@ impl Nova {
         let mut root =
             div().size_full().bg(c(0x0b0e19)).child(design_ui::backdrop(w, h, cover)).child(overlay);
         let heading = row()
-            .gap(13.)
+            .gap(10.)
             .child(div().w(self.title_inset))
-            .child(ico(PHONE, 19., LILAC))
-            .child(txt(tr("手机试玩", "Phone test"), 16., 0xd2c2ff, 620).measured())
+            .child(ico(PHONE, 15., LILAC))
+            .child(txt(tr("手机试玩", "Phone test"), 13., 0xd2c2ff, 560).measured())
             .child(div().w(1.).h(18.).bg(c(LINE)))
-            .child(text_fit(win, &short(&s.source.title, 22), 338., 16., INK, 630))
+            .child(text_fit(win, &short(&s.source.title, 22), 296., 14., INK, 600))
             .child(
                 row()
-                    .h(25.)
-                    .px(10.)
-                    .rounded(7.)
+                    .h(20.)
+                    .px(7.)
+                    .rounded(5.)
                     .bg(c(0x243940))
-                    .child(txt(s.source.label(), 12., MINT, 590).measured()),
+                    .child(txt(s.source.label(), 11.5, MINT, 540).measured()),
             );
         let close = if live { tr("结束试玩", "End test") } else { tr("返回", "Back") };
-        let mut actions = row().gap(12.);
+        let mut actions = row().gap(6.);
         if let Some(r) = s.running.as_ref().filter(|r| !r.notes.is_empty()) {
             let saved = r.saved.as_ref().is_some_and(|(n, path)| *n == r.notes.len() && path.is_file());
             let label =
                 if saved { tr("打开记录", "Open report") } else { tr("保存记录", "Save report") };
-            let save = chip(152., 36., FIELD)
-                .child(ico(if saved { OPEN } else { EXPORT }, 15., LILAC))
-                .child(text_fit(win, label, 114., 13., INK, 580));
+            let save = controls::header(label, if saved { OPEN } else { EXPORT }, Tone::Secondary);
             actions = actions.child(action(save, v, "phone-save", Self::phone_save));
         }
-        let nav = pos(0., 0., w, 64.)
+        let nav = pos(0., 0., w, controls::HEADER)
             .px(22.)
             .flex_row()
             .items_center()
@@ -99,17 +76,8 @@ impl Nova {
             .child(heading)
             .child(
                 actions.child(action(
-                    subtle(row().h(38.).gap(9.).px(11.))
-                        .child(ico(if live { CLOSE } else { LEFT }, 16., INK))
-                        .child(txt(close, 13., INK, 600).measured())
-                        .child(
-                            row()
-                                .bg(c(0x2e3148))
-                                .h(21.)
-                                .px(6.)
-                                .rounded(5.)
-                                .child(txt("Esc", 11., SOFT, 560).measured()),
-                        ),
+                    controls::header(close, if live { CLOSE } else { LEFT }, Tone::Quiet)
+                        .child(controls::key("Esc")),
                     v,
                     "phone-close",
                     Self::phone_close,
@@ -122,11 +90,11 @@ impl Nova {
             return root.child(review::screen(v, s, r, player, w, h, win));
         }
         let width = (w * 0.76).clamp(856., 990.);
-        let height = (h * 0.62).clamp(452., 510.);
+        let height = (h * 0.59).clamp(426., 496.);
         let left = (width * 0.46).round();
         let y = (h + 48. - height) * 0.5;
         let card = glass(pos((w - width) * 0.5, y, width, height), 0.99)
-            .rounded(23.)
+            .rounded(18.)
             .child(pos(left, 29., 1., height - 58.).bg(c(0x33364b)));
         let local = s.networks[s.index].ip.is_loopback();
         let visual = if let Some(r) = s.running.as_ref().filter(|r| r.seconds > 0 && !local) {
@@ -214,11 +182,11 @@ fn setup_panel(v: &Entity<Nova>, s: &Sheet, w: f32, h: f32, win: &Window) -> Div
     let mut page = div()
         .w(w)
         .h(h)
-        .child(pos(0., 4., w, 35.).child(text_fit(win, title, w, 25., INK, 700)))
-        .child(pos(0., 56., w, 82.).child(lines(how, w, 15., 4, SOFT)));
+        .child(pos(0., 4., w, 32.).child(text_fit(win, title, w, 23., INK, 660)))
+        .child(pos(0., 46., w, 84.).child(lines(how, w, 14., 4, SOFT)));
     let selected = if local { tr("仅本机", "This computer") } else { tr("局域网", "Local network") };
     let options = s.networks.len();
-    let mut chooser = row().gap(5.);
+    let mut chooser = row().gap(2.);
     if options > 1 && idle {
         for (amount, symbol, id) in [(options - 1, LEFT, "address-prev"), (1, RIGHT, "address-next")] {
             chooser = chooser.child(action(ico_btn(symbol), v, id, move |n| {
@@ -246,8 +214,8 @@ fn setup_panel(v: &Entity<Nova>, s: &Sheet, w: f32, h: f32, win: &Window) -> Div
             Ok(())
         }));
     }
-    let network = pos(0., h * 0.37, w, 70.)
-        .rounded(13.)
+    let network = pos(0., h * 0.37, w, 58.)
+        .rounded(10.)
         .bg(c(0x1b1f31))
         .border_1()
         .border_color(c(0x363b57))
@@ -278,9 +246,9 @@ fn setup_panel(v: &Entity<Nova>, s: &Sheet, w: f32, h: f32, win: &Window) -> Div
     };
     let start =
         if idle { tr("开启试玩", "Start playtest") } else { tr("正在准备…", "Preparing…") };
-    let cta = button(win, w, start, PLAY, true);
-    page.child(pos(0., h * 0.37 + 88., w, h * 0.63 - 134.).child(lines(help, w, 13., 5, MUTED))).child(
-        pos(0., h - 44., w, 44.).child(if idle {
+    let cta = controls::fit(win, w, start, PLAY, Tone::Primary);
+    page.child(pos(0., h * 0.37 + 74., w, h * 0.63 - 114.).child(lines(help, w, 13., 5, MUTED))).child(
+        pos(0., h - controls::MAIN, w, controls::MAIN).flex_row().justify_end().child(if idle {
             action(cta, v, "phone-start", Nova::phone_start)
         } else {
             cta.opacity(0.55)
@@ -325,12 +293,14 @@ fn live_panel(v: &Entity<Nova>, s: &Sheet, r: &Running, w: f32, h: f32, win: &Wi
         } else {
             tr("复制链接", "Copy link")
         };
-        let link = button(win, w * 0.49, copy, COPY, false);
-        let browse = button(win, w * 0.48, tr("在浏览器打开", "Open in browser"), OPEN, false);
+        let link = controls::fit(win, w * 0.48, copy, COPY, Tone::Secondary);
+        let browse =
+            controls::fit(win, w * 0.49, tr("在浏览器打开", "Open in browser"), OPEN, Tone::Secondary);
         page = page.child(
-            pos(0., 48., w, 45.)
+            pos(0., 44., w, 32.)
                 .flex_row()
-                .justify_between()
+                .items_center()
+                .gap(8.)
                 .child(action(link, v, "phone-link", move |n| {
                     if let Some(sheet) = n.phone.as_mut() {
                         match tools::copy(&url) {
@@ -355,7 +325,7 @@ fn live_panel(v: &Entity<Nova>, s: &Sheet, r: &Running, w: f32, h: f32, win: &Wi
                 })),
         );
     }
-    let mut items = row().gap(8.);
+    let mut items = row().gap(5.);
     let clip = r.notes.get(r.selected).and_then(|n| n.clip.as_ref());
     if let Some(c) = clip {
         let (label, icon) = if c.frames.len() > 1 {
@@ -364,9 +334,7 @@ fn live_panel(v: &Entity<Nova>, s: &Sheet, r: &Running, w: f32, h: f32, win: &Wi
             (tr("查看截图", "Screenshot"), PHOTO)
         };
         items = items.child(action(
-            chip(122., 34., ACTIVE)
-                .child(ico(icon, 15., LILAC))
-                .child(text_fit(win, label, 86., 13., INK, 590)),
+            controls::fit(win, 122., label, icon, Tone::Accent),
             v,
             "phone-view",
             Nova::phone_view,
@@ -387,7 +355,7 @@ fn live_panel(v: &Entity<Nova>, s: &Sheet, r: &Running, w: f32, h: f32, win: &Wi
             .child(txt(format!("{}/{}", r.selected + 1, count), 12., SOFT, 500).measured())
             .child(flip(1, "note-next", RIGHT));
     }
-    let y = if active { 111. } else { 57. };
+    let y = if active { 96. } else { 52. };
     page = page.child(pos(0., y, w, 1.).bg(c(0x34384d))).child(
         pos(0., y + 14., w, 36.)
             .flex_row()
@@ -404,20 +372,21 @@ fn live_panel(v: &Entity<Nova>, s: &Sheet, r: &Running, w: f32, h: f32, win: &Wi
             .child(items),
     );
     if let Some(note) = s.current_note() {
-        let area = h - y - 123.;
+        let area = h - y - 106.;
         let mut size = 15.;
         while size > 11.
             && (design_ui::wrap(note, (w - 4.) / (size * 1.025)).len() as f32) * (size + 7.) > area
         {
             size -= 0.5;
         }
-        let cta = button(win, w * 0.57, tr("结束并带入试改", "End and edit draft"), SPARK, true);
+        let cta =
+            controls::fit(win, w * 0.56, tr("结束并带入试改", "End and edit draft"), SPARK, Tone::Primary);
         let label = if s.copied_notes == r.notes.len() {
             tr("已复制到剪贴板", "Copied to clipboard")
         } else {
             tr("复制全部", "Copy all")
         };
-        let save = button(win, w * 0.4, label, COPY, false);
+        let save = controls::fit(win, w * 0.41, label, COPY, Tone::Quiet);
         page.child(pos(1., y + 62., w - 3., area).overflow_hidden().child(lines(
             note,
             w - 4.,
@@ -426,9 +395,11 @@ fn live_panel(v: &Entity<Nova>, s: &Sheet, r: &Running, w: f32, h: f32, win: &Wi
             SOFT,
         )))
         .child(
-            pos(0., h - 44., w, 44.)
+            pos(0., h - controls::MAIN, w, controls::MAIN)
                 .flex_row()
-                .justify_between()
+                .items_center()
+                .gap(8.)
+                .justify_end()
                 .child(action(save, v, "copy-notes", |n| {
                     if let Some(sheet) = n.phone.as_mut()
                         && let Some(r) = &sheet.running

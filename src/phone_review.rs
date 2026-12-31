@@ -28,14 +28,18 @@ fn control(
     active: bool,
     change: impl Fn(&mut Viewer) + 'static,
 ) -> Div {
-    let body = row()
-        .w(39.)
-        .h(35.)
-        .justify_center()
-        .rounded(10.)
-        .bg(c(FIELD))
-        .child(ico(icon, 17., INK))
-        .a11y_label(label);
+    let body = if id == "clip-toggle" {
+        row()
+            .size(30.)
+            .justify_center()
+            .rounded_full()
+            .bg(c(0x302956))
+            .hover(|s| s.bg(c(0x443776)))
+            .child(ico(icon, 16., 0xe6ddff))
+    } else {
+        controls::tool(icon)
+    }
+    .a11y_label(label);
     if !active {
         return body.opacity(0.36);
     }
@@ -110,7 +114,7 @@ fn transport(v: &Entity<Nova>, p: &Viewer, w: f32) -> Div {
     let t = p.clip.frames[i].ms;
     let label = if p.playing() { tr("暂停", "Pause") } else { tr("播放", "Play") };
     let controls = row()
-        .gap(7.)
+        .gap(5.)
         .child(control(v, "clip-prev", tr("上一帧", "Previous frame"), PREV, i > 0, |p| {
             p.select(p.index.saturating_sub(1))
         }))
@@ -130,9 +134,12 @@ fn transport(v: &Entity<Nova>, p: &Viewer, w: f32) -> Div {
             i + 1 < p.clip.frames.len(),
             |p| p.select(p.index + 1),
         ))
+        .child(controls::divider())
         .child(action(
-            chip(62., 35., if p.slow { ACTIVE } else { FIELD })
-                .child(txt(if p.slow { "0.5×" } else { "1×" }, 13., INK, 620).measured()),
+            subtle(row().w(46.).h(controls::ICON).justify_center()).child(
+                txt(if p.slow { "0.5×" } else { "1×" }, 12.5, if p.slow { LILAC } else { SOFT }, 580)
+                    .measured(),
+            ),
             v,
             "clip-speed",
             |n| {
@@ -145,9 +152,9 @@ fn transport(v: &Entity<Nova>, p: &Viewer, w: f32) -> Div {
     row().w(w).justify_between().child(controls).child(
         txt(
             format!("{:.2}  /  {:.2} s", t as f32 / 1000., p.clip.duration() as f32 / 1000.),
-            14.,
+            13.,
             SOFT,
-            570,
+            540,
         )
         .measured(),
     )
@@ -161,25 +168,25 @@ pub(super) fn screen(
     h: f32,
     win: &Window,
 ) -> Div {
-    let gap = 24.;
-    let width = (w - 64.).min(1540.);
+    let gap = 18.;
+    let width = (w - 48.).min(1540.);
     let x = (w - width) * 0.5;
-    let y = 92.;
-    let height = h - y - 26.;
-    let rail = (width * 0.33).clamp(322., 432.);
+    let y = controls::HEADER + 18.;
+    let height = h - y - 20.;
+    let rail = (width * 0.30).clamp(322., 418.);
     let stage = width - gap - rail;
     let clip = &p.clip;
     let still = clip.frames.len() == 1;
     let title = if still { tr("查看截图", "Screenshot") } else { tr("回放", "Replay") };
-    let mut body = pos(x, y, width, height);
+    let body = pos(x, y, width, height);
     let mut canvas = glass(pos(0., 0., stage, height), 0.97);
     let room = stage - 40.;
-    let sh = height - if still { 85. } else { 206. };
+    let sh = height - if still { 74. } else { 179. };
     let ratio = if clip.portrait { 9. / 16. } else { 16. / 9. };
     let pw = room.min(sh * ratio);
     let ph = pw / ratio;
     let sx = (stage - pw) / 2.;
-    let sy = 64. + (sh - ph) / 2.;
+    let sy = 54. + (sh - ph) / 2.;
     let frame = &clip.frames[p.index];
     let status = if still {
         format!("{} × {}", frame.size.0, frame.size.1)
@@ -199,8 +206,8 @@ pub(super) fn screen(
         )))
         .child(txt(status, 13., MUTED, 530).measured());
     canvas = canvas
-        .child(pos(20., 15., room, 32.).child(top))
-        .child(pos(20., 63., room, sh).rounded(12.).bg(c(0x080b16)))
+        .child(pos(20., 11., room, 32.).flex_row().items_center().child(top))
+        .child(pos(20., 54., room, sh).rounded(12.).bg(c(0x080b16)))
         .child(pos(sx, sy, pw, ph).rounded(9.).overflow_hidden().child(photo(frame, clip.portrait, true)));
     if let Some(mark) = clip.mark.filter(|m| m.frame == p.index) {
         let x = sx + pw * mark.x as f32 / 1000.;
@@ -220,47 +227,57 @@ pub(super) fn screen(
     }
     if !still {
         canvas = canvas
-            .child(pos(20., height - 123., room, 55.).child(track(v, p, room)))
-            .child(pos(20., height - 52., room, 38.).child(transport(v, p, room)));
+            .child(pos(20., height - 111., room, 55.).child(track(v, p, room)))
+            .child(pos(20., height - 44., room, 30.).child(transport(v, p, room)));
     }
     let rw = rail - 42.;
-    let mut details = glass(pos(stage + gap, 0., rail, height), 0.97)
-        .child(
-            pos(21., 19., rw, 32.)
-                .flex_row()
-                .items_center()
-                .justify_between()
-                .child(text_fit(win, tr("试玩反馈", "Feedback"), rw - 76., 16., INK, 650))
-                .child(txt(format!("{} / {}", r.selected + 1, r.notes.len()), 13., MUTED, 520).measured()),
-        )
-        .child(pos(21., 64., rw, 1.).bg(c(LINE)))
-        .child(pos(21., 83., rw, 214.).child(lines(&r.notes[r.selected].text, rw, 15., 11, INK)));
+    let mut feedback = v_flex().w(rw).gap(14.).child(lines(&r.notes[r.selected].text, rw, 15., 11, INK));
     if let Some(mark) = clip.mark {
         let at = clip.frames[mark.frame].ms;
         let label = tr("标记位置", "Marked position");
-        let mut location = format!("{:.1}%  ×  {:.1}%", mark.x as f32 / 10., mark.y as f32 / 10.);
-        if !still {
-            location.push_str(&format!("  ·  {:.2} s", at as f32 / 1000.));
-        }
-        let mark_button =
-            row().w(rw).h(61.).px(15.).rounded(12.).bg(c(0x282338)).child(ico(PIN, 18., 0xff88aa)).child(
-                v_flex()
-                    .gap(4.)
-                    .child(text_fit(win, label, rw - 57., 13., 0xffaec0, 600))
-                    .child(txt(location, 12., SOFT, 520).measured()),
-            );
-        details = details.child(pos(21., height - 240., rw, 62.).child(action(
-            mark_button,
-            v,
-            "clip-mark",
-            move |n| {
-                if let Some(p) = n.phone_player_mut() {
-                    p.select(mark.frame)
-                }
-                Ok(())
-            },
-        )));
+        let location = format!("{:.1}%  ×  {:.1}%", mark.x as f32 / 10., mark.y as f32 / 10.);
+        let marker = row()
+            .h(30.)
+            .px(8.)
+            .gap(5.)
+            .rounded(7.)
+            .bg(c(0x302033))
+            .hover(|h| h.bg(c(0x43273f)))
+            .child(ico(PIN, 14., 0xff88aa))
+            .child(text_fit(win, label, rw - if still { 152. } else { 202. }, 12., 0xffb0c4, 560))
+            .when(!still, |d| {
+                d.child(txt(format!("{:.2} s", at as f32 / 1000.), 12., 0xffccda, 580).measured())
+            });
+        feedback = feedback.child(
+            row()
+                .gap(10.)
+                .child(action(marker, v, "clip-mark", move |n| {
+                    if let Some(p) = n.phone_player_mut() {
+                        p.select(mark.frame)
+                    }
+                    Ok(())
+                }))
+                .child(txt(location, 12., MUTED, 500).measured()),
+        );
     }
+    let details = glass(pos(stage + gap, 0., rail, height), 0.97)
+        .child(
+            pos(21., 11., rw, 32.)
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .child(row().child(ico(MESSAGE, 16., LILAC)).child(text_fit(
+                    win,
+                    tr("试玩反馈", "Feedback"),
+                    rw - 94.,
+                    15.,
+                    INK,
+                    620,
+                )))
+                .child(txt(format!("{} / {}", r.selected + 1, r.notes.len()), 13., MUTED, 520).measured()),
+        )
+        .child(pos(21., 54., rw, 1.).bg(c(0x2a2e40)))
+        .child(pos(21., 74., rw, height - 248.).child(feedback));
     let message = if s.error.is_empty() {
         tr(
             "只带入文字和标记位置。画面不会发给 AI。",
@@ -269,16 +286,13 @@ pub(super) fn screen(
     } else {
         &s.error
     };
-    let cta = button(win, rw, tr("结束并带入试改", "End and edit draft"), SPARK, true);
-    details = details
-        .child(pos(21., height - 144., rw, 70.).child(lines(
-            message,
-            rw,
-            13.,
-            4,
-            if s.error.is_empty() { MUTED } else { 0xff93ac },
-        )))
-        .child(pos(21., height - 63., rw, 43.).child(action(cta, v, "clip-use", Nova::phone_feedback)));
-    body = body.child(canvas).child(details);
-    body
+    let cta = controls::fit(win, rw, tr("结束并带入试改", "End and edit draft"), SPARK, Tone::Primary);
+    let footer = v_flex()
+        .w(rw)
+        .items_end()
+        .gap(16.)
+        .child(line(rw))
+        .child(lines(message, rw, 13., 4, if s.error.is_empty() { MUTED } else { 0xff93ac }))
+        .child(action(cta, v, "clip-use", Nova::phone_feedback));
+    body.child(canvas).child(details.child(footer.absolute().bottom(20.).left(21.)))
 }

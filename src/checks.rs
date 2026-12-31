@@ -80,6 +80,23 @@ fn interactive_workspace() -> Result<()> {
     fs::write(lib.0.join(crate::battle::LIVE), include_bytes!("../examples/orbital-defense/battle.json"))?;
     click(&mut host, ("mode", 3).into())?;
     assert!(host.read_entity(&view, |s| s.mode == 3 && s.lab.script.title == "轨道防线"));
+    // A status notice must leave the skill text and prompt accessible.
+    host.update_entity(&view, |s, cx| {
+        s.note("Battle UI test");
+        cx.notify();
+    });
+    let _ = host.render_offscreen_rgba8()?;
+    let bounds = |id: ElementId| host.window().element_bounds(&id).unwrap();
+    let notice = bounds("workspace-status".into());
+    let skill = bounds(("attack", 1usize).into());
+    let composer = bounds("composer".into());
+    assert!(skill.origin.y + skill.size.y < notice.origin.y);
+    assert!(notice.origin.y + notice.size.y < composer.origin.y);
+    host.update_entity(&view, |s, cx| {
+        s.status.clear();
+        cx.notify();
+    });
+    snap(&mut host, "battle")?;
     click(&mut host, "package".into())?;
     snap(&mut host, "package")?;
     assert!(host.read_entity(&view, |s| s.menu == Some(Menu::Package)));
@@ -831,6 +848,20 @@ fn all_language_surfaces() -> Result<()> {
         let create = area("split");
         let brief = area("brief");
         let example = area("example");
+        for id in ["routing", "workspace", "open-demo", "run-game", "example", "split", "paste-visual"] {
+            let r = area(id);
+            assert!((28.0..=32.0).contains(&r.size.y), "{language:?} {id} {r:?}");
+        }
+        for pair in
+            ["project", "language", "routing", "developer", "open-demo", "workspace", "run-game"].windows(2)
+        {
+            let a = area(pair[0]);
+            assert!(a.origin.x + a.size.x + 3. <= area(pair[1]).origin.x, "{language:?} {pair:?}");
+        }
+        assert!(area("paste-visual").origin.x + area("paste-visual").size.x + 8. <= create.origin.x);
+        if language == Language::Chinese {
+            assert!(create.size.x <= 150. && example.size.x <= 106.);
+        }
         assert!(tabs.origin.x > card.origin.x + card.size.x * 0.37, "{language:?} {tabs:?}");
         assert!(
             (tabs.origin.x + tabs.size.x - create.origin.x - create.size.x).abs() <= 1.,
@@ -847,6 +878,8 @@ fn all_language_surfaces() -> Result<()> {
             cx.notify()
         });
         snap(&mut host, &format!("{}-publish", language.code()))?;
+        let build = host.window().element_bounds(&"channel-build".into()).unwrap();
+        assert!(build.size.y <= 32. && build.origin.x + build.size.x <= 1100.);
     }
     Ok(())
 }

@@ -4,24 +4,10 @@ use super::*;
 use crate::setup::{self, Guide};
 
 pub(in crate::ui) fn setup_button(v: &Entity<Nova>) -> Div {
-    action(
-        row()
-            .h(35.)
-            .px(13.)
-            .rounded(10.)
-            .bg(c(0x27223f))
-            .border_1()
-            .border_color(c(0x494164))
-            .hover(|s| s.bg(c(0x332957)))
-            .child(ico(SPARK, 16., LILAC))
-            .child(txt(tr("配置 AI", "Set up AI"), 13., 0xe3dbff, 600).measured()),
-        v,
-        "routing",
-        |s| {
-            s.setup_home();
-            Ok(())
-        },
-    )
+    action(controls::header(tr("配置 AI", "Set up AI"), SPARK, Tone::Accent), v, "routing", |s| {
+        s.setup_home();
+        Ok(())
+    })
 }
 
 fn label(s: impl Into<String>, size: f32, ink: u32, weight: u16) -> TextElement {
@@ -33,7 +19,7 @@ fn progress(review: bool) -> Div {
             .gap(9.)
             .child(
                 row()
-                    .size(25.)
+                    .size(22.)
                     .rounded_full()
                     .justify_center()
                     .bg(c(if active { PRIMARY } else { 0x303244 }))
@@ -45,35 +31,22 @@ fn progress(review: bool) -> Div {
         .h(30.)
         .gap(15.)
         .child(item(1, !review, tr("检查工具", "Check tools")))
-        .child(line(44.))
+        .child(line(32.))
         .child(item(2, review, tr("确认分工", "Review assignments")))
 }
 
 fn plain_button(caption: &str) -> Div {
-    subtle(row().px(11.).h(33.).justify_center()).child(label(caption, 13., LILAC, 590))
+    controls::button(caption, "", Tone::Quiet)
 }
 
 fn primary_button(caption: &str) -> Div {
-    row()
-        .gap(8.)
-        .px(21.)
-        .min_w(126.)
-        .h(39.)
-        .justify_center()
-        .rounded(10.)
-        .bg(c(PRIMARY))
-        .hover(|s| s.bg(c(0x8763fa)))
-        .child(label(caption, 14., INK, 640))
+    controls::button(caption, "", Tone::Primary)
 }
 
 fn rescan(v: &Entity<Nova>, scanning: bool, primary: bool) -> Div {
     let caption =
         if scanning { tr("正在检测…", "Scanning…") } else { tr("重新检测", "Rescan") };
-    let d = if primary {
-        primary_button(caption)
-    } else {
-        subtle(row().h(34.).px(10.)).child(ico(ROTATE, 15., LILAC)).child(label(caption, 13., LILAC, 550))
-    };
+    let d = if primary { primary_button(caption) } else { controls::button(caption, ROTATE, Tone::Quiet) };
     if scanning {
         d.opacity(0.7)
     } else {
@@ -103,13 +76,13 @@ impl Nova {
             .gap(14.)
             .child(progress(guide.review))
             .child(div().h(1.))
-            .child(label(intro, 24., INK, 680));
+            .child(label(intro, 21., INK, 650));
         page = if guide.review {
             page.child(self.assignments_step(v, guide, w))
         } else {
             page.child(self.tools_step(v, guide, w))
         };
-        let action_bar = row().w(w).h(42.).justify_between();
+        let action_bar = row().w(w).h(34.).justify_between();
         let ready = guide.ready(&self.panel.routes);
         let footer = if guide.review {
             let back = action(plain_button(tr("上一步", "Previous step")), v, "setup-back", |s| {
@@ -223,17 +196,17 @@ impl Nova {
                 .gap(13.)
                 .child(
                     row()
-                        .size(37.)
-                        .rounded(10.)
+                        .size(31.)
+                        .rounded(8.)
                         .bg(Color { a: 0.11, ..c(tint) })
                         .justify_center()
-                        .child(ico(symbol, 19., tint)),
+                        .child(ico(symbol, 16., tint)),
                 )
                 .child(
                     v_flex()
                         .w(w - 430.)
                         .gap(3.)
-                        .child(label(&name, 15., INK, 610))
+                        .child(label(&name, 14., INK, 580))
                         .child(label(detail, 12., MUTED, 460)),
                 );
             let mut right = row().gap(10.).child(tag(status, ink));
@@ -280,7 +253,7 @@ impl Nova {
                     ));
                 }
             }
-            list = list.child(slim(w, 61.).child(info).child(right));
+            list = list.child(slim(w, 54.).child(info).child(right));
         }
         if count > size {
             list = list.child(self.pages(v, w, count, size));
@@ -335,7 +308,7 @@ impl Nova {
                 INK,
                 550,
             ));
-            let mut field = slim(w, 49.)
+            let mut field = slim(w, 44.)
                 .child(label_group)
                 .child(div().w(w * 0.68 - 160.).child(label(hint, 13., ink, 500)));
             field = field.child(

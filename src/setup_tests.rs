@@ -181,6 +181,8 @@ exit 1
             let sheet = area("setup-view".into());
             let button = area(if review { "setup-done" } else { "setup-next" }.into());
             assert!(sheet.contains(button.origin));
+            assert!((28.0..=32.0).contains(&button.size.y));
+            assert!(button.origin.x + button.size.x <= sheet.origin.x + sheet.size.x + 1.);
             assert!(
                 sheet.origin.y + sheet.size.y + 1. >= button.origin.y + button.size.y,
                 "{lang:?} {button:?}"

@@ -345,6 +345,11 @@ fn interactive_workspace_script_draft() -> Result<()> {
             })
         };
         snap(&mut host, "design")?;
+        let list = host.window().element_bounds(&"task-list".into()).unwrap();
+        let last = if dim == "3D" { 4usize } else { 2usize };
+        let row = host.window().element_bounds(&("task", last).into()).unwrap();
+        assert!(row.origin.y + row.size.y + 18. <= list.origin.y + list.size.y);
+        assert!(host.window().element_bounds(&"task-next".into()).is_none());
         click(&mut host, "open-trial".into())?;
         snap(&mut host, "start")?;
         click(&mut host, "draft-goal:dec".into())?;
@@ -469,7 +474,8 @@ fn interactive_workspace_trial_locales() -> Result<()> {
         };
         for (one, two) in [
             ("version:base", "version:draft"),
-            ("version:draft", "draft-play"),
+            ("version:draft", "phone-test"),
+            ("phone-test", "draft-play"),
             ("trial-discard", "trial-accept"),
             ("revise:values", "revise:media"),
             ("revise:media", "revise:ai"),
@@ -480,6 +486,23 @@ fn interactive_workspace_trial_locales() -> Result<()> {
             end("revise:ai") <= 1060. && end("trial-accept") <= 1080.,
             "{language:?} tabs or header clipped"
         );
+        for id in ["trial-discard", "trial-accept", "draft-play", "phone-test", "draft-request"] {
+            let r = bounds(id);
+            assert!((28.0..=32.0).contains(&r.size.y), "{language:?} {id} {r:?}");
+        }
+        // The play label, keycap and padding all need space in the same row.
+        let play_label = jian_ui::prelude::text(crate::i18n::tr("试玩草稿", "Play draft"))
+            .size(12.5)
+            .weight(580)
+            .measured()
+            .natural_width(host.window());
+        assert!(bounds("draft-play").size.x >= play_label + 42., "{language:?} draft play clipped");
+        let apply = bounds("trial-accept");
+        assert!(apply.origin.y + apply.size.y <= 44.);
+        if language.code() == "zh-CN" {
+            assert!(apply.size.x <= 88., "{apply:?}");
+            assert!(bounds("draft-play").size.x <= 134.);
+        }
         let prompt = bounds("draft-prompt");
         let ask = bounds("draft-request");
         assert!(prompt.origin.y + prompt.size.y < ask.origin.y && ask.origin.y + ask.size.y <= 680.);
@@ -496,5 +519,64 @@ fn interactive_workspace_trial_locales() -> Result<()> {
     }
     i18n::test_language(old);
     assert_eq!(trial::state(&project)?, saved);
+    Ok(())
+}
+
+#[test]
+fn interactive_workspace_compact_controls_at_scale() -> Result<()> {
+    use jian_ui::WgpuWindowHost;
+    let temp = Temp::new()?;
+    let project = starter::create(&temp.0, 2, "3D")?;
+    let mut nova = Nova::new(project)?;
+    nova.title_inset = 78.;
+    let original = nova.design.plan.clone();
+    let plan = nova.design.plan.as_mut().unwrap();
+    plan.pitch = "长项目说明，换行之后仍要给任务清单和分页按钮留出空间。".repeat(3);
+    plan.tasks.resize(11, plan.tasks[0].clone());
+    let mut host = WgpuWindowHost::new_offscreen(2200, 1408, 2.)?;
+    let v = host.new_entity(|_| nova);
+    host.mount_root_view(&v);
+    for page in 0..3 {
+        host.render_offscreen_rgba8()?;
+        let list = host.window().element_bounds(&"task-list".into()).unwrap();
+        let last = host.window().element_bounds(&("task", (page * 5 + 4).min(10usize)).into()).unwrap();
+        assert!(last.origin.y + last.size.y + 16. <= list.origin.y + list.size.y);
+        if page < 2 {
+            let next = host.window().element_bounds(&"task-next".into()).unwrap();
+            assert!(host.click(next.origin + next.size * 0.5));
+        }
+    }
+    // A taller window fits six rows and only two pages. The last task must still be reachable.
+    host.resize(1440, 900, 1.)?;
+    host.render_offscreen_rgba8()?;
+    assert!(host.window().element_bounds(&("task", 10usize).into()).is_some());
+    let prev = host.window().element_bounds(&"task-prev".into()).unwrap();
+    assert!(host.click(prev.origin + prev.size * 0.5));
+    host.render_offscreen_rgba8()?;
+    assert!(host.window().element_bounds(&("task", 0usize).into()).is_some());
+    host.update_entity(&v, |s, cx| -> Result<()> {
+        s.design.plan = original;
+        s.open_trial()?;
+        s.trial_edit(Some(&json!({"goal":4})), None)?;
+        cx.notify();
+        Ok(())
+    })?;
+    host.resize(2200, 1408, 2.)?;
+    let (_, pixels) = host.render_offscreen_rgba8()?;
+    if let Ok(dir) = std::env::var("OP_NOVA_QA") {
+        fs::create_dir_all(&dir)?;
+        image::save_buffer(
+            format!("{dir}/trial-retina.png"),
+            &pixels,
+            2200,
+            1408,
+            image::ColorType::Rgba8,
+        )?;
+    }
+    let apply = host.window().element_bounds(&"trial-accept".into()).unwrap();
+    assert!(apply.size.y >= 30. && apply.origin.y + apply.size.y <= 44.);
+    // The thin strip above the painted button is part of the hit target.
+    assert!(host.click(jian_ui::Point2D::new(apply.origin.x + apply.size.x / 2., apply.origin.y + 1.)));
+    assert!(host.read_entity(&v, |s| s.trial.is_none() && !s.draft_pending));
     Ok(())
 }

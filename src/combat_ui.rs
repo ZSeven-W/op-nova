@@ -37,14 +37,14 @@ fn stat(
     f: impl Fn(&mut Nova, i32) -> Result<()> + Copy + 'static,
 ) -> Div {
     let button = |direction| {
-        subtle(row().size(30.).justify_center()).child(ico(
+        subtle(row().size(28.).justify_center()).child(ico(
             if direction < 0 { "M5 12h14" } else { PLUS },
             14.,
             INK,
         ))
     };
     row().w(w).h(32.).justify_between().child(txt(label, 13., MUTED, 500)).child(
-        chip(118., 31., FIELD)
+        chip(108., 28., FIELD)
             .justify_between()
             .child(action(button(-1), v, format!("{id}-"), move |s| f(s, -1)))
             .child(txt(value.to_string(), 13., INK, 550))
@@ -162,7 +162,7 @@ impl Nova {
         let mut tabs = row().gap(5.);
         for i in 0..r.waves.len() {
             tabs = tabs.child(action(
-                chip((inner - 20.) / 5., 30., if i == wave { ACTIVE } else { FIELD }).child(txt(
+                chip((inner - 20.) / 5., 28., if i == wave { ACTIVE } else { FIELD }).child(txt(
                     format!("{:02}", i + 1),
                     12.,
                     INK,
@@ -232,13 +232,8 @@ impl Nova {
             "background",
             Menu::Background,
         )))
-        .child(pos(16., h - 57., inner, 38.).child(action(
-            chip(inner, 38., FIELD).child(ico(CLI, 15., LILAC)).child(txt(
-                tr("编辑脚本源码", "Edit script JSON"),
-                13.,
-                INK,
-                500,
-            )),
+        .child(pos(16., h - 45., inner, 30.).flex_row().justify_center().child(action(
+            controls::button(tr("编辑脚本源码", "Edit script JSON"), CLI, Tone::Quiet).max_w(inner),
             v,
             "script",
             |s| {
@@ -259,7 +254,7 @@ impl Nova {
         let mut tabs = row().gap(5.);
         for (j, t) in b.script.skills.iter().enumerate() {
             tabs = tabs.child(action(
-                chip((inner - 10.) / 3., 32., if i == j { ACTIVE } else { FIELD })
+                chip((inner - 10.) / 3., 28., if i == j { ACTIVE } else { FIELD })
                     .child(txt(&t.name, 12., INK, 550)),
                 v,
                 ("skill", j),
@@ -334,76 +329,70 @@ impl Nova {
                 450,
             ))
             .when(self.design.plan.is_some(), |d| {
-                d.child(pos(16., h - 151., inner, 38.).child(action(
-                    chip(inner, 37., ACTIVE).child(ico(PHOTO, 16., LILAC)).child(txt(
-                        tr("生成美术", "Generate art"),
-                        13.,
-                        INK,
-                        610,
-                    )),
+                d.child(pos(16., h - 122., inner, 30.).flex_row().justify_center().child(action(
+                    controls::button(tr("生成美术", "Generate art"), PHOTO, Tone::Accent).max_w(inner),
                     v,
                     "art-battle",
                     Nova::show_art,
                 )))
             })
-            .child(pos(16., h - 106., inner, 40.).child(action(
-                chip(inner, 37., FIELD).child(txt(
-                    tr("通关测试与画面验收", "Test and review"),
-                    13.,
-                    INK,
-                    550,
+            .child(
+                pos(16., h - 84., inner, 30.).flex_row().justify_center().child(action(
+                    controls::button(tr("通关测试与画面验收", "Test and review"), PLAY, Tone::Secondary)
+                        .max_w(inner),
+                    v,
+                    "solve",
+                    |s| {
+                        anyhow::ensure!(
+                            s.busy.is_none(),
+                            tr("已有任务正在运行", "A task is already running")
+                        );
+                        let exe = std::env::current_exe()?;
+                        let root = s.lib.0.clone();
+                        let (tx, rx) = std::sync::mpsc::channel();
+                        s.busy = Some((rx, std::time::Instant::now()));
+                        std::thread::spawn(crate::i18n::inherit(move || {
+                            let run = || -> Result<serde_json::Value> {
+                                let output =
+                                    Command::new(exe).arg("--project").arg(root).arg("review").output()?;
+                                anyhow::ensure!(
+                                    output.status.success(),
+                                    "{}",
+                                    String::from_utf8_lossy(&output.stderr)
+                                );
+                                Ok(serde_json::from_slice(&output.stdout)?)
+                            };
+                            let _ = tx.send(run());
+                        }));
+                        Ok(())
+                    },
                 )),
-                v,
-                "solve",
-                |s| {
-                    anyhow::ensure!(s.busy.is_none(), tr("已有任务正在运行", "A task is already running"));
-                    let exe = std::env::current_exe()?;
-                    let root = s.lib.0.clone();
-                    let (tx, rx) = std::sync::mpsc::channel();
-                    s.busy = Some((rx, std::time::Instant::now()));
-                    std::thread::spawn(crate::i18n::inherit(move || {
-                        let run = || -> Result<serde_json::Value> {
-                            let output =
-                                Command::new(exe).arg("--project").arg(root).arg("review").output()?;
-                            anyhow::ensure!(
-                                output.status.success(),
-                                "{}",
-                                String::from_utf8_lossy(&output.stderr)
-                            );
-                            Ok(serde_json::from_slice(&output.stdout)?)
-                        };
-                        let _ = tx.send(run());
-                    }));
-                    Ok(())
-                },
-            )))
-            .child(pos(16., h - 59., inner, 41.).child(action(
-                chip(inner, 41., PRIMARY).child(ico("M4 12l5 5L20 6", 16., INK)).child(txt(
-                    tr("应用脚本", "Apply script"),
-                    14.,
-                    INK,
-                    600,
+            )
+            .child(
+                pos(16., h - 46., inner, 30.).flex_row().justify_center().child(action(
+                    controls::button(tr("应用脚本", "Apply script"), "M4 12l5 5L20 6", Tone::Primary)
+                        .max_w(inner),
+                    v,
+                    "apply",
+                    |s| {
+                        battle::save(&s.lib, LIVE, &s.lab.script, Some(&s.lab.script))?;
+                        s.lab.applied = true;
+                        s.note(tr(
+                            "已应用 · 打包应用将包含此关卡",
+                            "Script applied. Your build will include this battle.",
+                        ));
+                        Ok(())
+                    },
                 )),
-                v,
-                "apply",
-                |s| {
-                    battle::save(&s.lib, LIVE, &s.lab.script, Some(&s.lab.script))?;
-                    s.lab.applied = true;
-                    s.note(tr(
-                        "已应用 · 打包应用将包含此关卡",
-                        "Script applied. Your build will include this battle.",
-                    ));
-                    Ok(())
-                },
-            )))
+            )
     }
-    pub(super) fn combat_screen(&self, v: &Entity<Self>, w: f32, h: f32) -> Div {
+    pub(super) fn combat_screen(&self, v: &Entity<Self>, w: f32, h: f32, win: &Window) -> Div {
         if !self.lab.authored {
             let width = (w - 80.).min(680.);
             return div()
                 .size_full()
                 .bg(c(BG))
-                .child(self.bar(v, w))
+                .child(self.bar(v, w, win))
                 .child(
                     glass(pos((w - width) * 0.5, (h - 236.) * 0.43, width, 236.), 0.96)
                         .flex_col()
@@ -422,12 +411,7 @@ impl Nova {
                             500,
                         ))
                         .child(action(
-                            chip(158., 39., PRIMARY).child(txt(
-                                tr("新建回合对战", "Create battle"),
-                                14.,
-                                INK,
-                                630,
-                            )),
+                            controls::button(tr("新建回合对战", "Create battle"), PLUS, Tone::Primary),
                             v,
                             "new-battle",
                             |s| {
@@ -444,7 +428,7 @@ impl Nova {
                             },
                         )),
                 )
-                .child(self.composer(v, (w - width) * 0.5, h - 139., width));
+                .child(self.composer(v, (w - width) * 0.5, h - 125., width, win));
         }
         let focus = self.immersive;
         let b = &self.lab;
@@ -635,7 +619,7 @@ impl Nova {
             .child(
                 row()
                     .child(action(
-                        chip(if width < 610. { 50. } else { 90. }, 34., ACTIVE).child(txt(
+                        chip(if width < 610. { 50. } else { 81. }, 28., ACTIVE).child(txt(
                             if self.replay.is_some() {
                                 tr("接管", "Play")
                             } else if width < 610. {
@@ -657,7 +641,7 @@ impl Nova {
                         Ok(())
                     }))
                     .child(action(
-                        chip(if focus { 110. } else { 78. }, 34., FIELD)
+                        chip(if focus { 102. } else { 70. }, 28., FIELD)
                             .child(ico(if focus { RESTORE } else { FOCUS }, 16., INK))
                             .child(txt(button, 13., INK, 550)),
                         v,
@@ -766,7 +750,7 @@ impl Nova {
                         500,
                     ))
                     .child(action(
-                        chip(144., 44., PRIMARY).child(txt(tr("再战一局", "Play again"), 15., INK, 600)),
+                        controls::button(tr("再战一局", "Play again"), ROTATE, Tone::Primary),
                         v,
                         "again",
                         |s| {
@@ -779,11 +763,11 @@ impl Nova {
         }
         if !focus {
             d = d
-                .child(pos(0., 0., w, 60.).bg(Color::rgba_u8(9, 10, 22, 0.74)))
-                .child(self.bar(v, w))
+                .child(pos(0., 0., w, 50.).bg(Color::rgba_u8(9, 10, 22, 0.74)))
+                .child(self.bar(v, w, win))
                 .child(self.encounter_panel(v, left, h - 72.))
                 .child(self.script_panel(v, w - right - 12., right, h - 72.))
-                .child(self.composer(v, x, h - 119., width));
+                .child(self.composer(v, x, h - 105., width, win));
         }
         d
     }

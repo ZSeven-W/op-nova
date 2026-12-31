@@ -279,12 +279,12 @@ impl Nova {
             .items_center()
             .justify_end()
             .child(action(
-                toolbar_icon(if m.paused { PLAY } else { "M8 5v14M16 5v14" }),
+                ico_btn(if m.paused { PLAY } else { "M8 5v14M16 5v14" }),
                 v,
                 "pause-script",
                 toggle,
             ))
-            .child(action(toolbar_icon(ROTATE), v, "play-reset", Nova::restart_program))
+            .child(action(ico_btn(ROTATE), v, "play-reset", Nova::restart_program))
             .child(div().w(1.).h(15.).bg(c(LINE)).mx(4.))
             .child(action(
                 subtle(row().h(30.).px(9.))
@@ -326,23 +326,22 @@ impl Nova {
                 ),
                 None => (tr("已暂停", "Paused"), program.goal.as_str()),
             };
-            let mut panel = glass(v_flex().w(530.).p(32.).gap(17.).items_center(), 0.98)
-                .child(txt(headline, 26., INK, 700))
+            let mut panel = glass(v_flex().w(490.).p(26.).gap(13.).items_center(), 0.98)
+                .child(txt(headline, 22., INK, 660))
                 .child(txt(short(note, 32), 14., 0xe0d9ff, 550))
-                .child(line(458.));
+                .child(line(430.));
             for span in design_ui::wrap(&program.controls, 32.).into_iter().take(4) {
                 panel = panel.child(txt(&program.controls[span], 14., 0xc2c9dc, 460));
             }
-            let resume = chip(165., 41., PRIMARY).child(ico(PLAY, 16., INK)).child(txt(
+            let resume = controls::button(
                 if m.end.is_some() {
                     tr("再玩一局", "Play again")
                 } else {
                     tr("继续游戏", "Resume")
                 },
-                14.,
-                INK,
-                630,
-            ));
+                PLAY,
+                Tone::Primary,
+            );
             panel = panel.child(action(resume, v, "resume-script", |s| {
                 if let Some(m) = s.machine_mut()
                     && m.end.is_none()

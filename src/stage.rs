@@ -27,11 +27,11 @@ impl Nova {
         if self.immersive {
             return area.when(self.controls_visible, |d| d.child(self.focus_controls(v, w, h)));
         }
-        let mut top = glass(row().h(39.).p(3.).gap(2.).absolute().left(14.).top(0.), 0.78).rounded(12.);
+        let mut top = glass(row().h(34.).p(2.).gap(2.).absolute().left(14.).top(0.), 0.78).rounded(9.);
         if model {
             top = top
                 .child(menu(
-                    subtle(row().h(31.).px(10.))
+                    subtle(row().h(28.).px(8.))
                         .child(txt(tr("透视", "Perspective"), 13., INK, 500))
                         .child(ico(DOWN, 12., MUTED)),
                     v,
@@ -41,7 +41,7 @@ impl Nova {
                 .child(div().h(16.).w(1.).mx(3.).bg(c(LINE)));
             for (i, d) in [MOVE, ROTATE, FIT].iter().enumerate().filter(|_| self.spec().is_some()) {
                 let selected = self.transform == i;
-                let tool = subtle(row().w(33.).h(31.).justify_center())
+                let tool = subtle(row().size(controls::ICON).justify_center())
                     .when(selected, |d| d.bg(c(ACTIVE)))
                     .child(ico(d, 16., if selected { LILAC } else { INK }));
                 top = top.child(action(tool, v, ("transform", i), move |s| {
@@ -54,7 +54,7 @@ impl Nova {
             }
         }
         top = top.child(action(
-            subtle(row().h(31.).px(11.)).child(txt(
+            subtle(row().h(28.).px(9.)).child(txt(
                 format!("{:.0}%", self.camera.zoom * 100.),
                 12.,
                 INK,
@@ -67,11 +67,11 @@ impl Nova {
                 Ok(())
             },
         ));
-        let focus = glass(row().absolute().right(14.).top(0.).h(39.).px(12.), 0.78)
-            .rounded(12.)
+        let focus = glass(row().absolute().right(14.).top(0.).h(34.).px(9.), 0.78)
+            .rounded(9.)
             .child(ico(FOCUS, 16., INK))
             .child(txt(tr("专注", "Focus"), 13., INK, 500))
-            .child(txt("Tab", 11., MUTED, 500));
+            .child(controls::key("Tab"));
         let mut scene = area.child(top).child(action(focus, v, "focus", |s| {
             s.toggle_focus();
             Ok(())
@@ -106,14 +106,15 @@ impl Nova {
             .find(|e| e.file == self.current)
             .map(|e| e.name.as_str())
             .unwrap_or(tr("空项目", "Empty project"));
-        let button = |path| subtle(row().size(33.).justify_center()).child(ico(path, 17., INK));
-        let dock = glass(row().px(7.).gap(5.).h(49.), 0.87)
+        let button = controls::tool;
+        let dock = glass(row().px(5.).gap(4.).h(38.), 0.87)
+            .rounded(10.)
             .child(action(button("M15 5l-7 7 7 7"), v, "previous-asset", |s| s.browse(-1)))
             .child(txt(short(label, 20), 13., INK, 550))
             .child(action(button("M9 5l7 7-7 7"), v, "next-asset", |s| s.browse(1)))
             .child(div().w(1.).h(18.).bg(c(LINE)))
             .child(action(
-                subtle(row().h(33.).px(10.)).child(txt(
+                subtle(row().h(28.).px(8.)).child(txt(
                     format!("{:.0}%", self.camera.zoom * 100.),
                     13.,
                     INK,
@@ -128,10 +129,10 @@ impl Nova {
             ))
             .child(div().w(1.).h(18.).bg(c(LINE)))
             .child(action(
-                subtle(row().h(33.).px(10.))
+                subtle(row().h(28.).px(8.))
                     .child(ico(RESTORE, 16., INK))
                     .child(txt(tr("退出专注", "Exit focus"), 13., INK, 500))
-                    .child(txt("Esc", 11., MUTED, 500)),
+                    .child(controls::key("Esc")),
                 v,
                 "exit-focus",
                 |s| {
@@ -139,6 +140,6 @@ impl Nova {
                     Ok(())
                 },
             ));
-        pos(0., h - 74., w, 49.).items_center().justify_center().child(dock)
+        pos(0., h - 62., w, 38.).items_center().justify_center().child(dock)
     }
 }

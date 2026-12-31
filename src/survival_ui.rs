@@ -333,7 +333,7 @@ const GLYPHS: [&str; 6] = [
     "M12 22Q2 16 3 6L12 2L21 6Q22 16 12 22M8 12H16M12 8V16",
 ];
 impl Nova {
-    pub(super) fn survival_screen(&self, v: &Entity<Self>, w: f32, h: f32) -> Div {
+    pub(super) fn survival_screen(&self, v: &Entity<Self>, w: f32, h: f32, win: &Window) -> Div {
         let g = self.arena.as_ref().unwrap();
         let mut d = div().size_full().bg(c(0x060c21)).child(Sky(g.clone()));
         // HUD uses an edge fade so the field stays readable behind it.
@@ -391,16 +391,17 @@ impl Nova {
         let toolbar = row()
             .gap(8.)
             .child(action(
-                chip(104., 34., 0x182838).child(ico("M8 5l11 7L8 19z", 16., AQUA)).child(txt(
+                controls::fit(
+                    win,
+                    116.,
                     if g.auto && g.ended == 0 {
                         tr("手动接管", "Take over")
                     } else {
                         tr("演示 F8", "Demo F8")
                     },
-                    13.,
-                    AQUA,
-                    620,
-                )),
+                    PLAY,
+                    Tone::Play,
+                ),
                 v,
                 "survival-auto",
                 |s| {
@@ -500,8 +501,8 @@ impl Nova {
             d = d.child(pos(0., 0., w, h).bg(alpha(0x04071a, 0.66)).block_mouse());
         }
         if g.editing {
-            let mut panel = glass(div().flex_col().w(430.).p(26.).gap(18.), 0.98)
-                .child(txt(tr("OP Nova     /     星潮突围", "OP Nova     /     Star Surge"), 21., INK, 710))
+            let mut panel = glass(div().flex_col().w(430.).p(25.).gap(15.), 0.98)
+                .child(txt(tr("OP Nova     /     星潮突围", "OP Nova     /     Star Surge"), 18., INK, 650))
                 .child(txt(
                     tr(
                         "保存参数后可重开，或导出本机独立游戏。",
@@ -520,7 +521,7 @@ impl Nova {
                     tr_format!("{0} 秒", "{0} s", format_args!("{:.0}", g.cfg.boss_after)),
                 ),
             ] {
-                let mut line = row().w(378.).justify_between().child(txt(title, 15., INK, 580));
+                let mut line = row().w(378.).justify_between().child(txt(title, 14., INK, 560));
                 let mut opts = row();
                 for direction in [-1, 1] {
                     if direction == 1 {
@@ -546,13 +547,8 @@ impl Nova {
                 line = line.child(opts);
                 panel = panel.child(line);
             }
-            panel = panel.child(action(
-                chip(378., 44., PRIMARY).child(txt(
-                    tr("保存并重新开始", "Save and restart"),
-                    15.,
-                    INK,
-                    650,
-                )),
+            let save = action(
+                controls::fit(win, 176., tr("保存并重新开始", "Save and restart"), ROTATE, Tone::Primary),
                 v,
                 "survival-apply",
                 |s| {
@@ -564,14 +560,9 @@ impl Nova {
                     g.restart(false);
                     Ok(())
                 },
-            ));
-            panel = panel.child(action(
-                chip(378., 40., ACTIVE).child(ico(EXPORT, 16., AQUA)).child(txt(
-                    tr("打包本机游戏", "Build desktop game"),
-                    14.,
-                    INK,
-                    620,
-                )),
+            );
+            let export = action(
+                controls::fit(win, 190., tr("打包本机游戏", "Build desktop game"), EXPORT, Tone::Secondary),
                 v,
                 "survival-export",
                 |s| {
@@ -588,8 +579,11 @@ impl Nova {
                     g.editing = false;
                     Ok(())
                 },
-            ));
-            return d.child(pos(w * 0.5 - 215., h * 0.5 - 208., 430., 422.).child(panel));
+            );
+            panel = panel
+                .child(line(378.))
+                .child(row().w(378.).gap(8.).justify_end().child(export).child(save));
+            return d.child(pos(0., 0., w, h).items_center().justify_center().child(panel));
         }
         if g.paused || g.ended != 0 {
             let title = match g.ended {
@@ -613,16 +607,15 @@ impl Nova {
                         600,
                     ))
                     .child(action(
-                        chip(180., 42., PRIMARY).child(txt(
+                        controls::button(
                             if g.ended == 0 {
                                 tr("继续", "Resume")
                             } else {
                                 tr("再来一局    R", "Retry    R")
                             },
-                            15.,
-                            INK,
-                            640,
-                        )),
+                            PLAY,
+                            Tone::Primary,
+                        ),
                         v,
                         "survival-retry",
                         |s| {

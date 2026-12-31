@@ -150,17 +150,12 @@ impl Nova {
                         row().gap(12.).child(txt(format!("0{}", k + 1), 13., LILAC, 660)).child(lines),
                     );
                 }
-                return d.child(
-                    overview.child(action(
-                        chip(width - 40., 38., PRIMARY)
-                            .child(ico(PLAY, 16., INK))
-                            .child(txt(tr("试玩", "Play"), 14., INK, 600))
-                            .child(txt("F5", 11., INK, 550)),
-                        v,
-                        "run-plan",
-                        Nova::start_game,
-                    )),
-                );
+                return d.child(overview.child(row().justify_end().child(action(
+                    controls::button(tr("试玩", "Play"), PLAY, Tone::Primary).child(controls::key("F5")),
+                    v,
+                    "run-plan",
+                    Nova::start_game,
+                ))));
             }
             Game::World { map, mode, limit, item, .. } => {
                 let count = map.iter().map(|s| s.matches('*').count()).sum::<usize>();

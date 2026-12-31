@@ -5,7 +5,9 @@ use jian_kit::{Density, Stepper, Theme};
 impl Nova {
     pub(super) fn tuning_card(&self, v: &Entity<Self>, program: &Program, width: f32, dialog: bool) -> Div {
         let inner = width - 44.;
-        let mut theme = Theme::dark(Density::Default);
+        let mut theme = Theme::dark(Density::Compact);
+        theme.radius_md = 8.;
+        theme.radius_sm = 6.;
         theme.surface = c(0x242538);
         theme.border = c(0x42445c);
         theme.surface_hover = c(ACTIVE);
@@ -15,7 +17,7 @@ impl Nova {
             .justify_between()
             .child(row().child(ico(SLIDERS, 18., LILAC)).child(title(tr("调玩法", "Tune game"))))
             .when(dialog, |d| d.child(action(ico_btn(CLOSE), v, "tune-close", |_| Ok(()))));
-        let mut card = glass(v_flex().w(width).p(21.).gap(15.), 0.98).child(heading);
+        let mut card = glass(v_flex().w(width).p(21.).gap(13.), 0.98).child(heading);
         let mut instructions = v_flex().gap(3.).w(inner);
         for r in design_ui::wrap(&program.controls, inner / 13.).into_iter().take(2) {
             instructions = instructions.child(txt(&program.controls[r], 13., MUTED, 480));
@@ -50,11 +52,11 @@ impl Nova {
             card = card.child(
                 row()
                     .w(inner)
-                    .h(46.)
+                    .h(40.)
                     .justify_between()
                     .child(v_flex().w(meter).gap(8.).child(txt(label, 14., INK, 590)).child(
-                        div().w(meter).h(4.).rounded(2.).bg(c(LINE)).child(
-                            div().w(meter * fraction.clamp(0., 1.)).h(4.).rounded(2.).bg(c(0x9981f3)),
+                        div().w(meter).h(3.).rounded(2.).bg(c(LINE)).child(
+                            div().w(meter * fraction.clamp(0., 1.)).h(3.).rounded(2.).bg(c(0x9981f3)),
                         ),
                     ))
                     .child(stepper),
@@ -65,12 +67,7 @@ impl Nova {
                 .w(inner)
                 .justify_between()
                 .child(action(
-                    subtle(row().px(5.).h(36.)).child(ico(ROTATE, 14., MUTED)).child(txt(
-                        tr("恢复默认", "Reset values"),
-                        12.,
-                        MUTED,
-                        540,
-                    )),
+                    controls::button(tr("恢复默认", "Reset values"), ROTATE, Tone::Quiet),
                     v,
                     "tune-reset",
                     move |s| {
@@ -82,10 +79,7 @@ impl Nova {
                     },
                 ))
                 .child(action(
-                    chip(134., 39., PRIMARY)
-                        .child(ico(PLAY, 15., INK))
-                        .child(txt(tr("试玩", "Play"), 14., INK, 600))
-                        .child(txt("F5", 11., 0xe6dfff, 650)),
+                    controls::button(tr("试玩", "Play"), PLAY, Tone::Primary).child(controls::key("F5")),
                     v,
                     "run-plan",
                     Nova::start_game,

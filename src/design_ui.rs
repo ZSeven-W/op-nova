@@ -157,12 +157,7 @@ impl Nova {
                         .justify_between()
                         .items_center()
                         .child(action(
-                            subtle(row().h(32.).px(7.)).child(ico(ROTATE, 14., MUTED)).child(txt(
-                                tr("换个灵感", "Another idea"),
-                                12.,
-                                MUTED,
-                                500,
-                            )),
+                            controls::button(tr("换个灵感", "Another idea"), ROTATE, Tone::Quiet),
                             v,
                             "shuffle",
                             move |s| {
@@ -171,9 +166,11 @@ impl Nova {
                             },
                         ))
                         .child(action(
-                            chip(121., 32., 0x25243d)
-                                .child(ico("M5 5h14M5 10h10M5 15h5M17 13v8M13 17h8", 15., LILAC))
-                                .child(txt(tr("使用示例", "Use idea"), 12., 0xd3c6ff, 550).measured()),
+                            controls::button(
+                                tr("使用示例", "Use idea"),
+                                "M5 5h14M5 10h10M5 15h5M17 13v8M13 17h8",
+                                Tone::Accent,
+                            ),
                             v,
                             "example",
                             move |s| {
@@ -257,156 +254,136 @@ impl Nova {
             },
         )
     }
-    fn tasks(&self, v: &Entity<Self>, width: f32, height: f32, compact: bool) -> Div {
+    fn tasks(&self, v: &Entity<Self>, width: f32, height: f32, compact: bool, win: &Window) -> Div {
         let plan = self.design.plan.as_ref().unwrap();
         let inner = width - 48.;
         let can_try = matches!(plan.game, Some(crate::play::Game::Script { .. })) || self.draft_pending;
         let show_tuning = compact
             && !self.draft_pending
             && matches!(plan.game.as_ref(), Some(crate::play::Game::Script {program}) if !program.parameters.is_empty());
-        let mut panel = glass(v_flex().w(width).h(height).p(23.).gap(14.), 0.94).child(
-            row()
-                .w(inner)
-                .justify_between()
-                .child(txt(
-                    short(
-                        &plan.title,
-                        ((inner - if show_tuning { 250. } else { 136. } - if can_try { 145. } else { 0. })
-                            / 24.)
-                            .max(2.) as usize,
-                    ),
-                    24.,
-                    INK,
-                    700,
+        let edit = controls::fit(win, 124., tr("修改整体描述", "Edit brief"), "", Tone::Quiet);
+        let actions = row()
+            .gap(7.)
+            .child(action(edit, v, "edit-brief", |s| {
+                s.design.editing = true;
+                s.typing = true;
+                Ok(())
+            }))
+            .when(show_tuning, |d| {
+                d.child(menu(
+                    controls::fit(win, 130., tr("调玩法", "Tune game"), SLIDERS, Tone::Secondary),
+                    v,
+                    "open-tuning",
+                    Menu::Tuning,
                 ))
-                .child(
-                    row()
-                        .gap(9.)
-                        .when(can_try, |d| {
-                            let text = if self.draft_pending {
-                                tr("继续试改", "Resume draft")
-                            } else {
-                                tr("试改", "Try changes")
-                            };
-                            d.child(action(
-                                chip(132., 32., 0x292447)
-                                    .border_color(c(0x625491))
-                                    .child(ico(SPARK, 15., LILAC))
-                                    .child(txt(text, 12., INK, 580).measured()),
-                                v,
-                                "open-trial",
-                                Nova::open_trial,
-                            ))
-                        })
-                        .when(show_tuning, |d| {
-                            d.child(menu(
-                                chip(117., 32., ACTIVE).child(ico(SLIDERS, 15., LILAC)).child(txt(
-                                    tr("调玩法", "Tune game"),
-                                    13.,
-                                    INK,
-                                    600,
-                                )),
-                                v,
-                                "open-tuning",
-                                Menu::Tuning,
-                            ))
-                        })
-                        .child(action(
-                            chip(106., 32., FIELD)
-                                .child(txt(tr("修改整体描述", "Edit brief"), 12., INK, 550).measured()),
-                            v,
-                            "edit-brief",
-                            |s| {
-                                s.design.editing = true;
-                                s.typing = true;
-                                Ok(())
-                            },
-                        )),
-                ),
-        );
-        for line in wrap(&plan.pitch, inner / 14. - 2.).into_iter().take(2) {
-            panel = panel.child(txt(&plan.pitch[line], 14., 0xc9cbe1, 450))
+            })
+            .when(can_try, |d| {
+                let text = if self.draft_pending {
+                    tr("继续试改", "Resume draft")
+                } else {
+                    tr("试改", "Try changes")
+                };
+                d.child(action(
+                    controls::fit(win, 146., text, SPARK, Tone::Accent),
+                    v,
+                    "open-trial",
+                    Nova::open_trial,
+                ))
+            });
+        let header = row()
+            .w(inner)
+            .h(30.)
+            .justify_between()
+            .child(div().flex_1().overflow_hidden().child(txt(&plan.title, 21., INK, 670)))
+            .child(actions);
+        let mut pitch = v_flex().gap(2.);
+        let lines = wrap(&plan.pitch, inner / 14. - 2.);
+        for line in lines.iter().take(2) {
+            pitch = pitch.child(div().h(19.).child(txt(&plan.pitch[line.clone()], 14., 0xc9cbe1, 450)));
         }
-        let count = if height > 560. { 4 } else { 3 };
-        let pages = plan.tasks.len().div_ceil(count);
-        panel = panel.child(
-            row()
-                .w(inner)
-                .justify_between()
-                .child(
-                    row()
-                        .gap(14.)
-                        .child(txt(
-                            tr_format!("制作清单   ·   {0} 项", "Tasks   ·   {0}", plan.tasks.len()),
-                            14.,
-                            LILAC,
-                            650,
-                        ))
-                        .child(action(
-                            chip(112., 33., PRIMARY).child(ico(PHOTO, 16., INK)).child(txt(
-                                tr("生成美术", "Generate art"),
-                                13.,
-                                INK,
-                                630,
-                            )),
-                            v,
-                            "art-plan",
-                            Nova::show_art,
-                        ))
-                        .child(action(
-                            chip(106., 33., FIELD).child(ico(ROUTE, 16., INK)).child(txt(
-                                tr("调度制作", "Task queue"),
-                                13.,
-                                INK,
-                                600,
-                            )),
-                            v,
-                            "queue",
-                            |s| {
-                                s.show_dispatch(3);
-                                Ok(())
-                            },
-                        )),
-                )
-                .child(
-                    row()
-                        .child(action(ico_btn("M14 6l-6 6 6 6"), v, "task-prev", |s| {
-                            s.design.page = s.design.page.saturating_sub(1);
-                            Ok(())
-                        }))
-                        .child(txt(format!("{} / {pages}", self.design.page + 1), 12., MUTED, 500))
-                        .child(action(ico_btn("M10 6l6 6-6 6"), v, "task-next", move |s| {
-                            s.design.page = (s.design.page + 1).min(pages - 1);
-                            Ok(())
-                        })),
-                ),
-        );
-        for (i, t) in plan.tasks.iter().enumerate().skip(self.design.page * count).take(count) {
+        // Keep the list in the card even with a two-line pitch, and clamp the page after a resize.
+        let list_h = height - 48. - 3. * 12. - 30. - 30. - if lines.len() > 1 { 40. } else { 19. };
+        let count = ((list_h + 7.) / 67.).floor().clamp(3., 7.) as usize;
+        let pages = plan.tasks.len().div_ceil(count).max(1);
+        let page = self.design.page.min(pages - 1);
+        let mut tools = row()
+            .gap(7.)
+            .child(action(
+                controls::fit(win, 142., tr("调度制作", "Task queue"), ROUTE, Tone::Secondary),
+                v,
+                "queue",
+                |s| {
+                    s.show_dispatch(3);
+                    Ok(())
+                },
+            ))
+            .child(action(
+                controls::fit(win, 154., tr("生成美术", "Generate art"), PHOTO, Tone::Primary),
+                v,
+                "art-plan",
+                Nova::show_art,
+            ));
+        if pages > 1 {
+            tools = tools
+                .child(controls::divider().mx(3.))
+                .child(action(ico_btn("M14 6l-6 6 6 6"), v, "task-prev", move |s| {
+                    s.design.page = page.saturating_sub(1);
+                    Ok(())
+                }))
+                .child(txt(format!("{} / {pages}", page + 1), 12., MUTED, 500).measured())
+                .child(action(ico_btn("M10 6l6 6-6 6"), v, "task-next", move |s| {
+                    s.design.page = (page + 1).min(pages - 1);
+                    Ok(())
+                }));
+        }
+        let heading = row()
+            .h(30.)
+            .w(inner)
+            .justify_between()
+            .child(div().flex_1().overflow_hidden().child(txt(
+                tr_format!("制作清单   ·   {0} 项", "Tasks   ·   {0}", plan.tasks.len()),
+                13.,
+                LILAC,
+                600,
+            )))
+            .child(tools);
+        let mut list = v_flex().gap(7.);
+        for (i, t) in plan.tasks.iter().enumerate().skip(page * count).take(count) {
             let task: Task = t.clone();
-            let (icon, kind) = match t.kind.as_str() {
-                "battle" => (SWORD, tr("战斗脚本", "Battle script")),
-                "model" => (CUBE, tr("3D 模型", "3D model")),
-                _ => (PHOTO, tr("图像", "Image")),
+            let (icon, kind, tint) = match t.kind.as_str() {
+                "battle" => (SWORD, tr("战斗脚本", "Battle script"), 0xf6b38e),
+                "model" => (CUBE, tr("3D 模型", "3D model"), 0x92c8ff),
+                _ => (PHOTO, tr("图像", "Image"), LILAC),
             };
             let label = v_flex()
-                .gap(6.)
-                .w(inner - 108.)
-                .child(row().child(txt(kind, 12., LILAC, 500)).child(txt(&t.name, 15., INK, 600)))
-                .child(txt(&t.brief, 13., MUTED, 450));
-            panel = panel.child(action(
-                chip(inner, 78., FIELD)
-                    .px(14.)
-                    .rounded(12.)
+                .gap(4.)
+                .w(inner - 88.)
+                .child(
+                    row().child(txt(&t.name, 14., INK, 590)).child(txt(kind, 11.5, tint, 500).measured()),
+                )
+                .child(txt(&t.brief, 12.5, MUTED, 450));
+            list = list.child(action(
+                row()
+                    .w(inner)
+                    .h(60.)
+                    .px(12.)
+                    .rounded(9.)
+                    .bg(Color::rgba_u8(132, 146, 205, 0.09))
+                    .hover(|h| h.bg(Color::rgba_u8(146, 157, 227, 0.17)))
                     .justify_between()
-                    .child(ico(icon, 21., LILAC))
+                    .child(ico(icon, 17., tint))
                     .child(label)
-                    .child(ico("M9 5l7 7-7 7", 16., INK)),
+                    .child(ico("M9 5l7 7-7 7", 14., MUTED)),
                 v,
                 ("task", i),
                 move |s| s.task(&task),
             ));
         }
-        panel
+        glass(v_flex().id("task-list").w(width).max_h(height).p(23.).gap(12.), 0.94)
+            .child(header)
+            .child(pitch)
+            .child(heading)
+            .child(list)
     }
     fn dimension_tabs(&self, v: &Entity<Self>) -> jian_kit::SegmentedControl {
         use jian_kit::{Density, SegmentItem, SegmentedControl, Theme};
@@ -416,13 +393,13 @@ impl Nova {
         let theme = Theme {
             surface_elevated: c(0x0c0e1a),
             surface_hover: c(0x242638),
-            accent: c(0x694bd2),
+            accent: c(0x403568),
             accent_foreground: c(0xffffff),
             text_primary: c(0xb8bdd6),
             border: c(0x33364c),
             focus_ring: c(0x9882e6),
-            radius_md: 12.,
-            radius_sm: 8.,
+            radius_md: 10.,
+            radius_sm: 6.,
             ..Theme::dark(Density::Default)
         };
         SegmentedControl::new(
@@ -475,7 +452,7 @@ impl Nova {
             self.starter = None;
         }
         let width = if narrow { (w - 48.).max(600.) } else { (w * 0.57).clamp(618., 850.) };
-        let height = (h - 177.).clamp(488., 620.);
+        let height = if starter { (h - 208.).clamp(488., 536.) } else { (h - 177.).clamp(488., 620.) };
         let left = if narrow { (w - width) * 0.5 } else { (w * 0.065).min(140.) };
         let y = if narrow && h > 1090. { h - height - 62. } else { 60. + (h - 90. - height) * 0.44 };
         let inner = width - 48.;
@@ -492,8 +469,8 @@ impl Nova {
                 },
             ))
             .child(pos(0., 0., w, h).bg(Color::rgba_u8(7, 10, 25, 0.35)))
-            .child(pos(0., 0., w, 60.).bg(Color::rgba_u8(10, 11, 24, 0.76)))
-            .child(self.bar(v, w));
+            .child(pos(0., 0., w, 50.).bg(Color::rgba_u8(10, 11, 24, 0.76)))
+            .child(self.bar(v, w, win));
         if let Some(item) =
             self.design.refs.get(self.design.preview_ref).filter(|_| self.design.editing || narrow)
         {
@@ -578,11 +555,11 @@ impl Nova {
             body = body.child(self.preview(v, game, Rect::xywh((w + x - 32. - pw) * 0.5, y, pw, height)));
         }
         let panel = if self.design.plan.is_some() && !self.design.editing {
-            self.tasks(v, width, height, narrow || w - left - width - 64. < 325.)
+            self.tasks(v, width, height, narrow || w - left - width - 64. < 325., win)
         } else {
             let title = tr("你想做一款什么样的游戏？", "What game do you want to make?");
-            let title_width = txt(title, 29., INK, 700).natural_width(win);
-            let title_size = (29. * (inner - 2.) / title_width).clamp(22., 29.).floor();
+            let title_width = txt(title, 25., INK, 650).natural_width(win);
+            let title_size = (25. * (inner - 2.) / title_width).clamp(21., 25.).floor();
             let help = tr(
                 "写一句话，或粘贴游戏截图、视频。Nova 会设计玩法和场景。",
                 "Add a sentence, a screenshot or a video. Nova designs the gameplay and scene.",
@@ -607,7 +584,7 @@ impl Nova {
             }
             // Reserve the full header, footer, insets and gaps even when a
             // translated example pushes the flexible editor to its minimum.
-            let fixed = 48. + 5. * 14. + 42. + 40. + help_h + 17. + 40.;
+            let fixed = 48. + 5. * 14. + 42. + 34. + help_h + 17. + controls::MAIN;
             let field_h = height - fixed - if self.design.refs.is_empty() { 0. } else { 72. };
             let caption = if self.busy.is_some() {
                 tr("正在生成…", "Generating…")
@@ -616,9 +593,11 @@ impl Nova {
             } else {
                 tr("AI 生成游戏", "Generate game")
             };
-            let cta = txt(caption, 14., INK, 650).measured();
-            let cta_width =
-                (cta.natural_width(win) + if starter { 86. } else { 52. }).clamp(174., inner - 255.);
+            let cta = if starter {
+                controls::shortcut(win, inner - 263., caption, PLAY, Tone::Primary, "F5")
+            } else {
+                controls::fit(win, inner - 263., caption, SPARK, Tone::Primary)
+            };
             let edit = glass(v_flex().id("design-card").w(width).h(height).p(23.).gap(14.), 0.91)
                 .child(
                     row()
@@ -626,15 +605,15 @@ impl Nova {
                         .h(42.)
                         .flex_shrink_0()
                         .justify_between()
-                        .child(row().child(ico(BOOK, 19., LILAC)).child(txt(
+                        .child(row().child(ico(BOOK, 16., LILAC)).child(txt(
                             tr("游戏设计", "Design"),
-                            15.,
+                            14.,
                             LILAC,
                             600,
                         )))
                         .child(self.dimension_tabs(v)),
                 )
-                .child(row().h(40.).w(inner).child(txt(title, title_size, INK, 700).measured()))
+                .child(row().h(34.).w(inner).child(txt(title, title_size, INK, 650).measured()))
                 .child(lines.h(help_h))
                 .child(self.brief_box(v, inner, field_h, win))
                 .when(!self.design.refs.is_empty(), |edit| {
@@ -716,15 +695,10 @@ impl Nova {
                 row()
                     .w(inner)
                     .justify_between()
-                    .h(40.)
+                    .h(controls::MAIN)
                     .child(if self.design.plan.is_some() {
                         action(
-                            subtle(row().h(38.).px(9.)).child(txt(
-                                tr("返回制作清单", "Back to tasks"),
-                                13.,
-                                MUTED,
-                                550,
-                            )),
+                            controls::button(tr("返回制作清单", "Back to tasks"), "", Tone::Quiet),
                             v,
                             "manual",
                             |s| {
@@ -734,43 +708,22 @@ impl Nova {
                         )
                     } else {
                         action(
-                            subtle(row().px(6.).h(36.))
-                                .child(ico(PHOTO, 16., LILAC))
-                                .child(
-                                    txt(tr("粘贴图片或视频", "Paste image or video"), 13., INK, 550)
-                                        .measured(),
-                                )
-                                .child(txt(
-                                    if cfg!(target_os = "macos") { "Cmd V" } else { "Ctrl V" },
-                                    11.,
-                                    MUTED,
-                                    500,
-                                )),
+                            controls::shortcut(
+                                win,
+                                250.,
+                                tr("粘贴图片或视频", "Paste image or video"),
+                                PHOTO,
+                                Tone::Quiet,
+                                if cfg!(target_os = "macos") { "Cmd V" } else { "Ctrl V" },
+                            ),
                             v,
                             "paste-visual",
                             Nova::paste_brief,
                         )
                     })
-                    .child(action(
-                        chip(cta_width, 40., PRIMARY)
-                            .child(ico(if starter { PLAY } else { SPARK }, 17., INK))
-                            .child(cta)
-                            .when(starter, |b| {
-                                b.child(
-                                    row()
-                                        .rounded(5.)
-                                        .h(19.)
-                                        .px(5.)
-                                        .bg(Color::rgba_u8(19, 11, 68, 0.25))
-                                        .child(txt("F5", 11., INK, 600)),
-                                )
-                            }),
-                        v,
-                        "split",
-                        move |s| if starter { s.try_idea() } else { s.run(4) },
-                    )),
+                    .child(action(cta, v, "split", move |s| if starter { s.try_idea() } else { s.run(4) })),
             )
         };
-        body.child(pos(left, y, width, height).child(panel))
+        body.child(pos(left, y, width, height).flex_col().justify_center().child(panel))
     }
 }

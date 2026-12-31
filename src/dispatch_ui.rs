@@ -20,14 +20,9 @@ fn paint(k: usize) -> u32 {
 }
 pub(super) fn settings_button(v: &Entity<Nova>, wide: bool) -> Div {
     let d = if wide {
-        subtle(row().px(10.).h(34.)).child(ico(ROUTE, 17., LILAC)).child(txt(
-            tr("模型调度", "Model routing"),
-            13.,
-            INK,
-            550,
-        ))
+        controls::header(tr("模型调度", "Model routing"), ROUTE, Tone::Quiet)
     } else {
-        toolbar_icon(ROUTE)
+        ico_btn(ROUTE)
     };
     action(d, v, "routing", |s| {
         s.show_dispatch(0);
@@ -53,13 +48,13 @@ fn tag(text: &str, color: u32) -> Div {
         .child(txt(text, 11., color, 600).measured())
 }
 fn heading(label: &str, sub: &str) -> Div {
-    v_flex().gap(7.).child(txt(label, 21., INK, 680)).child(txt(sub, 13., MUTED, 450))
+    v_flex().gap(7.).child(txt(label, 19., INK, 640)).child(txt(sub, 13., MUTED, 450))
 }
 fn slim(w: f32, h: f32) -> Div {
-    row().w(w).h(h).px(13.).justify_between().rounded(11.).bg(c(FIELD)).border_1().border_color(c(0x303249))
+    row().w(w).h(h).px(12.).justify_between().rounded(8.).bg(c(0x212434))
 }
 fn dock_button(label: &str, w: f32) -> Div {
-    chip(w, 34., FIELD).child(txt(label, 13., INK, 500))
+    controls::button(label, "", Tone::Secondary).max_w(w)
 }
 fn switch(
     v: &Entity<Nova>,
@@ -90,9 +85,9 @@ impl Nova {
             .p(16.)
             .flex_col()
             .gap(6.)
-            .child(row().h(50.).gap(10.).child(ico(ROUTE, 22., LILAC)).child(txt(
+            .child(row().h(42.).gap(9.).child(ico(ROUTE, 18., LILAC)).child(txt(
                 tr("模型调度", "Model routing"),
-                18.,
+                16.,
                 INK,
                 680,
             )))
@@ -105,10 +100,10 @@ impl Nova {
             (3, tr("制作队列", "Task queue")),
         ] {
             let color = if tab == i { LILAC } else { MUTED };
-            let item = subtle(row().h(43.).px(13.).gap(11.))
+            let item = subtle(row().h(34.).px(10.).gap(9.))
                 .when(tab == i, |d| d.bg(c(0x2e2848)))
-                .child(ico(SYMBOL[i], 17., color))
-                .child(txt(name, 14., if tab == i { INK } else { MUTED }, 560).measured());
+                .child(ico(SYMBOL[i], 15., color))
+                .child(txt(name, 13., if tab == i { INK } else { MUTED }, 560).measured());
             sidebar = sidebar.child(action(item, v, ("dispatch-tab", i), move |s| {
                 s.show_dispatch(i);
                 Ok(())
@@ -188,7 +183,7 @@ impl Nova {
             .gap(10.)
             .child(heading(tr("分配规则", "Routing rules"), tr("按任务匹配工具和模型。点击一行可设置优先顺序，修改会自动保存。", "Choose a row to prioritize tools and models for each task. Changes save automatically.")))
             .child(div().h(3.));
-        let line_h = ((h - 262.) / 5.).min(79.);
+        let line_h = ((h - 262.) / 5.).min(62.);
         for k in ORDER {
             let route = &self.panel.routes[k];
             let rule = &self.settings.rules[k];
@@ -215,7 +210,7 @@ impl Nova {
                         .gap(11.)
                         .child(
                             div()
-                                .size(35.)
+                                .size(30.)
                                 .rounded(10.)
                                 .items_center()
                                 .justify_center()
@@ -364,12 +359,7 @@ impl Nova {
             )));
         }
         d = d.child(options.child(action(
-            chip(124., 36., PRIMARY).child(ico(PLUS, 16., INK)).child(txt(
-                tr("加入顺序", "Add to list"),
-                13.,
-                INK,
-                620,
-            )),
+            controls::button(tr("加入顺序", "Add to list"), PLUS, Tone::Primary).max_w(124.),
             v,
             "priority-add",
             move |s| {
@@ -483,7 +473,7 @@ impl Nova {
                 ));
             }
             d = d.child(
-                slim(w, 48.)
+                slim(w, 44.)
                     .child(txt(format!("{:02}", i + 1), 12., MUTED, 500))
                     .child(div().w(w - 300.).child(txt(choice.description(), 13., INK, 550)))
                     .child(tag(label, if disabled || !info.usable { AMBER } else { LILAC }))
@@ -586,7 +576,7 @@ impl Nova {
             } else {
                 crate::i18n::status(dev.status)
             };
-            let item = slim(w, 48.)
+            let item = slim(w, 44.)
                 .child(row().w(w - 350.).child(ico(DEVICE, 17., LILAC)).child(txt(&name, 14., INK, 560)))
                 .child(div().w(55.).child(txt(crate::i18n::status(dev.backend), 12., MUTED, 500)))
                 .child(div().w(88.).child(txt(
@@ -757,7 +747,7 @@ impl Nova {
                 .map(|t| t.description())
                 .or_else(|| past.and_then(|v| v["provider"].as_str()).map(str::to_owned))
                 .unwrap_or_default();
-            let item = slim(w, 56.)
+            let item = slim(w, 49.)
                 .child(
                     chip(22., 22., if selected { PRIMARY } else { FIELD })
                         .when(selected, |d| d.child(ico("M5 12l5 5L19 7", 15., INK))),
@@ -816,10 +806,9 @@ impl Nova {
                         .child(txt(self.settings.workers.to_string(), 15., INK, 650))
                         .child(action(ico_btn(PLUS), v, "queue-more", |s| s.change_workers(1))),
                 )
-                .when(!running, |d| d.child(run_button(v, "run-queue")))
-                .child(action(
-                    chip(149., 39., if ready { PRIMARY } else { FIELD }).child(ico(ROUTE, 16., INK)).child(
-                        txt(
+                .child(
+                    row().gap(9.).when(!running, |d| d.child(run_button(v, "run-queue"))).child(action(
+                        controls::button(
                             if running {
                                 tr("正在制作…", "Running…")
                             } else if !ready && !ids.is_empty() {
@@ -831,15 +820,15 @@ impl Nova {
                             } else {
                                 tr("开始制作", "Start")
                             },
-                            14.,
-                            INK,
-                            620,
-                        ),
-                    ),
-                    v,
-                    "start-batch",
-                    Nova::start_batch,
-                )),
+                            ROUTE,
+                            if ready { Tone::Primary } else { Tone::Secondary },
+                        )
+                        .max_w(200.),
+                        v,
+                        "start-batch",
+                        Nova::start_batch,
+                    )),
+                ),
         )
     }
 }

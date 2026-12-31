@@ -467,7 +467,7 @@ impl Nova {
         let pages = options.len().div_ceil(9);
         let start = self.offset.min(pages.saturating_sub(1) * 9);
         let count = (options.len() - start).min(9);
-        let height = 16. + count as f32 * 36. + if pages > 1 { 38. } else { 0. };
+        let height = 12. + count as f32 * 30. + if pages > 1 { 32. } else { 0. };
         let left = if anchor.origin.x > w * 0.66 {
             anchor.origin.x + anchor.size.x - width
         } else {
@@ -480,10 +480,10 @@ impl Nova {
             0.99,
         )
         .id("dropdown")
-        .rounded(13.)
-        .border_color(c(0x414454))
+        .rounded(10.)
+        .border_color(c(0x34384b))
         .flex_col()
-        .p(7.);
+        .p(5.);
         let projects = if m == Menu::Project { project_items(self) } else { vec![] };
         for (i, name) in options.into_iter().enumerate().skip(start).take(count) {
             let chosen = Some(i) == selected;
@@ -498,7 +498,8 @@ impl Nova {
                 if chosen { LILAC } else { INK },
                 if chosen { 600 } else { 480 },
             ));
-            let mut choice = subtle(row().h(36.).w_full().px(10.).justify_between()).child(label);
+            let mut choice =
+                subtle(row().h(30.).w_full().px(9.).justify_between()).rounded(6.).child(label);
             if chosen {
                 choice = choice.child(ico("M5 12l4.5 4.5L19 7", 16., LILAC));
             } else if m == Menu::Tool(1) && i == 1 {
@@ -511,25 +512,17 @@ impl Nova {
             }));
         }
         if pages > 1 {
-            let mut buttons = row().h(38.).w_full().justify_between();
+            let mut buttons = row().h(32.).w_full().justify_between();
             for (index, glyph) in ["M14 6l-6 6 6 6", "M10 6l6 6-6 6"].iter().enumerate() {
                 if index == 1 {
                     buttons = buttons.child(txt(format!("{} / {pages}", start / 9 + 1), 12., MUTED, 500));
                 }
-                buttons = buttons.child(action(
-                    subtle(row().size(30.).justify_center()).child(ico(glyph, 15., INK)),
-                    v,
-                    ("page", index),
-                    move |s| {
-                        s.menu = Some(m);
-                        s.offset = if index == 0 {
-                            start.saturating_sub(9)
-                        } else {
-                            (start + 9).min((pages - 1) * 9)
-                        };
-                        Ok(())
-                    },
-                ));
+                buttons = buttons.child(action(controls::tool(glyph), v, ("page", index), move |s| {
+                    s.menu = Some(m);
+                    s.offset =
+                        if index == 0 { start.saturating_sub(9) } else { (start + 9).min((pages - 1) * 9) };
+                    Ok(())
+                }));
             }
             sheet = sheet.child(buttons);
         }
@@ -545,7 +538,7 @@ impl Nova {
     }
     fn language_menu(&self, v: &Entity<Self>, w: f32, h: f32) -> Div {
         let width = 630f32.min(w - 24.);
-        let height = 393.;
+        let height = 338.;
         let cell = (width - 56.) / 3.;
         let mut sheet = glass(pos((w - width) * 0.5, (h - height) * 0.5, width, height), 0.99)
             .child(pos(22., 19., width - 90., 28.).child(title(tr("语言", "Language"))))
@@ -554,20 +547,20 @@ impl Nova {
             let current = language == i18n::current();
             let slot = i.saturating_sub(1);
             let (x, y, size) = if i == 0 {
-                (20., 59., width - 40.)
+                (20., 54., width - 40.)
             } else {
-                (20. + (slot % 3) as f32 * (cell + 8.), 109. + (slot / 3) as f32 * 45., cell)
+                (20. + (slot % 3) as f32 * (cell + 8.), 96. + (slot / 3) as f32 * 38., cell)
             };
             let tag = if i == 0 { i18n::resolved().label() } else { language.code() };
             let button = subtle(
-                pos(x, y, size, 38.)
+                pos(x, y, size, 32.)
                     .flex_row()
                     .items_center()
                     .justify_between()
                     .px(11.)
                     .bg(c(if current { ACTIVE } else { FIELD })),
             )
-            .child(txt(language.label(), 14., if current { LILAC } else { INK }, 600))
+            .child(txt(language.label(), 13., if current { LILAC } else { INK }, 540))
             .child(if current {
                 row().child(ico("M5 12l4 4 10-10", 16., LILAC))
             } else {
@@ -585,7 +578,7 @@ impl Nova {
             ))
             .child(sheet)
     }
-    pub(super) fn popup(&self, v: &Entity<Self>, m: Menu, w: f32, h: f32) -> Div {
+    pub(super) fn popup(&self, v: &Entity<Self>, m: Menu, w: f32, h: f32, win: &Window) -> Div {
         if m == Menu::Tuning {
             return self.tuning_dialog(v, w, h);
         }
@@ -593,7 +586,7 @@ impl Nova {
             return self.language_menu(v, w, h);
         }
         if m == Menu::Publish {
-            return self.publish_panel(v, w, h);
+            return self.publish_panel(v, w, h, win);
         }
         let (heading, options, current) = self.choices(m);
         let n = options.len();
@@ -604,29 +597,31 @@ impl Nova {
         let start = self.offset.min(n.saturating_sub(1) / page * page);
         let pages = n.div_ceil(page);
         let count = (n - start).min(page);
-        let height = 88.
-            + if m == Menu::Package { 49. } else { 0. }
-            + count as f32 * 45.
-            + if pages > 1 { 45. } else { 0. }
+        let height = 76.
+            + if m == Menu::Package { 40. } else { 0. }
+            + count as f32 * 36.
+            + if pages > 1 { 32. } else { 0. }
             + if m == Menu::Updates { 32. } else { 0. };
         let mut sheet = pos((w - 392.) * 0.5, (h - height) * 0.5, 392., height)
             .bg(c(PANEL))
             .border_1()
-            .border_color(c(0x585475))
-            .rounded(17.)
+            .border_color(c(0x393c55))
+            .rounded(14.)
             .shadow_md()
             .flex_col()
             .p(19.)
-            .gap(6.)
+            .gap(4.)
             .block_mouse()
-            .child(row().w(352.).h(38.).justify_between().child(title(heading)).child(action(
+            .child(row().w(352.).h(32.).justify_between().child(title(heading)).child(action(
                 ico_btn(CLOSE),
                 v,
                 "close",
                 |_| Ok(()),
             )));
         if m == Menu::Package {
-            let platforms = chip(352., 43., ACTIVE)
+            let platforms = controls::shell(Tone::Accent)
+                .w(352.)
+                .h(36.)
                 .px(12.)
                 .justify_between()
                 .child(row().child(ico(SEND, 16., LILAC)).child(txt(
@@ -667,7 +662,9 @@ impl Nova {
                     }
                 }
             };
-            let base = chip(352., 39., if selected { ACTIVE } else { FIELD }).px(12.).justify_between();
+            let base = subtle(row().w(352.).h(32.).px(11.).justify_between())
+                .rounded(6.)
+                .when(selected, |d| d.bg(c(ACTIVE)));
             let opt = if m == Menu::Package {
                 // File types have a dedicated column, even at the smallest window size.
                 let (platform, rest) = name.split_once('/').unwrap_or((&name, ""));
@@ -675,12 +672,12 @@ impl Nova {
                 base.child(
                     row()
                         .gap(10.)
-                        .child(div().w(93.).child(txt(platform.trim(), 14., INK, 600)))
+                        .child(div().w(93.).child(txt(platform.trim(), 13., INK, 550)))
                         .child(txt(detail.trim(), 12., MUTED, 450)),
                 )
-                .child(txt(extension, 13., LILAC, 650))
+                .child(txt(extension, 12., LILAC, 550))
             } else {
-                base.child(txt(&name, 14., INK, 550)).child(txt(hint, 11., LILAC, 600))
+                base.child(txt(&name, 13., INK, 530)).child(txt(hint, 11., LILAC, 600))
             };
             sheet = sheet.child(action(opt, v, ("option", i), move |s| s.choose_option(m, i)));
         }

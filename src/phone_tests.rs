@@ -309,6 +309,7 @@ fn interactive_workspace_phone_test() -> Result<()> {
         snap(&mut host, &format!("address-{}", choice.code()))?;
         let button = host.window().element_bounds(&"phone-start".into()).unwrap();
         assert!(button.origin.y + button.size.y < 704.);
+        assert!(button.size.x < 300. && (28.0..=32.0).contains(&button.size.y), "{choice:?} {button:?}");
     }
     i18n::test_language(lang);
     click(&mut host, "address-next")?;
@@ -379,6 +380,11 @@ fn interactive_workspace_phone_test() -> Result<()> {
         let mark = area("clip-mark");
         let apply = area("clip-use");
         assert!(mark.origin.y + mark.size.y < apply.origin.y && apply.origin.y + apply.size.y < 704.);
+        assert!(apply.size.y <= 32. && mark.size.y <= 32.);
+        assert!(mark.origin.x + mark.size.x < 1078.);
+        if lang == Language::Chinese {
+            assert!(apply.size.x < 158. && mark.size.x < 156.);
+        }
         let save = area("phone-save");
         assert!(save.origin.x + save.size.x < area("phone-close").origin.x);
     }
@@ -423,6 +429,10 @@ fn interactive_workspace_phone_test() -> Result<()> {
         let left = host.window().element_bounds(&"phone-link".into()).unwrap();
         let right = host.window().element_bounds(&"phone-browser".into()).unwrap();
         assert!(left.origin.x + left.size.x + 2. <= right.origin.x);
+        let copy = host.window().element_bounds(&"copy-notes".into()).unwrap();
+        let apply = host.window().element_bounds(&"phone-use-note".into()).unwrap();
+        assert!(copy.origin.x + copy.size.x + 4. <= apply.origin.x, "{lang:?}");
+        assert!(left.size.y >= 28. && apply.size.y <= 32.);
     }
     i18n::test_language(old);
     click(&mut host, "note-next")?;

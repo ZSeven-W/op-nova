@@ -48,7 +48,7 @@ impl Nova {
         Ok(())
     }
 
-    pub(super) fn publish_panel(&self, v: &Entity<Self>, w: f32, h: f32) -> Div {
+    pub(super) fn publish_panel(&self, v: &Entity<Self>, w: f32, h: f32, win: &Window) -> Div {
         let p = &self.publishing;
         let id = CHANNELS[p.selected];
         let info = &p.info;
@@ -70,13 +70,9 @@ impl Nova {
                     .child(ico(LAYERS, 17., LILAC))
                     .child(title(tr("小游戏发布", "Game platforms"))),
             )
-            .child(action(
-                subtle(pos(787., 16., 34., 34.).flex_row().items_center().justify_center())
-                    .child(ico(CLOSE, 16., MUTED)),
-                v,
-                "publish-close",
-                |_| Ok(()),
-            ))
+            .child(action(controls::tool(CLOSE).absolute().right(18.).top(18.), v, "publish-close", |_| {
+                Ok(())
+            }))
             .child(pos(23., 265., 198., 1.).bg(c(0x2d3041)))
             .child(pos(23., 490., 198., 1.).bg(c(0x2d3041)));
         for (i, &key) in CHANNELS.iter().enumerate() {
@@ -84,7 +80,7 @@ impl Nova {
             let (glyph, color) = mark(key);
             let y = 57. + 40. * i as f32 + if i >= 5 { 18. } else { 0. };
             let name = if key == "youtube" { "YouTube Playables" } else { publish::label(key) };
-            let mut d = pos(12., y, 221., 37.)
+            let mut d = pos(12., y + 2., 221., 32.)
                 .flex_row()
                 .items_center()
                 .gap(12.)
@@ -93,12 +89,12 @@ impl Nova {
                 .child(ico(glyph, 17., color))
                 .child(txt(
                     name,
-                    fit(name, 159., 13.5),
+                    fit(name, 159., 13.),
                     if active { INK } else { 0xc2c5d6 },
                     if active { 640 } else { 510 },
                 ));
             if active {
-                d = d.bg(c(0x302e4d)).child(pos(0., 9., 3., 19.).bg(c(0xad90ff)).rounded(2.));
+                d = d.bg(c(0x302e4d)).child(pos(0., 8., 2., 16.).bg(c(0xad90ff)).rounded(2.));
             } else {
                 d = subtle(d)
             }
@@ -246,7 +242,7 @@ impl Nova {
                             tr("未检测到", "Missing")
                         };
                         card = card.child(
-                            pos(x, 82., 238., 44.).flex_row().items_center().justify_center().child(txt(
+                            pos(x, 89., 238., 31.).flex_row().items_center().justify_center().child(txt(
                                 format!("API Key   ·   {auth}"),
                                 13.,
                                 MUTED,
@@ -266,9 +262,9 @@ impl Nova {
                     } else {
                         format!("{field}   {}", short(value, 21))
                     };
-                    let d = pos(x, 82., 240., 44.)
+                    let d = pos(x, 89., 240., 31.)
                         .rounded(9.)
-                        .bg(c(0x24283b))
+                        .bg(c(0x202437))
                         .border_1()
                         .border_color(c(LINE))
                         .flex_row()
@@ -386,7 +382,16 @@ impl Nova {
         };
         body = body.child(blurb(399., note, 12.5, if p.message.is_empty() { MUTED } else { 0xff999f }));
         if !p.pending {
-            let mut buttons = pos(0., 449., 532., 41.).flex_row().items_center().gap(9.).justify_end();
+            let button = |max, text: &str, fill, icon: Option<&'static str>| {
+                controls::fit(
+                    win,
+                    max,
+                    text,
+                    icon.unwrap_or(""),
+                    if fill == PRIMARY { Tone::Primary } else { Tone::Secondary },
+                )
+            };
+            let mut buttons = pos(0., 452., 532., 38.).flex_row().items_center().gap(7.).justify_end();
             if ready || sent {
                 let path = info["path"].as_str().unwrap_or("").to_string();
                 buttons = buttons.child(action(
@@ -500,17 +505,6 @@ fn fit(label: &str, w: f32, size: f32) -> f32 {
         })
         .sum::<f32>();
     size.min(w / units.max(1.)).max(10.5)
-}
-fn button(w: f32, label: &str, fill: u32, symbol: Option<&'static str>) -> Div {
-    let mut b = chip(w, 40., fill);
-    let mut text_width = w - 18.;
-    if let Some(symbol) = symbol
-        && fit(label, w - 38., 13.) >= 11.5
-    {
-        b = b.child(ico(symbol, 16., INK));
-        text_width -= 22.;
-    }
-    b.child(txt(label, fit(label, text_width, 13.), INK, 590))
 }
 fn blurb(y: f32, s: &str, size: f32, col: u32) -> Div {
     let mut d = pos(0., y, 532., 47.).overflow_hidden();

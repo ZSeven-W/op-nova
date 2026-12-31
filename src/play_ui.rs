@@ -52,31 +52,21 @@ impl Nova {
             .child(
                 row()
                     .gap(12.)
-                    .child(ico(PLAY, 19., MINT))
-                    .child(txt(short(&session.title, 22), 19., INK, 680))
+                    .child(ico(PLAY, 16., MINT))
+                    .child(txt(short(&session.title, 22), 16., INK, 630))
                     .child(txt(session.game.label(), 13., 0xb0bad1, 540)),
             )
             .child(
                 row()
                     .gap(10.)
                     .child(action(
-                        chip(93., 36., FIELD).child(ico(ROTATE, 16., INK)).child(txt(
-                            crate::i18n::tr("重开", "Restart"),
-                            14.,
-                            INK,
-                            560,
-                        )),
+                        controls::header(tr("重开", "Restart"), ROTATE, Tone::Quiet),
                         v,
                         "play-reset",
                         retry,
                     ))
                     .child(action(
-                        chip(135., 36., ACTIVE).child(txt(
-                            crate::i18n::tr("退出试玩   Esc", "Exit   Esc"),
-                            13.,
-                            INK,
-                            590,
-                        )),
+                        controls::header(tr("退出试玩   Esc", "Exit   Esc"), "", Tone::Accent),
                         v,
                         "play-stop",
                         Nova::stop_game,

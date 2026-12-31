@@ -12,22 +12,27 @@ const RIGHT: &str = "M9 5l7 7-7 7";
 fn measured_text(s: impl Into<String>, size: f32, col: u32, weight: u16) -> TextElement {
     txt(s, size, col, weight).measured()
 }
+const TOP: f32 = controls::HEADER + 16.;
+const RAIL_BODY: f32 = 70.;
+fn padding(w: f32) -> f32 {
+    (w * 0.022).clamp(20., 36.)
+}
 fn rail_height(w: f32, h: f32) -> f32 {
-    h - 83. - (w * 0.022).clamp(20., 36.) - 103.
+    h - TOP - padding(w) - RAIL_BODY - 16.
 }
 fn theme() -> Theme {
     Theme {
         surface: c(0x24283d),
         surface_elevated: c(0x0e111e),
         surface_hover: c(0x303750),
-        accent: c(0x674ad2),
+        accent: c(0x403568),
         accent_foreground: c(INK),
         text_primary: c(0xc5cbdf),
         border: c(0x353b56),
         focus_ring: c(LILAC),
-        radius_md: 12.,
-        radius_sm: 8.,
-        ..Theme::dark(Density::Default)
+        radius_md: 9.,
+        radius_sm: 6.,
+        ..Theme::dark(Density::Compact)
     }
 }
 fn size(s: &str, room: f32, normal: f32) -> f32 {
@@ -44,14 +49,6 @@ fn size(s: &str, room: f32, normal: f32) -> f32 {
         })
         .sum::<f32>();
     normal.min(room / n.max(1.)).max(10.5)
-}
-fn label_box(w: f32, label: &str, symbol: &'static str, color: u32) -> Div {
-    let mut d = chip(w, 38., color);
-    let has_icon = !symbol.is_empty() && size(label, w - 44., 13.) > 11.;
-    if has_icon {
-        d = d.child(ico(symbol, 16., INK))
-    }
-    d.child(measured_text(label, size(label, w - if has_icon { 40. } else { 17. }, 13.), INK, 610))
 }
 fn lines(s: &str, w: f32, pt: f32, max: usize, tint: u32) -> Div {
     let mut d = v_flex().w(w).gap(3.).overflow_hidden();
@@ -106,34 +103,30 @@ impl Nova {
         }
         let button = if compare {
             action(
-                label_box(inner, tr("继续试改", "Resume draft"), SPARK, PRIMARY),
+                controls::button(tr("继续试改", "Resume draft"), SPARK, Tone::Primary),
                 v,
                 "back-to-draft",
                 |s| s.trial_compare(false),
             )
         } else {
             action(
-                label_box(inner, tr("试玩原版", "Play original"), PLAY, FIELD),
+                controls::button(tr("试玩原版", "Play original"), PLAY, Tone::Play),
                 v,
                 "run-plan",
                 Self::start_game,
             )
         };
-        glass(card.child(button), 0.96)
+        glass(card.child(row().justify_end().child(button)), 0.96)
     }
     fn trial_screen_tabs(&self, v: &Entity<Self>, p: &Panel, inner: f32, win: &Window) -> SegmentedControl {
         let state = v.clone();
-        let width = ((inner - 18.) / 3.).floor();
+        let width = ((inner - 14.) / 3.).floor();
         let values = tr("参数", "Values");
         let assets = tr("素材", "Assets");
         let widest = [values, assets]
             .iter()
-            .map(|s| measured_text(*s, 14., INK, 550).natural_width(win))
+            .map(|s| measured_text(*s, Density::Compact.font_size(), INK, 550).natural_width(win))
             .fold(0., f32::max);
-        let mut style = theme();
-        if widest + 24. > width {
-            style.density = Density::Compact;
-        }
         let mut tabs = SegmentedControl::new(
             "revise",
             tr("试改", "Try changes"),
@@ -148,8 +141,8 @@ impl Nova {
             tabs = tabs.icon("values", SLIDERS).icon("media", LAYERS).icon("ai", SPARK);
         }
         tabs.min_item_width(width)
-            .spacing(4., 4.)
-            .theme(style)
+            .spacing(3., 3.)
+            .theme(theme())
             .disabled(self.busy.is_some() || p.base.is_none())
             .on_change(move |i, _, app| {
                 state.update(app, |s, cx| {
@@ -175,8 +168,8 @@ impl Nova {
             ],
             usize::from(!p.original),
         )
-        .min_item_width(98.)
-        .spacing(4., 4.)
+        .min_item_width(78.)
+        .spacing(3., 3.)
         .theme(theme())
         .disabled(self.busy.is_some() || p.base.is_none())
         .on_change(move |i, _, app| {
@@ -192,7 +185,7 @@ impl Nova {
     fn trial_tuning(&self, v: &Entity<Self>, p: &Panel, w: f32, h: f32) -> Div {
         let ready = self.busy.is_none();
         let base = p.base.as_ref().unwrap().program().unwrap();
-        let mut d = pos(22., 89., w, h);
+        let mut d = pos(22., RAIL_BODY, w, h);
         let list = &p.draft.program.parameters;
         d = d.child(pos(0., 0., w, 27.).child(title(tr("调玩法", "Tune game"))));
         if list.is_empty() {
@@ -207,7 +200,7 @@ impl Nova {
                 MUTED,
             )));
         }
-        let gap = ((h - 104.) / list.len() as f32).clamp(65., 94.);
+        let gap = ((h - 104.) / list.len() as f32).clamp(65., 82.);
         let mut reset = json!({});
         for (i, param) in list.iter().enumerate() {
             let id = param.id.clone();
@@ -249,8 +242,8 @@ impl Nova {
                         .child(measured_text(old, 12., if adjusted { ACCENT } else { MUTED }, 490)),
                 )
                 .child(stepper);
-            d = d.child(item).child(pos(0., y + 51., w, 3.).rounded(2.).bg(c(SUBTLE)).child(
-                div().h(3.).w(w * pct.clamp(0., 1.)).rounded(2.).bg(c(if adjusted {
+            d = d.child(item).child(pos(0., y + 51., w, 2.).rounded(2.).bg(c(SUBTLE)).child(
+                div().h(2.).w(w * pct.clamp(0., 1.)).rounded(2.).bg(c(if adjusted {
                     ACCENT
                 } else {
                     0x8069cb
@@ -258,9 +251,10 @@ impl Nova {
             ));
         }
         d.child(link(
-            subtle(pos(-6., h - 42., w, 36.).flex_row().items_center().gap(9.).px(6.))
-                .child(ico(ROTATE, 15., LILAC))
-                .child(measured_text(tr("恢复原版数值", "Restore original values"), 13., LILAC, 550)),
+            controls::button(tr("恢复原版数值", "Restore original values"), ROTATE, Tone::Quiet)
+                .absolute()
+                .left(-8.)
+                .bottom(2.),
             ready && list != &base.parameters,
             v,
             "draft-reset",
@@ -283,9 +277,9 @@ impl Nova {
             let _ = self.ensure_loaded(&file);
         }
     }
-    fn trial_assets(&self, v: &Entity<Self>, p: &Panel, w: f32, h: f32) -> Div {
+    fn trial_assets(&self, v: &Entity<Self>, p: &Panel, w: f32, h: f32, win: &Window) -> Div {
         let idle = self.busy.is_none();
-        let mut d = pos(22., 89., w, h);
+        let mut d = pos(22., RAIL_BODY, w, h);
         let roles = p.roles();
         let Some(t) = p.task().filter(|_| !roles.is_empty()) else {
             return d.child(lines(tr("没有此任务", "Task not found"), w, 14., 2, MUTED));
@@ -383,18 +377,19 @@ impl Nova {
             );
         }
         let restore = link(
-            label_box(w * 0.43, tr("恢复原版", "Restore"), ROTATE, FIELD),
+            controls::fit(win, w * 0.44, tr("恢复原版", "Restore"), ROTATE, Tone::Quiet),
             idle && current != saved,
             v,
             "asset-reset",
             |s| s.trial_asset(None),
         );
         d.child(
-            pos(0., h - 82., w, 39.)
+            pos(0., h - 82., w, 34.)
                 .flex_row()
-                .justify_between()
+                .items_center()
+                .gap(8.)
                 .child(link(
-                    label_box(w * 0.54, tr("添加素材", "Add asset"), PLUS, FIELD),
+                    controls::fit(win, w * 0.53, tr("添加素材", "Add asset"), PLUS, Tone::Secondary),
                     idle,
                     v,
                     "draft-import",
@@ -481,7 +476,7 @@ impl Nova {
             )));
         let shortcut = if cfg!(target_os = "macos") { "Cmd + Enter" } else { "Ctrl + Enter" };
         let ask = link(
-            label_box(w, tr("让 AI 修改草稿", "Revise draft with AI"), SPARK, PRIMARY),
+            controls::button(tr("让 AI 修改草稿", "Revise draft with AI"), SPARK, Tone::Primary),
             idle && !value.trim().is_empty() && self.composing.is_empty(),
             v,
             "draft-request",
@@ -493,7 +488,7 @@ impl Nova {
             .filter(|_| !self.settings.rules[4].auto)
             .map(|r| r.provider.as_str())
             .unwrap_or(tr("自动", "Auto"));
-        pos(22., 89., w, h)
+        pos(22., RAIL_BODY, w, h)
             .child(pos(0., 0., w, 28.).child(title(tr("想改哪里？", "What should change?"))))
             .child(link(area, idle, v, "draft-prompt", |s| {
                 s.typing = true;
@@ -516,7 +511,7 @@ impl Nova {
                     .child(measured_text(short(selected, 23), 12., LILAC, 520))
                     .child(measured_text(shortcut, 12., MUTED, 480)),
             )
-            .child(pos(0., h - 47., w, 40.).child(ask))
+            .child(pos(0., h - 38., w, controls::MAIN).flex_row().justify_end().child(ask))
     }
 }
 
@@ -553,33 +548,32 @@ fn change_summary(p: &Panel) -> String {
 }
 impl Nova {
     pub(super) fn trial_screen(&self, v: &Entity<Self>, p: &Panel, w: f32, h: f32, win: &Window) -> Div {
-        let pad = (w * 0.022).clamp(20., 36.);
-        let rw = (w * 0.32).clamp(348., 442.);
+        let pad = padding(w);
+        let rw = (w * 0.30).clamp(328., 420.);
         let lw = w - rw - 3. * pad;
-        let y = 83.;
+        let y = TOP;
         let height = h - y - pad;
         let ready = self.busy.is_none();
         let usable = ready && p.base.is_some();
         let mut root = div().size_full().bg(c(0x0b0e19));
-        let mut header =
-            pos(0., 0., w, 65.).bg(c(0x121523)).flex_row().px(pad).justify_between().items_center();
+        let mut header = pos(0., 0., w, controls::HEADER)
+            .bg(c(0x121523))
+            .flex_row()
+            .px(pad)
+            .justify_between()
+            .items_center();
         let left = row()
-            .gap(13.)
+            .gap(9.)
             .child(div().w(self.title_inset))
-            .child(action(
-                subtle(row().w(35.).h(35.).justify_center()).child(ico(LEFT, 20., INK)),
-                v,
-                "trial-back",
-                Nova::trial_back,
-            ))
-            .child(div().w(1.).h(18.).bg(c(LINE)))
-            .child(measured_text(tr("试改", "Try changes"), 15., LILAC, 630))
-            .child(measured_text("/", 15., MUTED, 400))
+            .child(action(controls::tool(LEFT), v, "trial-back", Nova::trial_back))
+            .child(controls::divider())
+            .child(measured_text(tr("试改", "Try changes"), 13., LILAC, 560))
+            .child(measured_text("/", 13., 0x676c87, 400))
             .child(measured_text(
                 short(p.base.as_ref().map(|s| s.plan.title.as_str()).unwrap_or(tr("草稿", "Draft")), 16),
-                16.,
+                14.,
                 INK,
-                650,
+                610,
             ));
         let discard = if p.confirming {
             tr("确认放弃", "Confirm discard")
@@ -587,10 +581,10 @@ impl Nova {
             tr("放弃草稿", "Discard draft")
         };
         let apply = tr("采纳修改", "Apply changes");
-        let mut right = row().gap(13.);
+        let mut right = row().gap(5.);
         if p.confirming {
             right = right.child(action(
-                label_box(107., tr("取消", "Cancel"), "", FIELD),
+                controls::header(tr("取消", "Cancel"), "", Tone::Quiet),
                 v,
                 "trial-cancel",
                 |s| {
@@ -600,14 +594,14 @@ impl Nova {
             ));
         }
         let del = if p.confirming {
-            label_box(152., discard, "", 0xa23550)
+            controls::header(discard, "", Tone::Danger)
         } else {
-            subtle(row().px(13.).h(36.)).child(measured_text(discard, size(discard, 139., 13.), SOFT, 520))
+            controls::header(discard, "", Tone::Quiet)
         };
         right = right.child(link(del, ready, v, "trial-discard", |s| s.trial_finish(false)));
         if !p.confirming {
             right = right.child(link(
-                label_box(155., apply, SAVE, PRIMARY),
+                controls::header(apply, SAVE, Tone::Primary),
                 usable && !p.original && p.modified(),
                 v,
                 "trial-accept",
@@ -615,25 +609,13 @@ impl Nova {
             ));
         }
         header = header.child(left).child(right);
-        root = root.child(header).child(pos(0., 64., w, 1.).bg(c(0x292d42)));
+        root = root.child(header).child(pos(0., controls::HEADER - 1., w, 1.).bg(c(0x292d42)));
         let mut stage = pos(pad, y, lw, height);
         let text =
             if p.original { tr("试玩原版", "Play original") } else { tr("试玩草稿", "Play draft") };
-        let play = chip(181., 40., 0x183937)
-            .border_color(c(0x32625b))
-            .gap(8.)
-            .child(ico(PLAY, 16., ACCENT))
-            .child(measured_text(text, size(text, 108., 13.), ACCENT, 610))
-            .child(
-                row()
-                    .rounded(5.)
-                    .h(20.)
-                    .px(6.)
-                    .bg(c(0x28524c))
-                    .child(measured_text("F5", 11., 0xacf5dd, 600)),
-            );
+        let play = controls::shortcut(win, lw * 0.34, text, PLAY, Tone::Play, "F5");
         stage = stage.child(
-            pos(0., 0., lw, 46.)
+            pos(0., 0., lw, 34.)
                 .flex_row()
                 .items_center()
                 .justify_between()
@@ -641,12 +623,16 @@ impl Nova {
                 .child(
                     row()
                         .gap(9.)
-                        .when(usable && !p.confirming, |d| d.child(super::phone_ui::entry(v, false, true)))
+                        .when(usable && !p.confirming, |d| d.child(super::phone_ui::entry(v, false)))
                         .child(link(play, usable, v, "draft-play", Nova::trial_play)),
                 ),
         );
-        let sh = height - 196.;
-        let mut frame = pos(0., 62., lw, sh)
+        let available = height - 158.;
+        let sh = p.preview.as_ref().map_or(available, |frame| {
+            available.min(((lw - 2.) * frame.size.1 / frame.size.0).round() + 2.)
+        });
+        let summary_y = 48. + sh + 16.;
+        let mut frame = pos(0., 48., lw, sh)
             .rounded(15.)
             .overflow_hidden()
             .bg(c(0x070912))
@@ -695,27 +681,21 @@ impl Nova {
         let ink = if self.alert && !self.status.is_empty() || p.confirming { 0xffaa9b } else { SOFT };
         stage = stage
             .child(
-                pos(1., height - 111., lw - 2., 25.)
+                pos(1., summary_y, lw - 2., 25.)
                     .flex_row()
                     .items_center()
                     .gap(8.)
                     .child(ico(if p.modified() { SAVE } else { LAYERS }, 16., ACCENT))
                     .child(measured_text(tag, 14., ACCENT, 610)),
             )
-            .child(pos(2., height - 80., lw - 9., 78.).child(lines(&content, lw - 12., 14., 3, ink)));
+            .child(pos(2., summary_y + 32., lw - 9., 64.).child(lines(&content, lw - 12., 14., 3, ink)));
         let export = tr("导出草稿 · Web", "Export draft · Web");
         if !p.confirming && !p.original && p.modified() {
             stage = stage.child(link(
-                subtle(
-                    pos(lw - 216., height - 117., 216., 36.)
-                        .flex_row()
-                        .justify_end()
-                        .items_center()
-                        .gap(8.)
-                        .px(8.),
-                )
-                .child(ico(EXPORT, 15., LILAC))
-                .child(measured_text(export, size(export, 172., 13.), LILAC, 560)),
+                controls::fit(win, 224., export, EXPORT, Tone::Quiet)
+                    .absolute()
+                    .right(0.)
+                    .top(summary_y - 3.),
                 usable,
                 v,
                 "draft-export",
@@ -733,12 +713,12 @@ impl Nova {
             return root.child(stage).child(rail);
         }
         let mut rail = glass(pos(w - rw - pad, y, rw, height), 1.)
-            .child(pos(22., 21., inner, 46.).child(self.trial_screen_tabs(v, p, inner, win)));
+            .child(pos(22., 17., inner, 34.).child(self.trial_screen_tabs(v, p, inner, win)));
         if p.base.is_some() {
             let rail_h = rail_height(w, h);
             let body = match p.section {
                 0 => self.trial_tuning(v, p, inner, rail_h),
-                1 => self.trial_assets(v, p, inner, rail_h),
+                1 => self.trial_assets(v, p, inner, rail_h, win),
                 _ => self.trial_ai(v, p, inner, rail_h),
             };
             rail = rail.child(body);
