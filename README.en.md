@@ -75,7 +75,7 @@ The build script fetches the required source modules at pinned public Git commit
 
 Use the [`$nova-performance` skill](.agents/skills/nova-performance/SKILL.md) to investigate frame pacing, memory and recording overhead. Match camera paths and quality settings, then measure drawing, readback and encoding separately. The [comparison script](.agents/skills/nova-performance/scripts/compare.py) checks frame order and summarizes repeated runs.
 
-`scripts/prepare.sh` pins [OP Studio](https://github.com/ZSeven-W/op-studio) and reads the exact [Jian UI](https://github.com/ZSeven-W/jian) revision from its `vendor/jian` submodule. Animation previews, shadows, and capture use the upstream implementations. Dependency updates replace `.deps/op`. Make source changes in the upstream repositories.
+`scripts/prepare.sh` pins [OP Studio](https://github.com/ZSeven-W/op-studio/commit/c0f8433121b75c0845e28c46d870f8fe5f5beb6e) and [Jian UI 0.5.0](https://github.com/ZSeven-W/jian/tree/v0.5.0) separately. Studio still declares Jian 0.2.x. Only the staged Studio manifest under `.deps/op` is adjusted so both projects build against the same Jian sources. Changing either pin refreshes the cache and leaves upstream working trees untouched.
 
 ### Visual references and 3D
 

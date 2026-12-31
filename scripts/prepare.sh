@@ -3,8 +3,12 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 oprev=c0f8433121b75c0845e28c46d870f8fe5f5beb6e
+# Keep Nova's UI on the published Jian snapshot while Studio still pins 0.2.x.
+jianrev=9f041f14a302621ff3158643c58d7cfd6ad02aff
+pins="$oprev $jianrev"
 dest=".deps/op"
-if [[ -f "$dest/docs/examples/linked-panel.op" && -f "$dest/.ready" && "$(cat "$dest/.ready")" == "$oprev" ]]; then exit 0; fi
+if [[ -f "$dest/docs/examples/linked-panel.op" && -f "$dest/vendor/jian/crates/jian-ui/Cargo.toml" &&
+      -f "$dest/.ready" && "$(cat "$dest/.ready")" == "$pins" ]]; then exit 0; fi
 mkdir -p .deps
 work=$(mktemp -d "$PWD/.deps/prepare.XXXXXXXX")
 trap 'rm -rf "$work"' EXIT
@@ -32,16 +36,20 @@ extract_sources() {
 extract_sources op-studio "$oprev" "${OP_REPO:-}" "$work/op" Cargo.toml LICENSE \
     docs/examples/{linked-panel,cad-gear,cad-rotor,cad-console,cad-wrench}.op \
     crates/op-{ai,ai-skills,editor-core,editor-ui,i18n,util}
-# The Studio commit pins both sources. Read the gitlink without cloning submodules.
-studio_repo="${OP_REPO:-$work/op-studio.git}"
-jianrev=$(git -C "$studio_repo" ls-tree "$oprev" -- vendor/jian | awk '$1=="160000" && $2=="commit" {print $3}')
-if [[ ! "$jianrev" =~ ^[0-9a-f]{40}$ ]]; then
-    echo "Missing vendor/jian gitlink in OP Studio $oprev" >&2
-    exit 1
-fi
 extract_sources jian "$jianrev" "${JIAN_REPO:-}" "$work/op/vendor/jian" Cargo.toml LICENSE \
     crates/jian-{a11y,core,gpu,kit,ops-schema,render,scene,text,ui,widgets} assets
-printf '%s\n' "$oprev" > "$work/op/.ready"
+# The six path dependency constraints also need to admit the new workspace
+# version. Change only that manifest in the staged export, never OP_REPO.
+manifest="$work/op/crates/op-editor-ui/Cargo.toml"
+awk '
+    /^jian-.*path = "..\/..\/vendor\/jian\/crates\/jian-/ {
+        replacements += sub(/version = "0\.2\.0"/, "version = \"0.5.0\"")
+    }
+    { print }
+    END { if (replacements != 6) exit 1 }
+' "$manifest" > "$work/ui.toml" || { echo "Review Studio Jian version constraints" >&2; exit 1; }
+mv "$work/ui.toml" "$manifest"
+printf '%s\n' "$pins" > "$work/op/.ready"
 if [[ -e "$dest" ]]; then
     if [[ ! -f "$dest/.ready" ]]; then
         echo "Unrecognized directory $dest. Move it aside before preparing dependencies." >&2

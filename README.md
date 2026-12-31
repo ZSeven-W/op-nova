@@ -189,7 +189,7 @@ python3 scripts/check-dispatch.py target/release/op-nova
 
 在 Codex 中使用 [`$nova-performance`](.agents/skills/nova-performance/SKILL.md) 定位帧率、内存和录制瓶颈。对比两次构建时，固定游戏轨迹和画质设置，分别记录绘制、像素读回和编码时间。可用[逐帧统计脚本](.agents/skills/nova-performance/scripts/compare.py) 检查帧序与汇总结果。
 
-`scripts/prepare.sh` 锁定 [OP Studio](https://github.com/ZSeven-W/op-studio) 的提交，并从该提交的 `vendor/jian` 读取 [Jian UI](https://github.com/ZSeven-W/jian) 版本。动画预览、阴影和录制直接使用上游实现。更新依赖时会重建 `.deps/op`，请在对应的上游仓库修改源码。
+`scripts/prepare.sh` 分别锁定 [OP Studio](https://github.com/ZSeven-W/op-studio/commit/c0f8433121b75c0845e28c46d870f8fe5f5beb6e) 和 [Jian UI 0.5.0](https://github.com/ZSeven-W/jian/tree/v0.5.0)。Studio 的清单仍要求 Jian 0.2.x，准备脚本只在 `.deps/op` 的构建副本中对齐版本。两个项目共用同一套 Jian 源码。任一提交变化都会刷新缓存，本地上游工作区不受影响。
 
 ### CLI 与 MCP
 
