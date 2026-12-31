@@ -1,7 +1,7 @@
 <p align="center"><img src="assets/nova.png" alt="OP Nova" width="104"></p>
 <h1 align="center">OP Nova · 星启</h1>
 <p align="center">An AI-native game engine for 2D and 3D games, from the first gameplay idea to a playable export.</p>
-<p align="center"><a href="https://github.com/ZSeven-W/op-nova/releases/tag/v0.3.2">Download v0.3.2</a> · <a href="README.md">简体中文</a> · <a href="examples/orbital-defense">Example project</a> · <a href="LICENSE">MIT</a></p>
+<p align="center"><a href="https://github.com/ZSeven-W/op-nova/releases/tag/v0.3.2">Download v0.3.2</a> · <a href="README.md">简体中文</a> · <a href="examples/orbital-defense">Example project</a> · <a href="ROADMAP.md">Roadmap (中文)</a> · <a href="LICENSE">MIT</a></p>
 
 <p align="center">
   <a href="https://github.com/ZSeven-W/op-nova/actions/workflows/ci.yml"><img alt="Build and test" src="https://github.com/ZSeven-W/op-nova/actions/workflows/ci.yml/badge.svg?branch=main"></a>
@@ -18,6 +18,8 @@ You work in the visual editor. AI agents use the CLI or one of 16 MCP tools to w
 OP Nova is written in Rust. [Jian UI](https://github.com/ZSeven-W/jian) renders the editor and 3D viewport. [OP Studio](https://github.com/ZSeven-W/op-studio) supplies model editing and GLB export.
 
 **Play first** · Start in an empty project with **Play & edit**. No account or model setup is needed. Press Esc to adjust the speed, target or health, then F5 to replay. Type a brief or paste a reference to switch to AI generation. [First game](docs/first-game.md) · [Benchmark](benchmarks/field/README.md) · [Godot feature comparison](docs/godot-coverage.md)
+
+**[Roadmap](ROADMAP.md)** · Recent projects and restorable versions come first, followed by direct 2D and 3D level editing, reproducible input tests, and save games. These are proposals. The [draft editor](docs/try-changes.md) and [phone playtests](docs/phone-playtest.md) are already on `main` after v0.3.2.
 
 **Switch languages** from the start screen or project menu. Choose one of [18 languages](docs/languages.md) or use the system default. New examples, AI output instructions and bundled player labels follow this setting. Switching languages leaves existing project text, scripts and filenames unchanged.
 
