@@ -20,8 +20,10 @@ let surface,
   top,
   touch;
 const physical = new Set(), virtual = new Set();
+const overlay = !host && window.NovaPlatform && window.NovaPlatform.controls;
+const padContext = overlay ? overlay.getContext("2d") : null;
 const pad = typeof novaTouch === "function"
-  ? novaTouch(ctx, (k, on, cancel) => key(k, on, virtual, cancel),
+  ? novaTouch(padContext || ctx, (k, on, cancel) => key(k, on, virtual, cancel),
       !!host || !!(window.matchMedia && window.matchMedia("(pointer: coarse)").matches))
   : null;
 const decode = (s) =>
@@ -35,6 +37,10 @@ function resize() {
   const d = Math.min(2, (host ? m.pixelRatio : window.devicePixelRatio) || 1, 2048 / Math.max(w, h, 1));
   if (canvas.width !== Math.round(w * d)) canvas.width = Math.round(w * d);
   if (canvas.height !== Math.round(h * d)) canvas.height = Math.round(h * d);
+  if (overlay) {
+    overlay.width = canvas.width;
+    overlay.height = canvas.height;
+  }
   const safe = m && m.safeArea;
   const x = safe ? safe.left : 0,
     y = safe ? safe.top : 0;
@@ -100,9 +106,14 @@ function pointer(p, press, release) {
   }
   if (release) input.fire = false;
 }
+let resizePending = false;
 function background(value) {
   hidden = value;
   clear();
+  if (!hidden && resizePending) {
+    resizePending = false;
+    resize();
+  }
 }
 function finger(id, p, phase) {
   if (hidden || !step) return;
@@ -121,7 +132,8 @@ function finger(id, p, phase) {
 }
 function resized() {
   clear();
-  resize();
+  if (hidden) resizePending = true;
+  else resize();
 }
 if (host) {
   const touches = (phase) => (e) => {
@@ -346,14 +358,14 @@ function tick(now) {
       last = now;
       if (pad) input.touch = pad.touch;
       const [commands, result] = JSON.parse(step(dt, JSON.stringify(input), pad && pad.observe));
-      if (pad && ctx.clearRect && (left > 0 || top > 0)) {
+      if (padContext) padContext.clearRect(0, 0, overlay.width, overlay.height);
+      if (pad && !padContext && ctx.clearRect && (left > 0 || top > 0)) {
         // Remove controls previously drawn in the unused letterbox.
         ctx.clearRect(-left / scale, -top / scale, W + 2 * left / scale, H + 2 * top / scale);
       }
       paint(commands, dt);
       if (pad && !result) pad.draw();
       if (host && host.painted) host.painted();
-      if (!host && window.NovaPlatform) window.NovaPlatform.painted();
       end = result;
       input.hit = {};
       input.dx = input.dy = 0;
@@ -365,6 +377,7 @@ function tick(now) {
         text(msg, W / 2, H / 2, Math.min(26, (W - 60) / Math.max(1, msg.length)), "#e4e6f1", "center");
         text("点击再玩一局", W / 2, H / 2 + 87, 27, "#75f0ca", "center");
       }
+      if (!host && window.NovaPlatform) window.NovaPlatform.painted(now, !!end);
     }
     requestAnimationFrame(tick);
   } catch (e) {

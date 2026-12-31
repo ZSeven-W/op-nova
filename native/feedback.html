@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="__LANG__">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<title>OP Nova</title>
+<style>
+:root{color-scheme:dark;font-family:system-ui,sans-serif;color:#f1f3ff;background:#0b0e19}
+*{box-sizing:border-box}body{margin:0;min-height:100vh;background:radial-gradient(ellipse 85% 450px at 12% 0%,#272446,transparent)}
+main{max-width:1020px;margin:auto;padding:50px 24px}
+header{display:flex;align-items:center;gap:16px;font-weight:650;color:#cbb8ff;font-size:14px}
+header span{color:#8be8d0;padding:5px 11px;background:#234044;border-radius:8px;font-size:13px}
+h1{margin:16px 0 30px;font-size:clamp(24px,4vw,39px);letter-spacing:-.02em;overflow-wrap:anywhere}
+article{display:grid;grid-template-columns:minmax(0,1fr);gap:26px;padding:24px;background:#151827e8;border:1px solid #353a51;border-radius:19px;margin-bottom:16px}
+article.media{grid-template-columns:minmax(0,3fr) minmax(220px,2fr)}
+section{min-width:0}h2{color:#99a3c5;font-size:14px;letter-spacing:.04em;margin:5px 0 12px}
+p{line-height:1.65;white-space:pre-wrap;overflow-wrap:anywhere;font-size:17px;margin:0}
+figure{margin:0;position:relative;border-radius:11px;overflow:hidden;width:100%;background:#0a0c15}
+.portrait{max-width:231px;margin:auto}img{width:100%;display:block}
+i{position:absolute;transform:translate(-50%,-50%);border-radius:50%;width:23px;height:23px;border:2px solid white;background:#ff44663d;box-shadow:0 0 0 2px #ff476f,0 3px 15px #0009}
+i::after{content:"";position:absolute;inset:6px;border-radius:100%;background:white}
+.controls{display:flex;align-items:center;margin-top:13px;gap:8px;flex-wrap:wrap}
+button{border:1px solid #3b425e;background:#24293e;color:#f6f6ff;cursor:pointer;padding:8px 12px;min-width:36px;min-height:36px;font:inherit;font-weight:600;font-size:14px;border-radius:9px}
+button:first-child{background:#704adb;border-color:#9b82fd}button.jump{color:#92f3d6}
+button:disabled{opacity:.45;cursor:default}
+input{width:100%;accent-color:#a48cff;margin:14px 0 0}time{margin-left:auto;color:#bbc3de;font-size:13px;font-variant-numeric:tabular-nums}
+@media(max-width:730px){main{padding:30px 15px}article.media{grid-template-columns:1fr}article{padding:16px;gap:14px}}
+</style>
+</head>
+<body>
+<main><header>OP Nova<span></span></header><h1></h1></main>
+<script type="application/json" id="source">__REPORT__</script>
+<script>
+"use strict";
+const data = JSON.parse(document.getElementById("source").textContent);
+const main = document.querySelector("main");
+const node = (parent, name, text) => {
+  const el = document.createElement(name);
+  if (text != null) el.textContent = text;
+  parent.append(el);
+  return el;
+};
+document.title = data.title + " · " + data.heading;
+document.querySelector("header span").textContent = data.edition;
+document.querySelector("h1").textContent = document.title;
+for (const [index, note] of data.rows.entries()) {
+  const card = node(main, "article");
+  const content = document.createElement("section");
+  node(content, "h2", data.number + "  " + String(index + 1).padStart(2,"0"));
+  node(content, "p", note.text);
+  if (note.clip) {
+    card.className = "media";
+    const {frames, mark, portrait} = note.clip;
+    const stage = node(card,"section");
+    const view = node(stage, "figure");
+    if (portrait) view.className = "portrait";
+    const img = node(view, "img");
+    img.alt = data.timeline;
+    const ring = node(view, "i");
+    if (mark) {
+      ring.style.left = mark.x / 10 + "%";
+      ring.style.top = mark.y / 10 + "%";
+    }
+    const range = node(stage, "input");
+    range.type = "range"; range.min = 0; range.max = frames.length - 1;
+    range.setAttribute("aria-label",data.timeline);
+    const buttons = node(stage, "div");
+    buttons.className = "controls";
+    const toggle = node(buttons, "button",data.play);
+    const prev = node(buttons,"button","‹"), next = node(buttons,"button","›");
+    prev.setAttribute("aria-label",data.previous); next.setAttribute("aria-label",data.next);
+    const jump = node(buttons,"button",data.marker);
+    jump.className = "jump"; jump.hidden = !mark;
+    const clock = node(buttons,"time");
+    let timer, current;
+    function pause() {
+      clearTimeout(timer); timer = null; toggle.textContent = data.play;
+    }
+    function show(i) {
+      current = Math.max(0,Math.min(i,frames.length-1));
+      img.src = "data:image/jpeg;base64,"+frames[current][1];
+      ring.hidden = !mark || mark.frame !== current;
+      range.value = current;
+      clock.textContent = (frames[current][0]/1000).toFixed(2)+" / "+(frames.at(-1)[0]/1000).toFixed(2)+" s";
+      prev.disabled = current === 0;
+      next.disabled = current === frames.length-1;
+    }
+    function advance() {
+      if (current+1===frames.length) {pause();return;}
+      timer=setTimeout(()=>{show(current+1);advance()},frames[current+1][0]-frames[current][0]);
+    }
+    toggle.onclick=()=>{
+      if(timer!=null){pause();return}
+      if(current+1===frames.length)show(0);
+      toggle.textContent=data.pause;advance();
+    };
+    prev.onclick=()=>{pause();show(current-1)};
+    next.onclick=()=>{pause();show(current+1)};
+    jump.onclick=()=>{pause();show(mark.frame)};
+    range.oninput=()=>{pause();show(Number(range.value))};
+    show(mark ? mark.frame : frames.length-1);
+    if (frames.length===1){range.remove();buttons.remove();}
+    document.addEventListener("visibilitychange",()=>{if(document.hidden)pause()});
+  }
+  card.append(content);
+}
+</script>
+</body>
+</html>

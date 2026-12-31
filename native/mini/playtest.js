@@ -31,10 +31,10 @@ const sheet = document.createElement("dialog");
 sheet.id = "nova-note";
 sheet.setAttribute("aria-labelledby", "nova-question");
 sheet.innerHTML =
-  '<div class="edition"></div><h1 id="nova-question"></h1>' +
+  '<div class="form"><div class="edition"></div><h1 tabindex="-1" autofocus id="nova-question"></h1>' +
   '<textarea maxlength="180" rows="4" aria-labelledby="nova-question"></textarea>' +
   '<div class="foot"><output aria-live="polite"></output><span></span></div>' +
-  '<div class="actions"><button type="button" id="back"></button><button type="button" id="submit"></button></div>';
+  '<div class="actions"><button type="button" id="back"></button><button type="button" id="submit"></button></div></div>';
 document.body.append(trigger, sheet);
 const field = sheet.querySelector("textarea");
 const send = sheet.querySelector("#submit");
@@ -51,19 +51,25 @@ function refresh() {
   count.textContent = field.value.length + " / 180";
   send.disabled = busy || field.value.trim().length === 0;
   field.readOnly = busy;
+  back.disabled = busy;
+  if (media) media.lock(busy);
 }
 field.oninput = () => { result.textContent = ""; refresh(); };
-trigger.onclick = () => {
+const media = labels.attachments ? captureTools(sheet, trigger, showFeedback, labels) : null;
+function showFeedback() {
   if (!pause || sheet.open) return;
   pause(true);
   result.textContent = "";
   refresh();
   sheet.showModal();
-  field.focus();
-};
+  if (!media) field.focus();
+}
+trigger.onclick = () => media ? media.click() : showFeedback();
+sheet.addEventListener("cancel", (e) => { if (busy) e.preventDefault(); });
 back.onclick = () => sheet.close();
 sheet.onclose = () => {
   if (sheet.open) return;
+  if (media) media.close();
   trigger.blur();
   pause(false);
 };
@@ -78,12 +84,15 @@ send.onclick = async () => {
   busy = true;
   refresh();
   try {
-    const response = await post("note", field.value.trim());
+    const text = field.value.trim();
+    const clip = media && media.payload(text);
+    const response = await post(clip ? "clip" : "note", clip || text);
     if (response.status === 429) {
       result.textContent = labels.full;
       return;
     }
     if (!response.ok) throw Error();
+    if (media) media.reset();
     result.textContent = labels.sent;
     field.value = "";
   } catch {
@@ -93,9 +102,20 @@ send.onclick = async () => {
     refresh();
   }
 };
+// Keep virtual controls on their own transparent layer in the test view.
+// They remain available to the player but never obscure an attached frame.
+let controls = null;
+if (media && (navigator.maxTouchPoints || window.matchMedia("(pointer: coarse)").matches)) {
+  controls = document.createElement("canvas");
+  controls.id = "nova-control-surface";
+  controls.setAttribute("aria-hidden","true");
+  document.getElementById("play").after(controls);
+}
 window.NovaPlatform = {
+  controls,
   bind(listener) { pause = listener; },
-  painted() {
+  painted(now, ended) {
+    if (media) media.painted(now, ended);
     if (!notified) {
       notified = true;
       trigger.hidden = false;

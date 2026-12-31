@@ -30,7 +30,7 @@ jobs:
           node --check native/wechat/play.js
           for script in native/mini/*.js native/mini/*.mjs; do node --check "$script"; done
           node scripts/verify-templates.cjs
-          for script in examples/instant/*.js benchmarks/field/field.js scripts/check-starters.cjs scripts/check-creators.cjs scripts/check-touch.cjs scripts/check-phone.cjs; do node --check "$script"; done
+          for script in examples/instant/*.js benchmarks/field/field.js scripts/check-starters.cjs scripts/check-creators.cjs scripts/check-touch.cjs scripts/check-phone.cjs scripts/check-phone-clips.cjs; do node --check "$script"; done
           python3 scripts/check-locales.py
           python3 -m compileall -q scripts
           for script in scripts/*.sh native/*.sh; do bash -n "$script"; done

@@ -102,7 +102,7 @@ python3 scripts/record-demo.py --binary "out/OP Nova.app/Contents/MacOS/op-nova"
 
 ### 在手机上试一局
 
-**开发版功能。** 点 F5 旁的手机图标，同一 Wi-Fi 下扫码即可试玩。朋友可以直接在游戏里发来反馈。选中一条建议，点「结束并带入试改」，修改文字后再决定要不要发给 AI。支持原版和草稿。[手机试玩与触控设置](docs/phone-playtest.md)
+**开发版功能。** 点 F5 旁的手机图标，同一 Wi-Fi 下扫码即可试玩。朋友可以发截图或 6 秒游戏回放，直接标出问题。你可以在 Nova 里逐帧看、保存离线记录，再把文字和坐标带入试改。画面不会发给 AI。[手机试玩与触控设置](docs/phone-playtest.md)
 
 ### 用参考画面开始
 

@@ -104,10 +104,14 @@ pub fn models(name: &str, k: usize) -> Vec<String> {
     names
 }
 pub fn bin_dirs() -> Vec<PathBuf> {
-    // The onboarding subprocess must never discover real signed-in CLIs.
+    // Isolated UI subprocesses must never discover real signed-in CLIs.
+    // A background provider probe can outlive the temporary language home.
     #[cfg(test)]
-    if let Some(root) = std::env::var_os("OP_NOVA_SETUP_FIXTURE") {
-        return vec![PathBuf::from(root).join("bin")];
+    if ["OP_NOVA_SETUP_FIXTURE", "OP_NOVA_LOCALE_TEST", "OP_NOVA_TEST_LANGUAGE_HOME"]
+        .iter()
+        .any(|name| std::env::var_os(name).is_some())
+    {
+        return vec![support().join("bin")];
     }
     let h = home();
     let base = support().join("Harness");

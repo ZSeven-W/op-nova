@@ -1,6 +1,7 @@
 //! A playtest is a frozen, short-lived Web export. Feedback goes to a review
 //! screen and only becomes editable text after the creator selects a note.
 use crate::{
+    feedback::{Note, Viewer},
     i18n::{self, tr},
     library::Library,
     phone_http::{self, Files, Network, Server},
@@ -26,6 +27,7 @@ const MAX_BYTES: u64 = 128 * 1024 * 1024;
 pub struct Source {
     pub title: String,
     pub draft: bool,
+    pub portrait: bool,
     revision: String,
 }
 impl Source {
@@ -39,7 +41,8 @@ impl Source {
             let id = snap.fingerprint(lib)?;
             (snap, id)
         };
-        Ok(Self { title: snap.plan.title, draft, revision })
+        let portrait = snap.program()?.portrait;
+        Ok(Self { title: snap.plan.title, draft, revision, portrait })
     }
     fn read_locked(&self, lib: &Library) -> Result<(Snapshot, Option<Draft>)> {
         if self.draft {
@@ -54,16 +57,14 @@ impl Source {
     pub fn label(&self) -> &'static str {
         if self.draft { tr("草稿", "Draft") } else { tr("原版", "Original") }
     }
-    pub fn web(&self, lib: &Library) -> Result<Files> {
+    pub fn web(&self, lib: &Library, attachments: bool) -> Result<Files> {
         let tmp = tempfile::tempdir()?;
-        let portrait;
         {
             let _lock = lib.lock()?;
             let (base, draft) = self.read_locked(lib)?;
             if let Some(d) = &draft {
                 d.validate(lib, &base)?;
             }
-            portrait = base.program()?.portrait;
             crate::mini::playtest_files(lib, base.plan, draft.as_ref(), tmp.path())?;
             self.read_locked(lib)?;
         }
@@ -71,6 +72,7 @@ impl Source {
         let html = std::str::from_utf8(&files["index.html"])?;
         let html = html
             .replace("default-src 'none';", "default-src 'none'; connect-src 'self';")
+            .replace("img-src 'self';", "img-src 'self' data:;")
             .replace("</head>", "<link rel=\"stylesheet\" href=\"playtest.css\" /></head>")
             .replace(
                 "<script src=\"runtime.js\">",
@@ -79,7 +81,18 @@ impl Source {
         let labels = json!({
             "edition":self.label(),
             "title":self.title,
-            "portrait":portrait,
+            "portrait":self.portrait,
+            "attachments":attachments,
+            "still":tr("附上截图","Add screenshot"),
+            "capture":tr("录制 6 秒","Record 6s"),
+            "mark":tr("点画面标记问题位置","Tap the image to mark a spot"),
+            "remove":tr("移除","Remove"),
+            "stop":tr("停止录制","Stop recording"),
+            "recordError":tr("无法获取画面，仍可发送文字。","Cannot capture the game. You can still send text."),
+            "consent":tr("只附游戏画面，创作者可以保存。","Only the game is captured. The creator can save it."),
+            "position":tr("标记位置","Marked position"),
+            "replay":tr("回放","Replay"),
+            "pause":tr("暂停","Pause"),
             "rotate":tr("横过手机，画面更大","Turn your phone sideways for a larger view"),
             "full":tr("这次试玩的反馈已满。","The feedback limit has been reached."),
             "feedback":tr("试玩反馈","Feedback"),
@@ -91,7 +104,8 @@ impl Source {
             "failed":tr("未能发送，请确认试玩仍在进行。","Could not send. Check that the playtest is still active."),
         });
         let js = format!(
-            "(() => {{\nconst labels = {labels};\n{}\n}})();",
+            "(() => {{\nconst labels = {labels};\n{}\n{}\n}})();",
+            if attachments { include_str!("../native/mini/capture.js") } else { "" },
             include_str!("../native/mini/playtest.js")
         );
         files.insert("index.html".into(), html.into_bytes());
@@ -166,7 +180,9 @@ pub struct Running {
     pub matrix: Matrix,
     pub seconds: u64,
     pub opened: bool,
-    pub notes: Vec<String>,
+    pub notes: Vec<Note>,
+    pub viewer: Option<Viewer>,
+    pub saved: Option<(usize, std::path::PathBuf)>,
     pub selected: usize,
 }
 impl Running {
@@ -174,8 +190,9 @@ impl Running {
         let now = self.server.remaining();
         let notes = self.server.notes();
         let opened = self.server.opened();
-        if now == self.seconds && self.notes == notes && self.opened == opened {
-            return false;
+        let redraw = self.viewer.as_mut().is_some_and(Viewer::tick);
+        if now == self.seconds && self.notes.len() == notes.len() && self.opened == opened {
+            return redraw;
         }
         // Keep the note being read in place when another player writes in.
         self.selected = self.selected.min(notes.len().saturating_sub(1));
@@ -213,10 +230,24 @@ impl Sheet {
         };
         self.pending = None;
         let start = || -> Result<Running> {
-            let server = Server::start(self.networks[self.index], output?, phone_http::TIMEOUT)?;
+            let server = Server::start(
+                self.networks[self.index],
+                output?,
+                phone_http::TIMEOUT,
+                Some(self.source.portrait),
+            )?;
             let matrix = qr(&server.url)?;
             let seconds = server.remaining();
-            Ok(Running { server, matrix, seconds, opened: false, notes: vec![], selected: 0 })
+            Ok(Running {
+                server,
+                matrix,
+                seconds,
+                opened: false,
+                notes: vec![],
+                selected: 0,
+                viewer: None,
+                saved: None,
+            })
         };
         match start() {
             Ok(r) => self.running = Some(r),
@@ -226,7 +257,7 @@ impl Sheet {
     }
     pub fn current_note(&self) -> Option<&str> {
         let r = self.running.as_ref()?;
-        r.notes.get(r.selected).map(String::as_str)
+        r.notes.get(r.selected).map(|n| n.text.as_str())
     }
 }
 
@@ -281,17 +312,74 @@ impl Nova {
         let lib = self.lib.clone();
         thread::spawn(i18n::inherit(move || {
             // Only tick() on the still-open sheet may start a listener.
-            let _ = tx.send(src.web(&lib));
+            let _ = tx.send(src.web(&lib, true));
         }));
         Ok(())
     }
+    pub fn phone_player(&self) -> Option<&Viewer> {
+        self.phone.as_ref()?.running.as_ref()?.viewer.as_ref()
+    }
+    pub fn phone_player_mut(&mut self) -> Option<&mut Viewer> {
+        self.phone.as_mut()?.running.as_mut()?.viewer.as_mut()
+    }
+    pub fn phone_view(&mut self) -> Result<()> {
+        let s = self.phone.as_mut().context(trial::stale())?;
+        let r = s.running.as_mut().context(trial::stale())?;
+        let clip = r.notes.get(r.selected).and_then(|n| n.clip.clone()).context(trial::stale())?;
+        r.viewer = Some(Viewer::new(clip));
+        s.error.clear();
+        Ok(())
+    }
+    pub fn phone_save(&mut self) -> Result<()> {
+        let s = self.phone.as_mut().context(trial::stale())?;
+        let r = s.running.as_mut().context(trial::stale())?;
+        s.error.clear();
+        if let Some((count, path)) = &r.saved
+            && *count == r.notes.len()
+            && path.is_file()
+            && !path.is_symlink()
+        {
+            if let Err(e) = crate::platform::open(path) {
+                s.error = e.to_string();
+            }
+        } else {
+            match crate::feedback_report::save(&self.lib, &s.source, &r.notes) {
+                Ok(path) => r.saved = Some((r.notes.len(), path)),
+                Err(e) => s.error = e.to_string(),
+            }
+        }
+        Ok(())
+    }
+    pub fn phone_key(&mut self, key: &winit::keyboard::Key) -> Result<()> {
+        use winit::keyboard::{Key, NamedKey::*};
+        if *key == Key::Named(Escape) {
+            return self.phone_close();
+        }
+        if let Some(v) = self.phone_player_mut() {
+            match key {
+                Key::Named(Space) => v.toggle(),
+                Key::Named(ArrowLeft) => v.select(v.index.saturating_sub(1)),
+                Key::Named(ArrowRight) => v.select(v.index + 1),
+                Key::Named(Home) => v.select(0),
+                Key::Named(End) => v.select(v.clip.frames.len() - 1),
+                _ => (),
+            }
+        }
+        Ok(())
+    }
     pub fn phone_close(&mut self) -> Result<()> {
+        if let Some(r) = self.phone.as_mut().and_then(|s| s.running.as_mut())
+            && r.viewer.take().is_some()
+        {
+            return Ok(());
+        }
         self.phone = None;
         Ok(())
     }
     pub fn phone_feedback(&mut self) -> Result<()> {
         let sheet = self.phone.as_ref().context(trial::stale())?;
-        let note = sheet.current_note().context(trial::stale())?.to_owned();
+        let r = sheet.running.as_ref().context(trial::stale())?;
+        let note = r.notes.get(r.selected).context(trial::stale())?.request();
         let source = sheet.source.clone();
         let result = (|| -> Result<()> {
             {
@@ -338,13 +426,15 @@ impl Nova {
 // session requires a specific, locally assigned private IPv4 address.
 pub fn cli(lib: &Library, args: &[String]) -> Result<()> {
     let mut draft = false;
+    let mut save = false;
     let mut ip = Ipv4Addr::LOCALHOST;
     let mut args = args.iter();
     while let Some(option) = args.next() {
         match option.as_str() {
             "--draft" => draft = true,
+            "--save-feedback" => save = true,
             "--bind" => ip = args.next().context("Expected --bind IPv4")?.parse()?,
-            _ => bail!("playtest [--draft] [--bind IP]"),
+            _ => bail!("playtest [--draft] [--bind IP] [--save-feedback]"),
         }
     }
     let network = phone_http::networks()
@@ -352,7 +442,8 @@ pub fn cli(lib: &Library, args: &[String]) -> Result<()> {
         .find(|n| n.ip == ip)
         .context("Choose a private IPv4 address assigned to this computer")?;
     let src = Source::choose(lib, draft, None)?;
-    let server = Server::start(network, src.web(lib)?, phone_http::TIMEOUT)?;
+    let server =
+        Server::start(network, src.web(lib, save)?, phone_http::TIMEOUT, save.then_some(src.portrait))?;
     let (tx, rx) = mpsc::channel();
     thread::spawn(move || {
         let mut line = String::new();
@@ -371,7 +462,11 @@ pub fn cli(lib: &Library, args: &[String]) -> Result<()> {
             ready = true;
         }
         for note in server.notes().into_iter().skip(seen) {
-            println!("{}", json!({"event":"feedback","text":note}));
+            let mut msg = json!({"event":"feedback","text":note.text});
+            if let Some(c) = &note.clip {
+                msg["clip"] = json!({"frames":c.frames.len(),"duration_ms":c.duration(),"mark":c.mark});
+            }
+            println!("{}", msg);
             seen += 1;
         }
         std::io::stdout().flush()?;
@@ -379,7 +474,11 @@ pub fn cli(lib: &Library, args: &[String]) -> Result<()> {
             break;
         }
     }
-    drop(server);
+    let notes = server.finish();
+    if save && !notes.is_empty() {
+        let path = crate::feedback_report::save(lib, &src, &notes)?;
+        println!("{}", json!({"event":"report","path":path,"count":notes.len()}));
+    }
     println!("{}", json!({"event":"stopped"}));
     Ok(())
 }

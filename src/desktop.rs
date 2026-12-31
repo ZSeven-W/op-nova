@@ -144,10 +144,7 @@ pub(crate) fn dimension_key(
 
 pub(crate) fn key(s: &mut Nova, key: &Key, text: Option<&str>, mods: ModifiersState) -> Result<()> {
     if s.phone.is_some() {
-        if *key == Key::Named(NamedKey::Escape) {
-            s.phone_close()?;
-        }
-        return Ok(());
+        return s.phone_key(key);
     }
     if *key == Key::Named(NamedKey::Escape) && (s.session.is_some() || s.return_mode.is_some()) {
         return s.stop_game();
@@ -639,7 +636,14 @@ impl ApplicationHandler for Desktop {
             WindowEvent::CursorMoved { position, .. } => {
                 self.cursor = Point2D::new(position.x as f32, position.y as f32) / scale;
                 host.mouse_move(self.cursor, mods);
-                if host.read_entity(view, |s| s.drag.is_some() || s.immersive) {
+                if host.read_entity(view, |s| s.phone_player().is_some_and(|p| p.track.is_some())) {
+                    host.update_entity(view, |s, cx| {
+                        if let Some(p) = s.phone_player_mut() {
+                            p.scrub(self.cursor.x);
+                        }
+                        cx.notify();
+                    });
+                } else if host.read_entity(view, |s| s.drag.is_some() || s.immersive) {
                     host.update_entity(view, |s, cx| {
                         s.show_controls();
                         s.drag_to(self.cursor);
@@ -660,6 +664,9 @@ impl ApplicationHandler for Desktop {
                     host.mouse_down(self.cursor, MouseButton::Left, mods, 1);
                 } else {
                     host.update_entity(view, |s, cx| {
+                        if let Some(p) = s.phone_player_mut() {
+                            p.track = None;
+                        }
                         s.release(self.cursor);
                         cx.notify()
                     });
@@ -692,7 +699,12 @@ impl ApplicationHandler for Desktop {
             }),
             WindowEvent::Focused(false) => {
                 self.keys = ModifiersState::empty();
-                host.update_entity(view, |s, _| s.drag = None)
+                host.update_entity(view, |s, _| {
+                    s.drag = None;
+                    if let Some(p) = s.phone_player_mut() {
+                        p.track = None;
+                    }
+                })
             }
             WindowEvent::ModifiersChanged(m) => self.keys = m.state(),
             WindowEvent::Ime(Ime::Commit(t)) => host.update_entity(view, |s, cx| {
@@ -792,6 +804,7 @@ impl ApplicationHandler for Desktop {
                     .as_ref()
                     .is_some_and(|p| p.machine.as_ref().is_some_and(|m| !m.paused && m.end.is_none()))
                     || s.arena.is_some()
+                    || s.phone_player().is_some_and(|p| p.playing())
                     || s.mode == 3 && (s.lab.attack.is_some() || s.replay.is_some())
             }) {
             16

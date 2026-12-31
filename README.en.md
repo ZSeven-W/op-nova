@@ -111,7 +111,7 @@ Open **OP Nova.app**. The editor uses your previous default project and settings
 
 ### Playtest on a phone
 
-**Development build.** Choose the phone icon next to F5, start a local session and scan the code on the same trusted Wi-Fi. Test the original or a draft, play with touch controls and review player feedback before sending a change request to AI. [Phone setup and controls](docs/phone-playtest.md#phone-playtests)
+**Development build.** Choose the phone icon next to F5, start a local session and scan the code on the same trusted Wi-Fi. Players can attach a screenshot or a six-second clip and mark a spot. Review it frame by frame, save an offline report and bring the note and coordinates into a draft. No media goes to AI. [Phone setup and controls](docs/phone-playtest.md#phone-playtests)
 
 ## Turn-based game and gallery exports
 

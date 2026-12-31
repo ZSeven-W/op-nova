@@ -1,6 +1,8 @@
 //! A dedicated playtest view. The thumbnail and F5 use the same game renderer.
 use super::*;
 use crate::phone::{Running, Sheet};
+#[path = "phone_review.rs"]
+mod review;
 
 const PHONE: &str =
     "M8 2.5h8a2 2 0 0 1 2 2v15a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2v-15a2 2 0 0 1 2-2ZM10.5 18.5h3";
@@ -58,7 +60,8 @@ impl Nova {
     pub(super) fn phone_screen(&self, v: &Entity<Self>, s: &Sheet, w: f32, h: f32, win: &Window) -> Div {
         let cover = s.art.get("background").and_then(|f| self.cache.get(f));
         let overlay = pos(0., 0., w, h).bg(Color::rgba_u8(7, 9, 21, 0.75));
-        let live = s.running.as_ref().is_some_and(|session| session.seconds > 0);
+        let live =
+            s.running.as_ref().is_some_and(|session| session.seconds > 0 && session.viewer.is_none());
         let mut root =
             div().size_full().bg(c(0x0b0e19)).child(design_ui::backdrop(w, h, cover)).child(overlay);
         let heading = row()
@@ -77,6 +80,16 @@ impl Nova {
                     .child(txt(s.source.label(), 12., MINT, 590).measured()),
             );
         let close = if live { tr("结束试玩", "End test") } else { tr("返回", "Back") };
+        let mut actions = row().gap(12.);
+        if let Some(r) = s.running.as_ref().filter(|r| !r.notes.is_empty()) {
+            let saved = r.saved.as_ref().is_some_and(|(n, path)| *n == r.notes.len() && path.is_file());
+            let label =
+                if saved { tr("打开记录", "Open report") } else { tr("保存记录", "Save report") };
+            let save = chip(152., 36., FIELD)
+                .child(ico(if saved { OPEN } else { EXPORT }, 15., LILAC))
+                .child(text_fit(win, label, 114., 13., INK, 580));
+            actions = actions.child(action(save, v, "phone-save", Self::phone_save));
+        }
         let nav = pos(0., 0., w, 64.)
             .px(22.)
             .flex_row()
@@ -84,23 +97,30 @@ impl Nova {
             .justify_between()
             .bg(Color::rgba_u8(13, 15, 28, 0.92))
             .child(heading)
-            .child(action(
-                subtle(row().h(38.).gap(9.).px(11.))
-                    .child(ico(if live { CLOSE } else { LEFT }, 16., INK))
-                    .child(txt(close, 13., INK, 600).measured())
-                    .child(
-                        row()
-                            .bg(c(0x2e3148))
-                            .h(21.)
-                            .px(6.)
-                            .rounded(5.)
-                            .child(txt("Esc", 11., SOFT, 560).measured()),
-                    ),
-                v,
-                "phone-close",
-                Self::phone_close,
-            ));
+            .child(
+                actions.child(action(
+                    subtle(row().h(38.).gap(9.).px(11.))
+                        .child(ico(if live { CLOSE } else { LEFT }, 16., INK))
+                        .child(txt(close, 13., INK, 600).measured())
+                        .child(
+                            row()
+                                .bg(c(0x2e3148))
+                                .h(21.)
+                                .px(6.)
+                                .rounded(5.)
+                                .child(txt("Esc", 11., SOFT, 560).measured()),
+                        ),
+                    v,
+                    "phone-close",
+                    Self::phone_close,
+                )),
+            );
         root = root.child(nav);
+        if let Some(r) = &s.running
+            && let Some(player) = &r.viewer
+        {
+            return root.child(review::screen(v, s, r, player, w, h, win));
+        }
         let width = (w * 0.76).clamp(856., 990.);
         let height = (h * 0.62).clamp(452., 510.);
         let left = (width * 0.46).round();
@@ -336,6 +356,22 @@ fn live_panel(v: &Entity<Nova>, s: &Sheet, r: &Running, w: f32, h: f32, win: &Wi
         );
     }
     let mut items = row().gap(8.);
+    let clip = r.notes.get(r.selected).and_then(|n| n.clip.as_ref());
+    if let Some(c) = clip {
+        let (label, icon) = if c.frames.len() > 1 {
+            (tr("回放", "Replay"), PLAY)
+        } else {
+            (tr("查看截图", "Screenshot"), PHOTO)
+        };
+        items = items.child(action(
+            chip(122., 34., ACTIVE)
+                .child(ico(icon, 15., LILAC))
+                .child(text_fit(win, label, 86., 13., INK, 590)),
+            v,
+            "phone-view",
+            Nova::phone_view,
+        ));
+    }
     if r.notes.len() > 1 {
         let count = r.notes.len();
         let flip = |step, id, symbol| {
@@ -360,7 +396,7 @@ fn live_panel(v: &Entity<Nova>, s: &Sheet, r: &Running, w: f32, h: f32, win: &Wi
             .child(row().gap(9.).child(ico(MESSAGE, 16., LILAC)).child(text_fit(
                 win,
                 tr("试玩反馈", "Feedback"),
-                w - 125.,
+                w - if clip.is_some() && r.notes.len() > 1 { 278. } else { 155. },
                 15.,
                 INK,
                 620,
@@ -397,7 +433,9 @@ fn live_panel(v: &Entity<Nova>, s: &Sheet, r: &Running, w: f32, h: f32, win: &Wi
                     if let Some(sheet) = n.phone.as_mut()
                         && let Some(r) = &sheet.running
                     {
-                        match tools::copy(&r.notes.join("\n")) {
+                        match tools::copy(
+                            &r.notes.iter().map(|n| n.request()).collect::<Vec<_>>().join("\n"),
+                        ) {
                             Ok(()) => {
                                 sheet.copied_notes = r.notes.len();
                                 sheet.copied = false;

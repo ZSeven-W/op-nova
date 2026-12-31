@@ -696,6 +696,7 @@ fn language_picker() -> Result<()> {
     i18n::select(Language::English)?;
     let lib = Library::open(&crate::tools::support().join("My project"), true)?;
     let mut app = Nova::new(lib.clone())?;
+    assert!(!app.discovery.scanning());
     app.title_inset = 78.;
     let mut host = WgpuWindowHost::new_offscreen(1100, 704, 1.)?;
     let view = host.new_entity(|_| app);
@@ -788,6 +789,7 @@ fn all_language_surfaces() -> Result<()> {
     let root = crate::tools::support();
     let mut host = WgpuWindowHost::new_offscreen(1100, 704, 1.)?;
     let mut app = Nova::new(Library::open(&root.join("Game"), true)?)?;
+    assert!(!app.discovery.scanning());
     app.title_inset = 78.;
     let v = host.new_entity(|_| app);
     host.mount_root_view(&v);

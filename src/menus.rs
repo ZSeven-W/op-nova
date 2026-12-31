@@ -1,9 +1,65 @@
 use super::*;
 use crate::i18n::{self, Language};
 
+// Optional project actions own their label, glyph and handler together.
+// A draft or a report appearing between frames cannot shift the next action.
+#[derive(Clone, Copy)]
+struct ProjectItem(&'static str, &'static str, fn(&mut Nova) -> Result<()>);
+
+fn project_items(s: &Nova) -> Vec<ProjectItem> {
+    let mut rows = vec![
+        ProjectItem(
+            tr("新建或打开项目文件夹…", "New or open project…"),
+            "M3 7V5a2 2 0 0 1 2-2h4l2 3h8a2 2 0 0 1 2 2v11H3zM12 9v7M8.5 12.5h7",
+            |s| s.choose(true),
+        ),
+        ProjectItem(tr("打开当前项目目录", "Show project folder"), FOLDER, |s| {
+            crate::platform::open(&s.lib.0)
+        }),
+        ProjectItem(tr("试玩 · 星潮突围", "Play Star Surge"), SPARK, |s| s.start_survival(false)),
+        ProjectItem(tr("打开示例 · 轨道防线", "Open Orbital Defense"), PLAY, Nova::open_demo),
+        ProjectItem(
+            tr("回到设计实验室", "Return to Design Lab"),
+            "M4 11l8-7 8 7v9h-6v-6h-4v6H4z",
+            |s| {
+                anyhow::ensure!(
+                    s.busy.is_none(),
+                    tr("请等待当前任务结束", "Wait for the current task to finish")
+                );
+                s.switch_project(crate::library::Library::open(&crate::library::default_dir(), true)?)
+            },
+        ),
+        ProjectItem(tr("语言", "Language"), GLOBE, |s| {
+            s.open_menu(Menu::Language);
+            Ok(())
+        }),
+        ProjectItem(tr("软件更新…", "Software update…"), ROTATE, |s| {
+            s.open_menu(Menu::Updates);
+            s.updater.check();
+            Ok(())
+        }),
+    ];
+    if s.draft_pending {
+        rows.push(ProjectItem(tr("继续试改", "Resume draft"), LAYERS, Nova::open_trial));
+    }
+    let dir = s.lib.0.join("Reviews");
+    if dir.is_dir() && !dir.is_symlink() {
+        rows.push(ProjectItem(
+            tr("打开试玩记录目录", "Show reports folder"),
+            "M6 3h9l4 4v14H6ZM14 3v6h5M9 13h7M9 17h5",
+            |s| {
+                let path = s.lib.0.join("Reviews");
+                anyhow::ensure!(path.is_dir() && !path.is_symlink(), tr("无效工作区", "Invalid workspace"));
+                crate::platform::open(&path)
+            },
+        ));
+    }
+    rows
+}
+
 impl Nova {
     fn choices(&self, m: Menu) -> (&'static str, Vec<String>, Option<usize>) {
-        let labels = |xs: &[&str]| xs.iter().map(|v| v.to_string()).collect();
+        let labels = |xs: &[&str]| xs.iter().map(|v| v.to_string()).collect::<Vec<String>>();
         match m {
             Menu::Acp => {
                 let enabled = crate::acp::enabled();
@@ -103,21 +159,11 @@ impl Nova {
                 Language::OPTIONS.iter().map(|l| l.label().to_owned()).collect(),
                 Language::OPTIONS.iter().position(|option| *option == i18n::current()),
             ),
-            Menu::Project => {
-                let mut items: Vec<String> = labels(&[
-                    tr("新建或打开项目文件夹…", "New or open project…"),
-                    tr("打开当前项目目录", "Show project folder"),
-                    tr("试玩 · 星潮突围", "Play Star Surge"),
-                    tr("打开示例 · 轨道防线", "Open Orbital Defense"),
-                    tr("回到设计实验室", "Return to Design Lab"),
-                    tr("语言", "Language"),
-                    tr("软件更新…", "Software update…"),
-                ]);
-                if self.draft_pending {
-                    items.push(tr("继续试改", "Resume draft").to_owned());
-                }
-                (tr("项目", "Project"), items, None)
-            }
+            Menu::Project => (
+                tr("项目", "Project"),
+                project_items(self).iter().map(|item| item.0.to_owned()).collect(),
+                None,
+            ),
             Menu::Add => {
                 let mut items = labels(&[
                     tr("导入图片、.op、GLB 或 glTF…", "Import image, .op, GLB or glTF…"),
@@ -353,28 +399,11 @@ impl Nova {
                     self.lab.script = crate::battle::Rules::default();
                 }
             }
-            Menu::Project => match i {
-                0 => self.choose(true)?,
-                1 => show(&self.lib.0)?,
-                2 => self.start_survival(false)?,
-                3 => self.open_demo()?,
-                7 if self.draft_pending => self.open_trial()?,
-                5 => self.open_menu(Menu::Language),
-                6 => {
-                    self.open_menu(Menu::Updates);
-                    self.updater.check();
+            Menu::Project => {
+                if let Some(item) = project_items(self).get(i) {
+                    return (item.2)(self);
                 }
-                _ => {
-                    anyhow::ensure!(
-                        self.busy.is_none(),
-                        tr("请等待当前任务结束", "Wait for the current task to finish")
-                    );
-                    self.switch_project(crate::library::Library::open(
-                        &crate::library::default_dir(),
-                        true,
-                    )?)?
-                }
-            },
+            }
             Menu::View => {
                 let (yaw, pitch) = [(28., 12.), (0., 0.), (90., 0.), (0., 84.), (180., 0.)][i];
                 self.camera = Camera { yaw, pitch, zoom: 1. };
@@ -455,20 +484,13 @@ impl Nova {
         .border_color(c(0x414454))
         .flex_col()
         .p(7.);
+        let projects = if m == Menu::Project { project_items(self) } else { vec![] };
         for (i, name) in options.into_iter().enumerate().skip(start).take(count) {
             let chosen = Some(i) == selected;
             let mut label = row().gap(10.).flex_1().min_w(0.);
-            if m == Menu::Project {
-                let glyph = [
-                    "M3 7V5a2 2 0 0 1 2-2h4l2 3h8a2 2 0 0 1 2 2v11H3zM12 9v7M8.5 12.5h7",
-                    FOLDER,
-                    SPARK,
-                    "M7 4l12 8-12 8z",
-                    "M4 11l8-7 8 7v9h-6v-6h-4v6H4z",
-                    GLOBE,
-                    ROTATE,
-                ][i];
-                label = label.child(ico(glyph, 16., 0xb6bed5));
+            let project = projects.get(i).copied();
+            if let Some(item) = project {
+                label = label.child(ico(item.1, 16., 0xb6bed5));
             }
             label = label.child(txt(
                 name,
@@ -484,7 +506,9 @@ impl Nova {
             } else if m == Menu::Developer && i < 2 {
                 choice = choice.child(ico("M9 6l6 6-6 6", 14., MUTED));
             }
-            sheet = sheet.child(action(choice, v, ("option", i), move |s| s.choose_option(m, i)));
+            sheet = sheet.child(action(choice, v, ("option", i), move |s| {
+                if let Some(item) = project { (item.2)(s) } else { s.choose_option(m, i) }
+            }));
         }
         if pages > 1 {
             let mut buttons = row().h(38.).w_full().justify_between();

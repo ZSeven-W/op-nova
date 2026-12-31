@@ -2,6 +2,7 @@
 // is used. Regular Web and platform artifacts never include these endpoints.
 "use strict";
 const assert = require("node:assert/strict");
+const clips = require("./check-phone-clips.cjs");
 const { spawn, execFileSync } = require("node:child_process");
 const { once } = require("node:events");
 const fs = require("node:fs");
@@ -34,7 +35,7 @@ async function event(lines, name) {
 
 async function session(browser, project, draft, dim) {
   const args = ["--project", project, "playtest"];
-  if (draft) args.push("--draft");
+  if (draft) args.push("--draft", "--save-feedback");
   const child = spawn(bin, args, { env, stdio: ["pipe", "pipe", "inherit"] });
   const stopped = once(child, "exit");
   const input = readline.createInterface({ input: child.stdout });
@@ -141,12 +142,16 @@ async function session(browser, project, draft, dim) {
     assert.equal(playing.score, score.score);
     if (qa) await page.screenshot({path:path.join(qa,dim+"-"+start.edition+"-controls.png")});
     await cdp.send("Input.dispatchTouchEvent",{type:"touchEnd",touchPoints:[]});
+    const evidence=draft ? await clips.attachments(page,tick,(name)=>event(lines,name),dim) : null;
+    if(!draft) assert.equal(await page.locator("#record").count(),0);
     assert.deepEqual(external, []);
     assert.deepEqual(errors, []);
     child.stdin.end("stop\n");
+    const report=draft?await event(lines,"report"):null;
     await event(lines, "stopped");
     assert.equal((await stopped)[0], 0);
     await assert.rejects(load("game.js"));
+    if(draft)await clips.report(browser,report,project,dim,evidence);
     console.log(dim, start.edition, "rendered, scored, paused, feedback received, resumed, link closed");
   } finally {
     if (page) await page.close();
@@ -159,6 +164,7 @@ async function session(browser, project, draft, dim) {
   const browser = await chromium.launch({ executablePath: chrome, headless: true,
     args: ["--disable-background-networking", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"] });
   try {
+    await clips.portrait(browser,root,bin,env,event);
     for (const dim of ["3D","2D"]) {
       const {project} = call(root,"game",{op:"starter",idea:2,dimension:dim});
       const plan = path.join(project,"plan.json");
@@ -174,6 +180,9 @@ async function session(browser, project, draft, dim) {
         assert(!fs.readdirSync(bundle.folder).some((f)=>f.startsWith("playtest.")));
         const html=fs.readFileSync(path.join(bundle.folder,"index.html"),"utf8");
         assert(!html.includes("playtest.") && !html.includes("connect-src"));
+        const script = fs.readFileSync(path.join(bundle.folder, "game.js"), "utf8");
+        assert(!script.includes("captureTools") && !script.includes("X-Nova-Playtest"));
+        assert(!script.includes("松开摇杆后转向有点急"));
       }
     }
   } finally {

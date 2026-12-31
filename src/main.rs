@@ -15,6 +15,8 @@ mod discovery;
 mod dispatch;
 mod dispatch_panel;
 mod export_i18n;
+mod feedback;
+mod feedback_report;
 mod imported;
 mod library;
 mod mini;
@@ -95,7 +97,7 @@ fn main() -> Result<()> {
     i18n::init_commands();
     if matches!(command, "-h" | "--help" | "help") {
         println!(
-            "OP Nova {}\nUsage: op-nova [--project DIR] [gui [--setup-ai] | play [--draft] | playtest [--draft] [--bind IP] | init | mcp | survival [--auto] | survival-export | demo [2D|3D] | capture FILE [small] [8] [--draft] | COMMAND '[JSON object]']\n{}",
+            "OP Nova {}\nUsage: op-nova [--project DIR] [gui [--setup-ai] | play [--draft] | playtest [--draft] [--bind IP] [--save-feedback] | init | mcp | survival [--auto] | survival-export | demo [2D|3D] | capture FILE [small] [8] [--draft] | COMMAND '[JSON object]']\n{}",
             env!("CARGO_PKG_VERSION"),
             serde_json::to_string_pretty(&api::schema())?
         );

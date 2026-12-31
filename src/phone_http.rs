@@ -1,6 +1,9 @@
 //! Short-lived local playtests. A listener owns one immutable Web build and
 //! never resolves an incoming URL as a file path or exposes the editor API.
-use crate::i18n::tr;
+use crate::{
+    feedback::{self, Note},
+    i18n::tr,
+};
 use anyhow::{Context, Result, ensure};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use std::{
@@ -71,7 +74,8 @@ pub fn networks() -> Vec<Network> {
 struct State {
     stop: AtomicBool,
     opened: AtomicBool,
-    notes: Mutex<Vec<String>>,
+    notes: Mutex<Vec<Note>>,
+    decode: Mutex<()>,
 }
 
 pub struct Server {
@@ -81,7 +85,12 @@ pub struct Server {
     until: Instant,
 }
 impl Server {
-    pub fn start(network: Network, files: Files, ttl: Duration) -> Result<Self> {
+    pub fn start(
+        network: Network,
+        files: Files,
+        ttl: Duration,
+        clip_portrait: Option<bool>,
+    ) -> Result<Self> {
         ensure!(network.ip.is_private() || network == Network::local(), "Invalid playtest address");
         let listener = TcpListener::bind((network.ip, 0)).context(tr(
             "无法开启试玩，请检查网络后重试。",
@@ -95,7 +104,7 @@ impl Server {
         let url = format!("http://{host}{prefix}");
         let state = Arc::new(State::default());
         let until = Instant::now() + ttl;
-        let site = Arc::new(Site { files, host, prefix, state: state.clone(), until });
+        let site = Arc::new(Site { files, host, prefix, state: state.clone(), until, clip_portrait });
         let worker = thread::Builder::new().name("Nova playtest".into()).spawn(move || {
             let mut active: Vec<(TcpStream, thread::JoinHandle<()>)> = vec![];
             while !site.state.stop.load(Ordering::Acquire) && Instant::now() < site.until {
@@ -142,12 +151,21 @@ impl Server {
     pub fn opened(&self) -> bool {
         self.state.opened.load(Ordering::Acquire)
     }
-    pub fn notes(&self) -> Vec<String> {
+    pub fn notes(&self) -> Vec<Note> {
         self.state.notes.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 }
 impl Drop for Server {
     fn drop(&mut self) {
+        self.close();
+    }
+}
+impl Server {
+    pub fn finish(mut self) -> Vec<Note> {
+        self.close();
+        self.notes()
+    }
+    fn close(&mut self) {
         self.state.stop.store(true, Ordering::Release);
         if let Some(thread) = self.worker.take() {
             thread.thread().unpark();
@@ -158,6 +176,7 @@ impl Drop for Server {
 
 struct Site {
     files: Files,
+    clip_portrait: Option<bool>,
     host: String,
     prefix: String,
     state: Arc<State>,
@@ -237,7 +256,9 @@ impl Site {
                 };
                 send(&mut stream, "200 OK", mime, bytes, request.method == Some("HEAD"))
             }
-            Some("POST") if path == "note" || path == "ready" => {
+            Some("POST")
+                if matches!(path, "note" | "ready") || path == "clip" && self.clip_portrait.is_some() =>
+            {
                 if header(request.headers, "origin") != Some(format!("http://{}", self.host).as_str())
                     || header(request.headers, "x-nova-playtest") != Some("1")
                 {
@@ -247,38 +268,44 @@ impl Site {
                     self.state.opened.store(true, Ordering::Release);
                     return empty(&mut stream, "204 No Content");
                 }
+                let attached = path == "clip";
+                let limit = if attached { feedback::MAX_BYTES } else { MAX_TEXT };
                 let Some(size) = header(request.headers, "content-length")
                     .and_then(|s| s.parse::<usize>().ok())
-                    .filter(|&n| n > 0 && n <= MAX_TEXT)
+                    .filter(|&n| n > 0 && n <= limit)
                 else {
                     return empty(&mut stream, "400 Bad Request");
                 };
-                let mut text = [0u8; MAX_TEXT];
+                let mut body = vec![0u8; size];
                 let buffered = (used - offset).min(size);
-                text[..buffered].copy_from_slice(&buf[offset..offset + buffered]);
+                body[..buffered].copy_from_slice(&buf[offset..offset + buffered]);
                 let mut read = buffered;
                 while read < size {
-                    if start.elapsed() > Duration::from_secs(5) {
+                    if start.elapsed() > Duration::from_secs(if attached { 18 } else { 5 }) {
                         return empty(&mut stream, "408 Request Timeout");
                     }
-                    let n = stream.read(&mut text[read..size])?;
+                    let n = stream.read(&mut body[read..])?;
                     if n == 0 {
                         return Ok(());
                     }
                     read += n;
                 }
-                let note = std::str::from_utf8(&text[..size])
-                    .unwrap_or("")
-                    .split_whitespace()
-                    .collect::<Vec<_>>()
-                    .join(" ");
-                if note.is_empty()
-                    || note.chars().count() > 180
-                    || note.chars().any(|c| {
-                        c.is_control() || matches!(c,'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}')
-                    })
-                {
-                    return empty(&mut stream, "400 Bad Request");
+                let note = if attached {
+                    // Only one bounded decode at a time. Never hold the UI's
+                    // note lock while reading a body or processing images.
+                    let Ok(_guard) = self.state.decode.try_lock() else {
+                        return empty(&mut stream, "503 Busy");
+                    };
+                    if self.state.notes.lock().unwrap_or_else(|e| e.into_inner()).len() >= MAX_NOTES {
+                        return empty(&mut stream, "429 Too Many Requests");
+                    }
+                    Note::with_clip(&body, self.clip_portrait.unwrap())
+                } else {
+                    Note::plain(&body)
+                };
+                let Ok(note) = note else { return empty(&mut stream, "400 Bad Request") };
+                if self.state.stop.load(Ordering::Acquire) || Instant::now() >= self.until {
+                    return empty(&mut stream, "410 Gone");
                 }
                 let status = {
                     let mut notes = self.state.notes.lock().unwrap_or_else(|e| e.into_inner());
