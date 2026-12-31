@@ -19,6 +19,11 @@ let surface,
   left,
   top,
   touch;
+const physical = new Set(), virtual = new Set();
+const pad = typeof novaTouch === "function"
+  ? novaTouch(ctx, (k, on, cancel) => key(k, on, virtual, cancel),
+      !!host || !!(window.matchMedia && window.matchMedia("(pointer: coarse)").matches))
+  : null;
 const decode = (s) =>
   host && host.base64ToArrayBuffer
     ? host.base64ToArrayBuffer(s)
@@ -39,6 +44,7 @@ function resize() {
   left = x + (width - W * scale) / 2;
   top = y + (height - H * scale) / 2;
   ctx.setTransform(d * scale, 0, 0, d * scale, left * d, top * d);
+  if (pad) pad.bind(x, y, width, height, d, (height - H * scale) / 2, (width - W * scale) / 2);
   if (surface) {
     const sw = Math.max(1, Math.round(W * d * scale)),
       sh = Math.max(1, Math.round(H * d * scale));
@@ -46,13 +52,21 @@ function resize() {
     if (surface.height !== sh) surface.height = sh;
   }
 }
-function key(k, pressed) {
-  if (pressed) {
+function key(k, pressed, source = physical, cancelled = false) {
+  if (pressed) source.add(k);
+  else source.delete(k);
+  if (physical.has(k) || virtual.has(k)) {
     if (!input.down[k]) input.hit[k] = true;
     input.down[k] = true;
-  } else delete input.down[k];
+  } else {
+    delete input.down[k];
+    if (cancelled) delete input.hit[k];
+  }
 }
 function clear() {
+  if (pad) pad.release();
+  physical.clear();
+  virtual.clear();
   input.down = {};
   input.hit = {};
   input.fire = input.click = false;
@@ -64,6 +78,7 @@ function start() {
   clear();
   end = null;
   step = create() || level(data, runtime, W, H);
+  if (pad) pad.reset(step.touch);
 }
 function pointer(p, press, release) {
   const rect = host ? { left: 0, top: 0 } : canvas.getBoundingClientRect();
@@ -89,34 +104,43 @@ function background(value) {
   hidden = value;
   clear();
 }
+function finger(id, p, phase) {
+  if (hidden || !step) return;
+  const rect = host ? { left: 0, top: 0 } : canvas.getBoundingClientRect();
+  const x = (p.clientX == null ? p.x : p.clientX) - rect.left;
+  const y = (p.clientY == null ? p.y : p.clientY) - rect.top;
+  if (!end && pad && pad.handle(id, x, y, phase)) return;
+  if (phase === "down" && touch == null) {
+    touch = id;
+    pointer(p, true, false);
+  } else if (id === touch) {
+    if (phase === "cancel") input.fire = input.click = false;
+    else pointer(p, false, phase === "up");
+    if (phase === "up" || phase === "cancel") touch = null;
+  }
+}
+function resized() {
+  clear();
+  resize();
+}
 if (host) {
-  host.onTouchStart((e) => {
-    if (touch == null) {
-      const p = e.changedTouches[0];
-      touch = p.identifier;
-      pointer(p, true, false);
-    }
-  });
-  host.onTouchMove((e) => {
-    for (const p of e.changedTouches) if (p.identifier === touch) pointer(p, false, false);
-  });
-  host.onTouchEnd((e) => {
-    for (const p of e.changedTouches)
-      if (p.identifier === touch) {
-        pointer(p, false, true);
-        touch = null;
-      }
-  });
-  if (host.onTouchCancel) host.onTouchCancel(clear);
+  const touches = (phase) => (e) => {
+    if (!e || !e.changedTouches) { clear(); return; }
+    for (const p of e.changedTouches) finger(p.identifier == null ? 0 : p.identifier, p, phase);
+  };
+  host.onTouchStart(touches("down"));
+  host.onTouchMove(touches("move"));
+  host.onTouchEnd(touches("up"));
+  if (host.onTouchCancel) host.onTouchCancel(touches("cancel"));
   host.onHide(() => background(true));
   host.onShow(() => {
     background(false);
     resize();
   });
-  if (host.onWindowResize) host.onWindowResize(resize);
+  if (host.onWindowResize) host.onWindowResize(resized);
 } else {
   document.title = data.title;
-  window.addEventListener("resize", resize);
+  window.addEventListener("resize", resized);
   let platformPaused = false;
   const updateVisibility = () => background(platformPaused || document.hidden);
   document.addEventListener("visibilitychange", updateVisibility);
@@ -128,25 +152,31 @@ if (host) {
   window.addEventListener("blur", clear);
   for (const type of ["keydown", "keyup"])
     window.addEventListener(type, (e) => {
-      if (e.altKey || e.metaKey || e.ctrlKey) return;
+      if (hidden || e.altKey || e.metaKey || e.ctrlKey) return;
       const k = e.key === " " ? "space" : e.key.toLowerCase().replace(/^arrow/, "");
       if (end && type === "keydown" && (k === "enter" || k === "r")) start();
       else key(k, type === "keydown");
       if (["space", "right", "left", "up", "down"].includes(k)) e.preventDefault();
     });
   canvas.onpointerdown = (e) => {
-    if (e.isPrimary) {
-      canvas.setPointerCapture(e.pointerId);
-      pointer(e, true, false);
-    }
+    if (hidden) return;
+    if (canvas.setPointerCapture) canvas.setPointerCapture(e.pointerId);
+    if (e.pointerType === "touch") finger(e.pointerId, e, "down");
+    else if (e.isPrimary) pointer(e, true, false);
   };
   canvas.onpointermove = (e) => {
-    if (e.isPrimary) pointer(e, false, false);
+    if (hidden) return;
+    if (e.pointerType === "touch") finger(e.pointerId, e, "move");
+    else if (e.isPrimary) pointer(e, false, false);
   };
   canvas.onpointerup = (e) => {
-    if (e.isPrimary) pointer(e, false, true);
+    if (e.pointerType === "touch") finger(e.pointerId, e, "up");
+    else if (e.isPrimary) pointer(e, false, true);
   };
-  canvas.onpointercancel = clear;
+  canvas.onpointercancel = canvas.onlostpointercapture = (e) => {
+    if (e.pointerType === "touch") finger(e.pointerId, e, "cancel");
+    else input.fire = false;
+  };
 }
 function roundPath(x, y, w, h, r) {
   ctx.beginPath();
@@ -314,8 +344,14 @@ function tick(now) {
     if (!hidden && !end) {
       const dt = last == null ? 1 / 60 : Math.min(0.05, Math.max(0.001, (now - last) / 1000));
       last = now;
-      const [commands, result] = JSON.parse(step(dt, JSON.stringify(input)));
+      if (pad) input.touch = pad.touch;
+      const [commands, result] = JSON.parse(step(dt, JSON.stringify(input), pad && pad.observe));
+      if (pad && ctx.clearRect && (left > 0 || top > 0)) {
+        // Remove controls previously drawn in the unused letterbox.
+        ctx.clearRect(-left / scale, -top / scale, W + 2 * left / scale, H + 2 * top / scale);
+      }
       paint(commands, dt);
+      if (pad && !result) pad.draw();
       if (host && host.painted) host.painted();
       if (!host && window.NovaPlatform) window.NovaPlatform.painted();
       end = result;

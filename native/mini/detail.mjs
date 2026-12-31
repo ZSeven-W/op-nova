@@ -1,10 +1,10 @@
-// The detail view keeps the same loop and progress, and accepts a full drag.
+// Keep independent pointer IDs in the detail view. Feed swipes stay with Douyin.
 export function detail(input) {
-  let active = null;
+  const active = new Set();
   return (kind, p) => {
-    if (kind === "down" && active === null) active = p.identifier;
-    if (active !== p.identifier) return;
+    if (kind === "down") active.add(p.identifier);
+    if (!active.has(p.identifier)) return;
     input[kind](p);
-    if (kind === "up" || kind === "cancel") active = null;
+    if (kind === "up" || kind === "cancel") active.delete(p.identifier);
   };
 }

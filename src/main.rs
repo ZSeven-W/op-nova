@@ -21,6 +21,10 @@ mod mini;
 mod motion;
 mod native_export;
 mod package;
+mod phone;
+mod phone_http;
+#[cfg(test)]
+mod phone_tests;
 mod platform;
 mod play;
 #[cfg(test)]
@@ -91,7 +95,7 @@ fn main() -> Result<()> {
     i18n::init_commands();
     if matches!(command, "-h" | "--help" | "help") {
         println!(
-            "OP Nova {}\nUsage: op-nova [--project DIR] [gui [--setup-ai] | play [--draft] | init | mcp | survival [--auto] | survival-export | demo [2D|3D] | capture FILE [small] [8] [--draft] | COMMAND '[JSON object]']\n{}",
+            "OP Nova {}\nUsage: op-nova [--project DIR] [gui [--setup-ai] | play [--draft] | playtest [--draft] [--bind IP] | init | mcp | survival [--auto] | survival-export | demo [2D|3D] | capture FILE [small] [8] [--draft] | COMMAND '[JSON object]']\n{}",
             env!("CARGO_PKG_VERSION"),
             serde_json::to_string_pretty(&api::schema())?
         );
@@ -118,6 +122,7 @@ fn main() -> Result<()> {
             Ok(())
         }
         "mcp" => api::serve(&lib),
+        "playtest" => phone::cli(&lib, &args[1..]),
         "play" => desktop::play(
             lib,
             args.iter().any(|a| a == "--smoke-test"),

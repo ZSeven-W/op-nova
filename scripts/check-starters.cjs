@@ -113,6 +113,8 @@ async function replay(browser, root, folder, idea, dimension, wx, goal = 3, seco
     }, frames);
   const words = await tick(1);
   assert(words.includes("0 / " + goal), JSON.stringify([words, errors]));
+  if (idea === 0) assert(words.includes("护盾"), JSON.stringify(words));
+  if (idea === 2) assert(words.includes("声呐"), JSON.stringify(words));
   if (seconds) {
     const a = await page.evaluate(() => window.remaining);
     await tick(1);

@@ -154,7 +154,7 @@ pub fn build(lib: &Library, target: &str, name: Option<&str>, appid: &str) -> Re
         !lib.0.join("plan.json").exists() || doc.plan.is_some(),
         crate::i18n::tr("设计已更改，请先重新生成游戏", "The brief changed. Generate again.")
     );
-    build_game(lib, target, name, appid, doc.plan.as_ref(), None)
+    build_game(lib, target, name, appid, doc.plan.as_ref(), None, None)
 }
 
 // Drafts use the normal Web runtime but never a platform adapter or upload.
@@ -164,7 +164,22 @@ pub(crate) fn draft_web(
     draft: &crate::trial::Draft,
 ) -> Result<Value> {
     plan.game = Some(Game::Script { program: draft.program.clone() });
-    build_game(lib, "web", None, "", Some(&plan), Some(draft))
+    build_game(lib, "web", None, "", Some(&plan), Some(draft), None)
+}
+
+// Use the same Web renderer and role bindings without producing a persistent
+// archive, creating a build receipt, or going through any platform adapter.
+pub(crate) fn playtest_files(
+    lib: &Library,
+    mut plan: design::Plan,
+    draft: Option<&crate::trial::Draft>,
+    dir: &Path,
+) -> Result<()> {
+    if let Some(d) = draft {
+        plan.game = Some(Game::Script { program: d.program.clone() });
+    }
+    build_game(lib, "web", None, "", Some(&plan), draft, Some(dir))?;
+    Ok(())
 }
 fn build_game(
     lib: &Library,
@@ -173,6 +188,7 @@ fn build_game(
     appid: &str,
     plan: Option<&design::Plan>,
     draft: Option<&crate::trial::Draft>,
+    temporary: Option<&Path>,
 ) -> Result<Value> {
     let wx = target == "wxgame";
     let label = if draft.is_some() { "web-draft" } else { target };
@@ -198,7 +214,9 @@ fn build_game(
         _ => "OP Nova",
     });
     ensure!(crate::play::valid(title, 120), crate::i18n::tr("游戏名称无效", "Invalid game name"));
-    let dir = lib.0.join("Builds").join(format!("{label}-{}", stamp()));
+    let dir = temporary
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| lib.0.join("Builds").join(format!("{label}-{}", stamp())));
     let folder = dir.join("game");
     fs::create_dir_all(&folder)?;
     let assets = assets(lib, &game, plan, draft)?;
@@ -279,12 +297,16 @@ fn build_game(
     let payload =
         serde_json::to_string(&data)?.replace('\u{2028}', "\\u2028").replace('\u{2029}', "\\u2029");
     let js = format!(
-        "(function(host, runtime, data, create){{\n'use strict';\n{}\n{}\n{}\n}})({env},{payload},function(){{return ({program});}});",
+        "(function(host, runtime, data, create){{\n'use strict';\n{}\n{}\n{}\n{}\n}})({env},{payload},function(){{return ({program});}});",
         crate::export_i18n::template(include_str!("../native/mini/scene.js")),
         crate::export_i18n::template(include_str!("../native/mini/levels.js")),
+        if matches!(game, Game::Script { .. }) { include_str!("../native/mini/touch.js") } else { "" },
         crate::export_i18n::template(include_str!("../native/mini/player.js"))
     );
     fs::write(folder.join("game.js"), js)?;
+    if temporary.is_some() {
+        return Ok(Value::Null);
+    }
     let handoff = if crate::creator::creator(target) {
         Some(
             crate::creator::Build {

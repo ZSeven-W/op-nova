@@ -1,0 +1,124 @@
+/* The feedback overlay never ships in a regular Web or platform build. */
+#nova-feedback, #nova-note button, #nova-note textarea {
+  font: inherit;
+  -webkit-tap-highlight-color: transparent;
+}
+#nova-feedback {
+  position: fixed;
+  left: calc(env(safe-area-inset-left) + 9px);
+  top: calc(env(safe-area-inset-top) + 6px);
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: 1px solid #d5eaff55;
+  border-radius: 50%;
+  background: #0b1024bf;
+  color: #e4eaff;
+  cursor: pointer;
+  touch-action: manipulation;
+  box-shadow: 0 3px 15px #07102636;
+}
+#nova-feedback.over-game { top: calc(36% - 20px); }
+#nova-feedback svg { vertical-align: middle; }
+#nova-note {
+  width: min(410px, calc(100vw - 32px));
+  max-height: calc(100dvh - 22px);
+  margin: auto;
+  color: #f2f3ff;
+  background: linear-gradient(148deg, #202339, #141726 66%);
+  border: 1px solid #454969;
+  padding: 22px;
+  border-radius: 23px;
+  box-shadow: 0 22px 80px #0304118c;
+  overscroll-behavior: contain;
+}
+#nova-note::backdrop { background: #060815a8; backdrop-filter: blur(7px); }
+#nova-note .edition {
+  font-size: 13px;
+  font-weight: 580;
+  letter-spacing: .02em;
+  color: #9adfce;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#nova-note h1 { margin: 10px 0 16px; font-size: 22px; line-height: 1.3; }
+#nova-note textarea {
+  box-sizing: border-box;
+  display: block;
+  width: 100%;
+  resize: none;
+  background: #0e1120;
+  color: inherit;
+  border: 1px solid #424962;
+  outline: none;
+  border-radius: 13px;
+  font-size: 16px;
+  line-height: 1.5;
+  padding: 14px;
+}
+#nova-note textarea:focus { border-color: #b09aff; box-shadow: 0 0 0 3px #7555e21a; }
+#nova-note textarea::placeholder { color: #9da7c1; }
+#nova-note .foot, #nova-note .actions {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  align-items: center;
+}
+#nova-note .foot {
+  min-height: 40px;
+  padding: 4px 1px;
+  line-height: 1.4;
+  font-size: 13px;
+  color: #a3abc8;
+}
+#nova-note .foot span { white-space: nowrap; }
+#nova-note output { color: #8ae9ca; }
+#nova-note button {
+  cursor: pointer;
+  border-radius: 12px;
+  border: 1px solid #414763;
+  color: #ebedff;
+  background: #24283b;
+  flex: 1;
+  font-size: 14px;
+  font-weight: 600;
+  min-height: 46px;
+  line-height: 1.35;
+  padding: 8px;
+  overflow-wrap: anywhere;
+}
+#nova-note #submit { background: #7550e7; border-color: #9374ee; flex-grow: 1.4; }
+#nova-note #submit:disabled { opacity: .55; cursor: default; }
+@media (max-height: 470px) {
+  #nova-note { padding: 14px 18px; }
+  #nova-note h1 { font-size: 19px; margin: 6px 0 11px; }
+  #nova-note textarea { height: 82px; }
+  #nova-note .foot { min-height: 31px; }
+}
+#nova-landscape { display: none; }
+@media (orientation: portrait) and (min-height: 520px) and (max-aspect-ratio: 3/4) {
+  body:has(#nova-landscape) {
+    background: radial-gradient(120% 46% at 50% 44%, #2b3455, #0c0e1a);
+  }
+  #nova-landscape {
+    position: fixed;
+    top: calc(25dvh - 14.0625vw + 9px);
+    left: 7%;
+    width: 86%;
+    transform: translateY(-50%);
+    display: grid;
+    gap: 9px;
+    pointer-events: none;
+    text-align: center;
+  }
+  #nova-landscape strong {
+    letter-spacing: .04em;
+    font-weight: 680;
+    font-size: 21px;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  #nova-landscape span { font-size: 14px; color: #acbadd; }
+}

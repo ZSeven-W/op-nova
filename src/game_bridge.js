@@ -136,11 +136,15 @@
         __NOVA_PROGRAM__
         return frame;
     })();
-    return function(dt, keys) {
+    const tick = function(dt, keys, observe) {
         output.length=0;
         cursor=calls=0;run=null;
-        step(dt,decode(keys),gfx);
+        const input=decode(keys);
+        input.touch=!!input.touch;
+        step(dt,observe ? observe(input) : input,gfx);
         const json=encode([output,done]);
         return native ? [json,cursor?packed.subarray(0,cursor):null] : json;
     };
+    if (!native) tick.touch = step.touch;
+    return tick;
 })()

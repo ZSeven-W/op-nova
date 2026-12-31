@@ -119,6 +119,7 @@ pub(crate) fn dimension_key(
         s.mode == 0
             && s.design.editing
             && s.trial.is_none()
+            && s.phone.is_none()
             && !s.typing
             && s.session.is_none()
             && s.arena.is_none()
@@ -142,6 +143,12 @@ pub(crate) fn dimension_key(
 }
 
 pub(crate) fn key(s: &mut Nova, key: &Key, text: Option<&str>, mods: ModifiersState) -> Result<()> {
+    if s.phone.is_some() {
+        if *key == Key::Named(NamedKey::Escape) {
+            s.phone_close()?;
+        }
+        return Ok(());
+    }
     if *key == Key::Named(NamedKey::Escape) && (s.session.is_some() || s.return_mode.is_some()) {
         return s.stop_game();
     }
@@ -667,7 +674,7 @@ impl ApplicationHandler for Desktop {
                 host.scroll_wheel(self.cursor, 0., -y, mods);
             }
             WindowEvent::DroppedFile(path) => host.update_entity(view, |s, cx| {
-                if s.session.is_some() || s.return_mode.is_some() {
+                if s.session.is_some() || s.return_mode.is_some() || s.phone.is_some() {
                     return;
                 }
                 let r = if s.trial.is_some() {
@@ -689,11 +696,17 @@ impl ApplicationHandler for Desktop {
             }
             WindowEvent::ModifiersChanged(m) => self.keys = m.state(),
             WindowEvent::Ime(Ime::Commit(t)) => host.update_entity(view, |s, cx| {
+                if s.phone.is_some() {
+                    return;
+                }
                 s.composing.clear();
                 s.type_str(&t);
                 cx.notify()
             }),
             WindowEvent::Ime(Ime::Preedit(t, _)) => host.update_entity(view, |s, cx| {
+                if s.phone.is_some() {
+                    return;
+                }
                 s.composing = t;
                 cx.notify()
             }),

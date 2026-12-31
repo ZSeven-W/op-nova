@@ -41,18 +41,35 @@ pub fn plan(index: usize, requested: &str) -> Result<(Plan, bool)> {
         ),
         _ => tr("左右键或轻点轨道换道", "Use left/right or tap a track"),
     };
+    let touch_hint = match index {
+        0 => tr("拖动战机，按住护盾格挡", "Drag to steer. Hold Shield to block."),
+        1 => tr("拖动飞机，飞进金环", "Drag the plane through the gold rings."),
+        2 => tr("拖动潜艇，轻点声呐寻找浮标", "Drag to steer. Tap Sonar to find buoys."),
+        _ => tr("轻点另一条轨道换道", "Tap another track to switch lanes."),
+    };
     let body = [
         include_str!("../examples/instant/guard.js"),
         include_str!("../examples/instant/mail.js"),
         include_str!("../examples/instant/sonar.js"),
         include_str!("../examples/instant/tram.js"),
     ][index];
-    let code = format!(
-        "const theme={index},is3d={is3d},title={},controls={};\n{}\n{body}",
+    let mut code = format!(
+        "const theme={index},is3d={is3d},title={},controls={},touchControls={};\n{}\n{body}",
         serde_json::to_string(topic)?,
         serde_json::to_string(controls)?,
+        serde_json::to_string(touch_hint)?,
         include_str!("../examples/instant/play.js")
     );
+    // Touch players see the action, not the name of a desktop key.
+    let action = match index {
+        0 => Some(tr("护盾", "Shield")),
+        2 => Some(tr("声呐", "Sonar")),
+        _ => None,
+    };
+    if let Some(label) = action {
+        let mapping = serde_json::json!({"stick":"arrows","buttons":["space"],"labels":{"space":label}});
+        code.push_str(&format!("\nframe.touch={mapping};"));
+    }
     let setting = |id: &str, label: &str, min, max, default| Parameter {
         id: id.into(),
         label: label.into(),

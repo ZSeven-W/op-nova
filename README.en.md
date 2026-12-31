@@ -109,6 +109,10 @@ Open **OP Nova.app**. The editor uses your previous default project and settings
 
 **Available on `main` after v0.3.2.** Open Deep Echoes, select **Try changes** and ask for two extra seconds at each buoy and a rescue target of four. Switch between **Original** and **Draft** and press **F5** to play each version. Apply the changes when ready, or [export a separate Web draft](docs/try-changes.md#try-changes).
 
+### Playtest on a phone
+
+**Development build.** Choose the phone icon next to F5, start a local session and scan the code on the same trusted Wi-Fi. Test the original or a draft, play with touch controls and review player feedback before sending a change request to AI. [Phone setup and controls](docs/phone-playtest.md#phone-playtests)
+
 ## Turn-based game and gallery exports
 
 <p align="center">

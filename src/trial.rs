@@ -67,7 +67,7 @@ pub struct Snapshot {
     pub raw: Vec<u8>,
 }
 impl Snapshot {
-    fn read(lib: &Library) -> Result<Self> {
+    pub(crate) fn read(lib: &Library) -> Result<Self> {
         let p = lib.path("plan.json").context(no_game())?;
         ensure!(p.metadata()?.len() < LIMIT as u64, invalid());
         let raw = fs::read(p)?;
@@ -86,6 +86,11 @@ impl Snapshot {
         let v = Self { plan, art, doc, revision: format!("{:x}", digest.finalize()), raw };
         v.program()?;
         Ok(v)
+    }
+    pub(crate) fn fingerprint(&self, lib: &Library) -> Result<String> {
+        let files = hash_files(lib, &self.art)?;
+        let bytes = serde_json::to_vec(&(&self.revision, files))?;
+        Ok(format!("{:x}", Sha256::digest(bytes)))
     }
     pub fn program(&self) -> Result<&Program> {
         let Some(Game::Script { program }) = &self.plan.game else { bail!(no_game()) };
@@ -242,6 +247,9 @@ pub fn open(lib: &Library) -> Result<(Snapshot, Draft)> {
 }
 pub fn current(lib: &Library, expected: Option<&str>) -> Result<(Snapshot, Draft)> {
     let _lock = lib.lock()?;
+    current_locked(lib, expected)
+}
+pub(crate) fn current_locked(lib: &Library, expected: Option<&str>) -> Result<(Snapshot, Draft)> {
     let d = load(lib)?;
     ensure!(expected.is_none_or(|s| d.revision() == s), stale());
     Ok((d.verify(lib)?, d))

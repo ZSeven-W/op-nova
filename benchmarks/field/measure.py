@@ -66,7 +66,7 @@ def run(args, name, exe, n, hz):
     assert not any(word in log.lower() for word in ["error:", "validation error","shader error","uncaptured wgpu"]),log[-800:]
     if name == "godot":
         assert "Metal test MSAA=2" in log and "Metal " in log.splitlines()[1], log
-    elif name == "nova":
+    else:
         assert "backend=Some(Metal) MSAA=4" in log, log
     rows=list(csv.DictReader(base.with_suffix(".csv").read_text().splitlines()))
     assert [int(r["frame"]) for r in rows]==list(range(args.frames))
@@ -93,15 +93,21 @@ def run(args, name, exe, n, hz):
 def main():
     parser=argparse.ArgumentParser()
     for k in ["base","nova","godot","output"]:
-        parser.add_argument("--"+k,required=k!="base",type=lambda p:Path(p).resolve())
+        parser.add_argument("--"+k,required=k in ("nova","output"),type=lambda p:Path(p).resolve())
     parser.add_argument("--frames",type=int,default=600)
     parser.add_argument("--rounds",type=int,default=3)
     args=parser.parse_args()
+    if not (args.base or args.godot):
+        parser.error("Supply --base for another Nova build, --godot, or both")
+    if args.base and args.base.samefile(args.nova):
+        parser.error("Use two different Nova test executables")
     assert args.rounds>=1 and args.frames>=60
     args.output.mkdir(parents=True,exist_ok=False)
     (args.output/"home").mkdir()
-    shutil.copytree(HERE/"godot",args.output/"godot",ignore=shutil.ignore_patterns(".godot","*.uid"))
-    engines=[("nova",args.nova),("godot",args.godot)]
+    engines=[("nova",args.nova)]
+    if args.godot:
+        shutil.copytree(HERE/"godot",args.output/"godot",ignore=shutil.ignore_patterns(".godot","*.uid"))
+        engines.append(("godot",args.godot))
     if args.base:engines.insert(0,("base",args.base))
     hz=clock_rate()
     for i in range(args.rounds):

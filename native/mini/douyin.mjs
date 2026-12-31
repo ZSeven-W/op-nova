@@ -58,7 +58,7 @@ const host = {
     input.up = (p) => fn({ changedTouches: [p] });
   },
   onTouchCancel(fn) {
-    input.cancel = fn;
+    input.cancel = (p) => fn({ changedTouches: [p] });
   },
   onShow(fn) {
     events.show = fn;

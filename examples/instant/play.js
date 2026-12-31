@@ -1,5 +1,6 @@
 // Common input and timing for four independently art-directed games.
-let time = 0,
+let touchMode = false,
+  time = 0,
   score = 0,
   hp = null,
   damage = 0,
@@ -91,11 +92,12 @@ function heart(g, x, y, r, c) {
 function hint(g, fg, bg) {
   if (time > 6) return;
   const opacity = clamp(6 - time, 0, 1);
-  const length = Array.from(controls).reduce((n, c) => n + (c.charCodeAt(0) > 255 ? 1 : 0.59), 0);
-  const size = Math.min(17, 810 / length),
+  const instruction = touchMode ? touchControls : controls;
+  const length = Array.from(instruction).reduce((n, c) => n + (c.charCodeAt(0) > 255 ? 1 : 0.59), 0);
+  const size = Math.min(touchMode ? 22 : 17, 810 / length),
     width = Math.max(266, Math.min(900, length * size + 65));
   g.gradient(640 - width / 2, 658, width, 39, paint(bg, 0.79 * opacity), paint(bg, 0.64 * opacity), 90, 19.5);
-  g.text(controls, 640, 677, size, paint(fg, opacity), "center", 500);
+  g.text(instruction, 640, 677, size, paint(fg, opacity), "center", 500);
 }
 function backdrop(g) {
   if (g.has("background")) g.sprite("background", 640, 360, 1280, 720);
@@ -110,6 +112,7 @@ function backdrop(g) {
     );
 }
 function frame(dt, i, g) {
+  touchMode = !!i.touch;
   const lives = g.param("lives", 5),
     target = g.param("goal", 10),
     speed = g.param("speed", 6) * 75;

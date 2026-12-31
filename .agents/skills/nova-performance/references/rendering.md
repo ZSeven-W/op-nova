@@ -2,7 +2,9 @@
 
 ## 找到真正的运行路径
 
-从仓库根目录查看 `src/main.rs` 的命令分发，跟到 `src/demo.rs`、`src/survival.rs` 或项目专用入口。用 `scripts/prepare.sh` 准备锁定版本的依赖。该脚本生成的 `.deps` 会被替换，通用渲染改动先合入 Jian，再更新 OP Studio 的 `vendor/jian` 和预览代码，最后更新 Nova 的 `oprev`。准备脚本从该提交读取 Jian 版本。
+从仓库根目录查看 `src/main.rs` 的命令分发，跟到 `src/demo.rs`、`src/survival.rs` 或项目专用入口。用 `scripts/prepare.sh` 准备依赖。脚本分别用 `oprev` 和 `jianrev` 锁定 OP Studio 与 Jian UI，两项提交写入 `.deps/op/.ready`。请以 `cargo tree --locked` 和该文件验证实际依赖。通用渲染修改应先进入 Jian 上游，项目中只更新锁定的提交和必要的版本约束。别直接修改会被替换的 `.deps`。
+
+对比两个 Nova 构建时，在独立的工作区或目标目录生成测试可执行文件，避免后一次构建覆盖前一次。在 macOS 用 `benchmarks/field/measure.py --base ... --nova ...` 交替运行同一组无头 Metal 工作负载。核对三张 RGB 画面后，用技能的 `compare.py` 汇总全部轮次。命令见[基准说明](../../../../benchmarks/field/README.md)。
 
 | 现象 | 优先核对 | 可验证的处理 |
 | --- | --- | --- |

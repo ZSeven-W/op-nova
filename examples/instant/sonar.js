@@ -187,10 +187,10 @@ function hud(g, lives, target) {
     g.circle(x, y, r, c);
   }
   for (let k = 0; k < lives; k++) {
-    let x = 45 + k * 26;
-    g.strokeRect(x - 8, 637, 17, 31, k < hp ? ink : "#547388", 7, 1.8);
-    g.rect(x - 5, 641, 11, 23, k < hp ? ink : "#0d3446", 5);
-    g.rect(x - 3, 633, 6, 4, ink, 1.5);
+    const x = (touchMode ? 194 : 45) + k * 26, y = touchMode ? 78 : 637;
+    g.strokeRect(x - 8, y, 17, 31, k < hp ? ink : "#547388", 7, 1.8);
+    g.rect(x - 5, y + 4, 11, 23, k < hp ? ink : "#0d3446", 5);
+    g.rect(x - 3, y - 4, 6, 4, ink, 1.5);
   }
   hint(g, "#defefa", "#04283b");
 }

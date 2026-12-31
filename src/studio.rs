@@ -46,6 +46,7 @@ pub struct Nova {
     pub session: Option<crate::play::Session>,
     pub starter: Option<crate::starter::Preview>,
     pub trial: Option<crate::trial_editor::Panel>,
+    pub phone: Option<crate::phone::Sheet>,
     pub draft_pending: bool,
     pub return_mode: Option<usize>,
     pub task_index: Option<usize>,
@@ -103,6 +104,7 @@ impl Nova {
             session: None,
             starter: None,
             trial: None,
+            phone: None,
             draft_pending: !player_only && crate::trial::pending(&lib),
             return_mode: None,
             task_index: None,
@@ -628,6 +630,9 @@ impl Nova {
         Ok(())
     }
     pub fn tick(&mut self) -> Result<bool> {
+        if let Some(p) = self.phone.as_mut() {
+            return Ok(p.tick());
+        }
         if let Some(session) = &mut self.session {
             return Ok(session.machine.as_mut().is_some_and(|m| m.tick()));
         }

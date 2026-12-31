@@ -64,3 +64,14 @@ python3 .agents/skills/nova-performance/scripts/compare.py \
 短测将 `--frames` 改为 1200 并使用另一个输出目录。仅传两个程序时依次交替先后。若需三方对比，传 `--base` 指定旧版测试程序。可在单独的旧版工作树中复制本目录和 `src/field_bench.rs`，在 `src/program_ui.rs` 末尾增加 `#[cfg(test)] #[path="field_bench.rs"] mod field_bench;`。旧驱动不设置 `packed`、`parameters` 两个新字段，且移除采样数断言与后端打印，再运行旧版工作树内的构建脚本。不要拿不同分辨率、抗锯齿、场景内容或显示模式的数据一起比较。
 
 输出包含每帧 CSV、进程采样、时钟窗口、各轮摘要、运行日志、PNG 和 RGB 哈希。测试驱动在 [src/field_bench.rs](../../src/field_bench.rs)，采样和校验逻辑在 [measure.py](measure.py)。
+
+## 比较两套 Nova 或 Jian UI 构建
+
+用两个独立目标目录编译同一份 Nova 测试程序。先记录每边的 Nova 提交和 `.deps/op/.ready`，再把两个可执行文件的绝对路径分别放入 `BASE` 和 `NOVA`。只比较依赖时，应固定 Nova 源码、工作负载和其他依赖。macOS 上的命令如下。
+
+```sh
+python3 benchmarks/field/measure.py --base "$BASE" --nova "$NOVA" --frames 2400 --rounds 4 --output out/field-pair
+python3 .agents/skills/nova-performance/scripts/compare.py --before out/field-pair/base-*.csv --after out/field-pair/nova-*.csv
+```
+
+每一轮调换运行顺序。每次先预热 60 帧，再记录全部帧的时间和进程用量。脚本分别确认两边使用 Metal 和 4× MSAA，并要求首帧、中间帧、末帧三组 RGB 数据在所有轮次中一致。该对比只运行 Nova 无头测试程序。保留 `--godot` 参数可按上文加入 Godot。

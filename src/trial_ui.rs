@@ -638,7 +638,12 @@ impl Nova {
                 .items_center()
                 .justify_between()
                 .child(self.trial_versions(v, p))
-                .child(link(play, usable, v, "draft-play", Nova::trial_play)),
+                .child(
+                    row()
+                        .gap(9.)
+                        .when(usable && !p.confirming, |d| d.child(super::phone_ui::entry(v, false, true)))
+                        .child(link(play, usable, v, "draft-play", Nova::trial_play)),
+                ),
         );
         let sh = height - 196.;
         let mut frame = pos(0., 62., lw, sh)

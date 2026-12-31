@@ -18,6 +18,8 @@ mod design_ui;
 mod dispatch_ui;
 #[path = "menus.rs"]
 mod menus;
+#[path = "phone_ui.rs"]
+mod phone_ui;
 #[path = "play_ui.rs"]
 mod play_ui;
 #[path = "publish_ui.rs"]
@@ -373,6 +375,15 @@ impl Nova {
         end = end
             .child(div().w(1.).h(17.).mx(8.).bg(c(LINE)))
             .child(run_button(v, "run-game"))
+            .when(
+                self.mode == 0
+                    && self
+                        .design
+                        .plan
+                        .as_ref()
+                        .is_some_and(|p| matches!(p.game, Some(crate::play::Game::Script { .. }))),
+                |d| d.child(phone_ui::entry(v, w < 1210., false)),
+            )
             .child(div().w(3.))
             .child(menu(
                 subtle(row().h(34.).px(7.))
@@ -769,6 +780,9 @@ impl Render for Nova {
     fn render(&mut self, win: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let v = cx.entity();
         let (w, h) = win.viewport_size();
+        if let Some(sheet) = &self.phone {
+            return self.phone_screen(&v, sheet, w, h, win);
+        }
         if let Some(session) = &self.session {
             return self.play_screen(&v, w, h, session);
         }
