@@ -577,8 +577,7 @@ impl Render for Nova {
             return self.survival_screen(&v, w, h, win);
         }
         if self.trial.is_some() && !self.panel.open {
-            self.trial_thumbnails(w, h);
-            return self.trial_screen(&v, self.trial.as_ref().unwrap(), w, h, win);
+            return self.trial_screen(&v, w, h, win);
         }
         let left = (0.194 * w).clamp(224., 302.).floor();
         let right = (0.211 * w).clamp(270., 325.).floor();

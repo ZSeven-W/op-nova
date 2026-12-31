@@ -1,6 +1,8 @@
 //! Compare the saved game and a draft with the same renderer used for play.
 use super::*;
 use crate::trial_editor::Panel;
+#[path = "trial_stage.rs"]
+mod trial_stage;
 use jian_kit::{Density, SegmentItem, SegmentedControl, Stepper, Theme};
 
 const ACCENT: u32 = 0x88e7cf;
@@ -15,10 +17,7 @@ fn measured_text(s: impl Into<String>, size: f32, col: u32, weight: u16) -> Text
 const TOP: f32 = controls::HEADER + 16.;
 const RAIL_BODY: f32 = 70.;
 fn padding(w: f32) -> f32 {
-    (w * 0.022).clamp(20., 36.)
-}
-fn rail_height(w: f32, h: f32) -> f32 {
-    h - TOP - padding(w) - RAIL_BODY - 16.
+    (w * 0.014).clamp(16., 22.).round()
 }
 fn theme() -> Theme {
     Theme {
@@ -250,29 +249,54 @@ impl Nova {
                 })),
             ));
         }
+        let reset_y = 46. + gap * (list.len() - 1) as f32 + 67.;
         d.child(link(
             controls::button(tr("恢复原版数值", "Restore original values"), ROTATE, Tone::Quiet)
                 .absolute()
                 .left(-8.)
-                .bottom(2.),
+                .top(reset_y),
             ready && list != &base.parameters,
             v,
             "draft-reset",
             move |s| s.trial_edit(Some(&reset), None),
         ))
     }
+    fn assets_per_page(h: f32) -> usize {
+        ((h - 207.) / 61.).floor().clamp(2., 8.) as usize
+    }
+    fn select_slot(&mut self, role: usize, body_h: f32) -> Result<()> {
+        self.trial_idle()?;
+        let Some(panel) = self.trial.as_mut().filter(|p| !p.original && p.base.is_some()) else {
+            return Ok(());
+        };
+        panel.role = role;
+        panel.section = 1;
+        panel.confirming = false;
+        panel.page = panel
+            .task()
+            .and_then(|task| {
+                let selected = panel.draft.art.get(crate::project::role(task))?;
+                let image = task.kind == "image" || self.design.flat;
+                self.entries.iter().filter(|e| e.image == image).position(|entry| entry.file == *selected)
+            })
+            .unwrap_or(0)
+            / Self::assets_per_page(body_h);
+        self.composing.clear();
+        self.status.clear();
+        Ok(())
+    }
     fn asset_page(&self, p: &Panel, image: bool, h: f32) -> (Vec<String>, usize, usize) {
-        let count = ((h - 207.) / 61.).floor().clamp(2., 8.) as usize;
+        let count = Self::assets_per_page(h);
         let entries = self.entries.iter().filter(|e| e.image == image);
         let pages = entries.clone().count().div_ceil(count).max(1);
         let page = p.page.min(pages - 1);
         (entries.skip(page * count).take(count).map(|e| e.file.clone()).collect(), page, pages)
     }
-    pub(super) fn trial_thumbnails(&mut self, w: f32, h: f32) {
+    fn trial_thumbnails(&mut self, h: f32) {
         let Some(p) = self.trial.as_ref().filter(|p| p.section == 1 && !p.original) else { return };
         let Some(t) = p.task() else { return };
         let image = t.kind == "image" || self.design.flat;
-        let (files, _, _) = self.asset_page(p, image, rail_height(w, h));
+        let (files, _, _) = self.asset_page(p, image, h);
         for file in files {
             let _ = self.ensure_loaded(&file);
         }
@@ -291,14 +315,7 @@ impl Nova {
         let saved = p.base.as_ref().unwrap().art.get(role);
         let pick = |step: usize, glyph, id: &'static str| {
             let target = roles[(idx + step) % roles.len()];
-            link(ico_btn(glyph), roles.len() > 1 && idle, v, id, move |s| {
-                if let Some(panel) = s.trial.as_mut() {
-                    panel.role = target;
-                    panel.page = 0;
-                    panel.confirming = false;
-                }
-                Ok(())
-            })
+            link(ico_btn(glyph), roles.len() > 1 && idle, v, id, move |s| s.select_slot(target, h))
         };
         let title = short(&t.name, 12);
         d = d.child(
@@ -442,7 +459,7 @@ impl Nova {
             content.insert_str(caret, &self.composing);
             content.insert(caret + self.composing.len(), '│');
         }
-        let height = (h - 215.).clamp(165., 306.);
+        let height = (h - 215.).clamp(165., 520.);
         let visible = ((height - 40.) / 23.).floor() as usize;
         let ranges = design_ui::wrap(&content, (w - 36.) / 15.);
         let line_idx = ranges.iter().position(|r| r.end >= caret).unwrap_or(ranges.len() - 1);
@@ -547,19 +564,31 @@ fn change_summary(p: &Panel) -> String {
     }
 }
 impl Nova {
-    pub(super) fn trial_screen(&self, v: &Entity<Self>, p: &Panel, w: f32, h: f32, win: &Window) -> Div {
+    pub(super) fn trial_screen(&mut self, v: &Entity<Self>, w: f32, h: f32, win: &Window) -> Div {
         let pad = padding(w);
-        let rw = (w * 0.30).clamp(328., 420.);
+        let rw = (w * 0.25).clamp(310., 366.).round();
         let lw = w - rw - 3. * pad;
         let y = TOP;
-        let height = h - y - pad;
+        let (footer, footer_h) = self.draft_footer(v, self.trial.as_ref().unwrap(), w - 2. * pad, win);
+        let height = h - y - pad - footer_h - 10.;
+        let body_h = height - RAIL_BODY - 16.;
+        self.trial_thumbnails(body_h);
+        let p = self.trial.as_ref().unwrap();
         let ready = self.busy.is_none();
         let usable = ready && p.base.is_some();
         let mut root = div().size_full().bg(c(0x0b0e19));
+        if let Some(bg) =
+            p.visible_game().and_then(|(_, art)| art.get("background")).and_then(|f| self.cache.get(f))
+            && matches!(bg, crate::art::Media::Photo(..))
+        {
+            root = root
+                .child(design_ui::backdrop(w, h, Some(bg)))
+                .child(pos(0., 0., w, h).bg(Color::rgba_u8(7, 10, 22, 0.85)));
+        }
         let mut header = pos(0., 0., w, controls::HEADER)
             .bg(c(0x121523))
             .flex_row()
-            .px(pad)
+            .px(pad.max(20.))
             .justify_between()
             .items_center();
         let left = row()
@@ -610,7 +639,9 @@ impl Nova {
         }
         header = header.child(left).child(right);
         root = root.child(header).child(pos(0., controls::HEADER - 1., w, 1.).bg(c(0x292d42)));
-        let mut stage = pos(pad, y, lw, height);
+        root = root.child(footer.absolute().left(pad).bottom(pad));
+        let (viewport, strip_h) = self.trial_stage(v, p, lw, height);
+        let mut stage = pos(pad, y, lw, height).child(viewport);
         let text =
             if p.original { tr("试玩原版", "Play original") } else { tr("试玩草稿", "Play draft") };
         let play = controls::shortcut(win, lw * 0.34, text, PLAY, Tone::Play, "F5");
@@ -627,81 +658,6 @@ impl Nova {
                         .child(link(play, usable, v, "draft-play", Nova::trial_play)),
                 ),
         );
-        let available = height - 158.;
-        let sh = p.preview.as_ref().map_or(available, |frame| {
-            available.min(((lw - 2.) * frame.size.1 / frame.size.0).round() + 2.)
-        });
-        let summary_y = 48. + sh + 16.;
-        let mut frame = pos(0., 48., lw, sh)
-            .rounded(15.)
-            .overflow_hidden()
-            .bg(c(0x070912))
-            .border_1()
-            .border_color(c(SUBTLE));
-        if let Some(m) = &p.preview
-            && let Some((_, art)) = p.visible_game()
-        {
-            let zoom = ((lw - 2.) / m.size.0).min((sh - 2.) / m.size.1);
-            let (a, b) = (m.size.0 * zoom, m.size.1 * zoom);
-            let media =
-                art.iter().filter_map(|(k, f)| self.cache.get(f).map(|o| (k.clone(), o.clone()))).collect();
-            frame = frame.child(program_ui::game_frame(
-                m,
-                media,
-                Rect::xywh((lw - a) / 2., (sh - b) / 2., a, b),
-            ));
-        } else {
-            frame = frame.flex_row().items_center().justify_center().child(lines(
-                crate::trial::changed(),
-                lw - 68.,
-                15.,
-                3,
-                0xffb4b0,
-            ));
-        }
-        stage = stage.child(frame);
-        let content = if let Some((_, started)) = &self.busy {
-            if p.exporting {
-                tr("正在导出草稿…", "Exporting draft…").to_owned()
-            } else {
-                tr_format!("正在修改草稿 · {0} 秒", "Revising draft · {0} s", started.elapsed().as_secs())
-            }
-        } else if self.alert && !self.status.is_empty() {
-            self.status.clone()
-        } else if p.confirming {
-            tr(
-                "放弃后将无法恢复这份草稿，原版不变。",
-                "Discarding removes this draft. The original stays intact.",
-            )
-            .into()
-        } else {
-            change_summary(p)
-        };
-        let tag = if p.modified() { tr("草稿已保存", "Draft saved") } else { tr("草稿", "Draft") };
-        let ink = if self.alert && !self.status.is_empty() || p.confirming { 0xffaa9b } else { SOFT };
-        stage = stage
-            .child(
-                pos(1., summary_y, lw - 2., 25.)
-                    .flex_row()
-                    .items_center()
-                    .gap(8.)
-                    .child(ico(if p.modified() { SAVE } else { LAYERS }, 16., ACCENT))
-                    .child(measured_text(tag, 14., ACCENT, 610)),
-            )
-            .child(pos(2., summary_y + 32., lw - 9., 64.).child(lines(&content, lw - 12., 14., 3, ink)));
-        let export = tr("导出草稿 · Web", "Export draft · Web");
-        if !p.confirming && !p.original && p.modified() {
-            stage = stage.child(link(
-                controls::fit(win, 224., export, EXPORT, Tone::Quiet)
-                    .absolute()
-                    .right(0.)
-                    .top(summary_y - 3.),
-                usable,
-                v,
-                "draft-export",
-                Nova::trial_export,
-            ));
-        }
         let inner = rw - 44.;
         if p.original
             && let Some(base) = &p.base
@@ -712,10 +668,18 @@ impl Nova {
                 .child(self.saved_overview(v, base.program().unwrap(), rw, true));
             return root.child(stage).child(rail);
         }
-        let mut rail = glass(pos(w - rw - pad, y, rw, height), 1.)
+        let x = w - rw - pad;
+        let rail_h = if strip_h > 0. && p.section == 0 && p.base.is_some() {
+            root =
+                root.child(trial_stage::guide(p, rw, strip_h).absolute().left(x).top(y + height - strip_h));
+            height - strip_h - 10.
+        } else {
+            height
+        };
+        let mut rail = glass(pos(x, y, rw, rail_h), 0.98)
             .child(pos(22., 17., inner, 34.).child(self.trial_screen_tabs(v, p, inner, win)));
         if p.base.is_some() {
-            let rail_h = rail_height(w, h);
+            let rail_h = rail_h - RAIL_BODY - 16.;
             let body = match p.section {
                 0 => self.trial_tuning(v, p, inner, rail_h),
                 1 => self.trial_assets(v, p, inner, rail_h, win),

@@ -355,6 +355,24 @@ fn interactive_workspace_script_draft() -> Result<()> {
         click(&mut host, "draft-goal:dec".into())?;
         click(&mut host, "draft-speed:inc".into())?;
         snap(&mut host, "edited")?;
+        let area = |id: &'static str| host.window().element_bounds(&id.into()).unwrap();
+        let viewport = area("trial-viewport");
+        let strip = area("trial-art-strip");
+        let status = area("trial-summary");
+        let export = area("draft-export");
+        assert!(viewport.origin.y + viewport.size.y + 8. <= strip.origin.y);
+        assert!(strip.origin.y + strip.size.y + 8. <= status.origin.y);
+        assert!(status.origin.y + status.size.y >= h as f32 - 24.);
+        assert!(status.contains(export.origin) && status.size.y <= 76.);
+        let rev = trial::state(&project)?["revision"].clone();
+        for index in [1usize, 0] {
+            click(&mut host, ("trial-bound", index).into())?;
+            assert!(host.read_entity(&v, |s| {
+                s.trial.as_ref().is_some_and(|p| p.section == 1 && p.role == index && p.page == 0)
+            }));
+        }
+        click(&mut host, "revise:values".into())?;
+        assert_eq!(trial::state(&project)?["revision"], rev);
         assert_eq!(file(&project)?, original);
         assert_eq!(
             host.read_entity(&v, |s| s.trial.as_ref().unwrap().draft.program.parameters[0].current()),
@@ -363,6 +381,7 @@ fn interactive_workspace_script_draft() -> Result<()> {
         click(&mut host, "version:base".into())?;
         assert!(host.read_entity(&v, |s| s.trial.as_ref().unwrap().original));
         snap(&mut host, "compare")?;
+        assert!(host.window().element_bounds(&("trial-bound", 1usize).into()).is_none());
         assert!(host.window().element_bounds(&"draft-speed:inc".into()).is_none());
         assert!(host.window().element_bounds(&"draft-export".into()).is_none());
         press(&mut host, NamedKey::F5)?;
@@ -422,6 +441,7 @@ fn interactive_workspace_script_draft() -> Result<()> {
         );
         click(&mut host, "trial-discard".into())?;
         snap(&mut host, "confirm")?;
+        assert!(host.window().element_bounds(&("trial-bound", 1usize).into()).is_none());
         click(&mut host, "trial-cancel".into())?;
         assert!(trial::pending(&project));
         click(&mut host, "trial-accept".into())?;
@@ -561,6 +581,13 @@ fn interactive_workspace_compact_controls_at_scale() -> Result<()> {
         cx.notify();
         Ok(())
     })?;
+    // On a shallow display the quick strip must yield to the game.
+    host.resize(1600, 704, 1.)?;
+    host.render_offscreen_rgba8()?;
+    assert!(host.window().element_bounds(&"trial-art-strip".into()).is_none());
+    let game = host.window().element_bounds(&"trial-viewport".into()).unwrap();
+    let footer = host.window().element_bounds(&"trial-summary".into()).unwrap();
+    assert!(game.origin.y + game.size.y + 8. <= footer.origin.y);
     host.resize(2200, 1408, 2.)?;
     let (_, pixels) = host.render_offscreen_rgba8()?;
     if let Ok(dir) = std::env::var("OP_NOVA_QA") {

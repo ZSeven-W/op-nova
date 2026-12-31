@@ -10,7 +10,9 @@
 4. 可以继续调整。在 **素材** 页切换到「玩家主角」，点缩略图或拖入自己的文件。2D 可换精灵，3D 可换 GLB 等模型。点 **恢复原版** 只还原当前用途的绑定。
 5. 满意时点 **采纳修改**。想留到下次再玩，直接返回，之后从项目菜单选 **继续试改**。选 **放弃草稿** 并确认会删除这份草稿。新导入的文件会留在素材库。
 
-![Nova 引擎里《深海回声》的草稿，右侧对比原版数值，左下显示修改摘要](screenshots/try-changes.png)
+预览下方有足够空间时，会显示当前版本已绑定的素材。看草稿时，点潜艇或浮标的缩略图，右侧就会打开对应的素材列表。点缩略图只定位用途，选中替换文件后才会修改草稿。原版里的缩略图只供查看。窗口较矮或游戏为竖屏时，仍可从 **素材** 页切换用途。
+
+![《深海回声》的草稿，预览下方是可点选的素材，底栏显示已保存的改动和导出入口](screenshots/try-changes.png)
 
 ## 怎样把草稿发给朋友
 
@@ -30,6 +32,8 @@
 **Available on `main` after v0.3.2.** Open a playable 2D or 3D script project. Choose **Try changes** to work on one local draft. Adjust **Values**, choose **Assets**, or ask the configured game planner for a rule change. For Deep Echoes, try “Give me two extra seconds at each buoy and let me win after four rescues.” Completing AI setup keeps your request in the field. Submit it explicitly to use the provider.
 
 Select **Original** or **Draft**, then press **F5**. Press **Esc** to return. **Export draft · Web** creates an offline ZIP. Normal packaging and platform publishing use the saved game. **Apply changes** backs up the saved plan and replaces its script and bindings. **Discard draft** leaves imported files in the library. You can close the view and **Resume draft** from the project menu.
+
+When there is room below the preview, the editor shows the artwork bound to the displayed version. In **Draft**, select a thumbnail to open the corresponding slot in **Assets**. This leaves the draft unchanged until you pick a replacement. **Original** is read-only. In short windows and portrait games, open **Assets** directly.
 
 The planner receives your request, the script including any comments and parameters, the bound role IDs and the output language. Nova does not attach source images, video frames or asset files to revisions. A provider may charge for a request. Manual edits and Web export work offline.
 
