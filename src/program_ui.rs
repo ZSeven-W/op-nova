@@ -67,6 +67,7 @@ impl Element for Canvas {
         let pt = |x: &Value, y: &Value| r.origin + P::new(number(x), number(y)) * z;
         let mut models = 0;
         let mut drawn = false;
+        let mut shapes = Vec::new();
         p.save();
         p.clip_rect(r);
         for v in self.data.iter() {
@@ -115,7 +116,8 @@ impl Element for Canvas {
                     let fill = color(&v[3]);
                     let scaled = |x: f32| x.clamp(-20000., 20000.) * z;
                     let coords = self.packed[from..to].as_chunks::<5>().0;
-                    let mut shapes = Vec::with_capacity(coords.len());
+                    shapes.clear();
+                    shapes.reserve(coords.len().saturating_sub(shapes.capacity()));
                     for item in coords {
                         let (w, h) = (scaled(item[2]), scaled(item[3]));
                         if w > 0. && h > 0. {
@@ -195,7 +197,7 @@ impl Element for Canvas {
                             if v[7] == true {
                                 p.scale(P::new(-1., 1.), pos(2));
                             }
-                            p.draw_image(dest, *id, data);
+                            crate::art::draw_cached_image(p, dest, *id, data);
                             p.restore();
                         }
                         _ if models < 12 => {

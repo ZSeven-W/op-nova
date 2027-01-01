@@ -1,11 +1,14 @@
 //! Each playable project owns an isolated JavaScript context. Only an input
 //! snapshot and a bounded drawing command list cross the runtime boundary.
-use anyhow::{Context as _, Result, bail, ensure};
-use rquickjs::{CatchResultExt, Context, Function, Runtime};
+use anyhow::{Result, bail, ensure};
+use rquickjs::{
+    CatchResultExt, Context, Ctx, Exception, Function, Object, Persistent, Runtime, Type, Value as JsValue,
+    function::{Args, Opt, Rest},
+};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Number, Value};
 use std::{
-    cell::Cell,
+    cell::{Cell, RefCell},
     collections::BTreeMap,
     rc::Rc,
     time::{Duration, Instant},
@@ -135,13 +138,118 @@ impl Input {
         }
     }
 }
+struct ActiveRun {
+    cmd_index: usize,
+    end: usize,
+    js_color: Option<Persistent<rquickjs::String<'static>>>,
+}
+
+#[derive(Default)]
+struct NativeSink {
+    commands: Vec<Value>,
+    packed: Vec<f32>,
+    active_run: Option<ActiveRun>,
+    done: Option<(bool, String)>,
+    calls: usize,
+    bytes: usize,
+}
+
+impl NativeSink {
+    fn reset(&mut self) {
+        self.commands.clear();
+        self.packed.clear();
+        self.active_run = None;
+        self.done = None;
+        self.calls = 0;
+        self.bytes = 0;
+    }
+
+    fn flush_run(&mut self) {
+        if let Some(run) = self.active_run.take()
+            && let Some(Value::Array(arr)) = self.commands.get_mut(run.cmd_index)
+        {
+            arr[2] = Value::from(run.end);
+        }
+    }
+}
+
+fn js_to_f32(v: &JsValue<'_>) -> f32 {
+    match v.type_of() {
+        Type::Int => v.as_int().unwrap_or_default() as f32,
+        Type::Float => v.as_float().unwrap_or(f64::NAN) as f32,
+        Type::Null => 0.,
+        Type::Bool => {
+            if v.as_bool().unwrap_or(false) {
+                1.
+            } else {
+                0.
+            }
+        }
+        _ => f32::NAN,
+    }
+}
+
+fn js_to_json(v: &JsValue<'_>, depth: u8, bytes: &mut usize) -> rquickjs::Result<Value> {
+    if depth > 4 || *bytes > 450_000 {
+        return Ok(Value::Null);
+    }
+    Ok(match v.type_of() {
+        Type::Null | Type::Undefined => {
+            *bytes += 5;
+            Value::Null
+        }
+        Type::Bool => {
+            *bytes += 6;
+            Value::Bool(v.as_bool().unwrap_or(false))
+        }
+        Type::Int => {
+            *bytes += 8;
+            Value::from(v.as_int().unwrap_or_default())
+        }
+        Type::Float => {
+            *bytes += 12;
+            let f = v.as_float().unwrap_or(f64::NAN);
+            if !f.is_finite() {
+                Value::Null
+            } else if f.fract() == 0.0 && f.abs() <= 9_007_199_254_740_991.0 {
+                Value::from(f as i64)
+            } else {
+                Number::from_f64(f).map_or(Value::Null, Value::Number)
+            }
+        }
+        Type::String => {
+            let s = v.as_string().unwrap().to_string()?;
+            *bytes += s.len() + 3;
+            Value::String(s)
+        }
+        Type::Array => {
+            let arr = v.as_array().unwrap();
+            let len = arr.len();
+            let mut out = Vec::with_capacity(len.min(256));
+            *bytes += 2;
+            for i in 0..len {
+                let item: JsValue<'_> = arr.get(i)?;
+                out.push(js_to_json(&item, depth + 1, bytes)?);
+                if *bytes > 450_000 {
+                    break;
+                }
+            }
+            Value::Array(out)
+        }
+        _ => {
+            *bytes += 5;
+            Value::Null
+        }
+    })
+}
+
 pub struct Machine {
     ctx: Context,
     deadline: Rc<Cell<Instant>>,
     interrupts: Rc<Cell<usize>>,
+    sink: Rc<RefCell<NativeSink>>,
     pub commands: Rc<Vec<Value>>,
     pub packed: Rc<Vec<f32>>,
-    pending: Vec<f32>,
     pub motion: crate::motion::Motion,
     pub end: Option<(bool, String)>,
     pub size: (f32, f32),
@@ -171,12 +279,143 @@ impl Machine {
         runtime.set_interrupt_handler(Some(Box::new(move || {
             let n = count.get() + 1;
             count.set(n);
-            n > 4096 || (n > 128 && Instant::now() >= limit.get())
+            n > 4096 || (n > 128 && (n & 15) == 0 && Instant::now() >= limit.get())
         })));
         let ctx = Context::full(&runtime).map_err(|e| anyhow::anyhow!("{e}"))?;
+        let sink = Rc::new(RefCell::new(NativeSink::default()));
         let source = spec.source(art, true)?;
         ctx.with(|cx| -> Result<()> {
-            let function: Function = cx.eval(source).catch(&cx).map_err(js_err)?;
+            let host = Object::new(cx.clone()).catch(&cx).map_err(js_err)?;
+            let rect_sink = sink.clone();
+            let rect_fn = Function::new(
+                cx.clone(),
+                move |cx: Ctx<'_>,
+                      x: JsValue<'_>,
+                      y: JsValue<'_>,
+                      w: JsValue<'_>,
+                      h: JsValue<'_>,
+                      color: JsValue<'_>,
+                      r: Opt<JsValue<'_>>|
+                      -> rquickjs::Result<()> {
+                    let mut s = rect_sink.borrow_mut();
+                    s.calls += 1;
+                    if s.calls > 4096 {
+                        return Err(Exception::throw_range(&cx, "Frame command budget exceeded"));
+                    }
+                    let xv = js_to_f32(&x);
+                    let yv = js_to_f32(&y);
+                    let wv = js_to_f32(&w);
+                    let hv = js_to_f32(&h);
+                    let rv = match r.0 {
+                        None => 0.,
+                        Some(ref v) if v.is_undefined() => 0.,
+                        Some(ref v) => js_to_f32(v),
+                    };
+                    if !(xv.is_finite()
+                        && yv.is_finite()
+                        && wv.is_finite()
+                        && hv.is_finite()
+                        && rv.is_finite())
+                    {
+                        s.flush_run();
+                        let mut added = 10usize;
+                        let r_val = match r.0 {
+                            None => Value::from(0),
+                            Some(ref v) if v.is_undefined() => Value::from(0),
+                            Some(ref v) => js_to_json(v, 0, &mut added)?,
+                        };
+                        let parts = vec![
+                            Value::String("rect".into()),
+                            js_to_json(&x, 0, &mut added)?,
+                            js_to_json(&y, 0, &mut added)?,
+                            js_to_json(&w, 0, &mut added)?,
+                            js_to_json(&h, 0, &mut added)?,
+                            js_to_json(&color, 0, &mut added)?,
+                            r_val,
+                        ];
+                        s.bytes += added;
+                        s.commands.push(Value::Array(parts));
+                        return Ok(());
+                    }
+                    let same_color = if let Some(run) = s.active_run.as_ref()
+                        && let Some(saved) = run.js_color.as_ref()
+                        && color.is_string()
+                    {
+                        saved
+                            .clone()
+                            .restore(color.ctx())
+                            .is_ok_and(|prev| prev.as_value().strict_eq(&color))
+                    } else {
+                        false
+                    };
+                    if !same_color {
+                        s.flush_run();
+                        let (color_str, js_color) = if let Some(js_str) = color.as_string() {
+                            (js_str.to_string()?, Some(Persistent::save(color.ctx(), js_str.clone())))
+                        } else {
+                            (String::new(), None)
+                        };
+                        let start = s.packed.len();
+                        let cmd_index = s.commands.len();
+                        s.bytes += 24 + color_str.len();
+                        s.commands.push(Value::Array(vec![
+                            Value::String("rects".into()),
+                            Value::from(start),
+                            Value::from(start + 5),
+                            Value::String(color_str),
+                        ]));
+                        s.active_run = Some(ActiveRun { cmd_index, end: start, js_color });
+                    }
+                    s.packed.extend_from_slice(&[xv, yv, wv, hv, rv]);
+                    if let Some(run) = s.active_run.as_mut() {
+                        run.end += 5;
+                    }
+                    Ok(())
+                },
+            )
+            .catch(&cx)
+            .map_err(js_err)?;
+
+            let emit_sink = sink.clone();
+            let emit_fn = Function::new(
+                cx.clone(),
+                move |cx: Ctx<'_>, args: Rest<JsValue<'_>>| -> rquickjs::Result<()> {
+                    let mut s = emit_sink.borrow_mut();
+                    s.flush_run();
+                    s.calls += 1;
+                    if s.calls > 4096 {
+                        return Err(Exception::throw_range(&cx, "Frame command budget exceeded"));
+                    }
+                    let mut parts = Vec::with_capacity(args.0.len());
+                    let mut added = 2usize;
+                    for arg in &args.0 {
+                        parts.push(js_to_json(arg, 0, &mut added)?);
+                    }
+                    s.bytes += added;
+                    s.commands.push(Value::Array(parts));
+                    Ok(())
+                },
+            )
+            .catch(&cx)
+            .map_err(js_err)?;
+
+            let finish_sink = sink.clone();
+            let finish_fn = Function::new(cx.clone(), move |won: bool, msg: String| {
+                let mut s = finish_sink.borrow_mut();
+                if s.done.is_none() {
+                    s.done = Some((won, msg));
+                }
+            })
+            .catch(&cx)
+            .map_err(js_err)?;
+
+            host.set("rect", rect_fn).catch(&cx).map_err(js_err)?;
+            host.set("emit", emit_fn).catch(&cx).map_err(js_err)?;
+            host.set("finish", finish_fn).catch(&cx).map_err(js_err)?;
+            cx.globals().set("__nova_host", host).catch(&cx).map_err(js_err)?;
+            let eval_res = cx.eval::<Function, _>(source);
+            sink.borrow_mut().flush_run();
+            let function = eval_res.catch(&cx).map_err(js_err)?;
             cx.globals().set("__step", function).catch(&cx).map_err(js_err)?;
             Ok(())
         })?;
@@ -185,9 +424,9 @@ impl Machine {
             ctx,
             deadline,
             interrupts,
+            sink,
             commands: Rc::new(vec![]),
             packed: Default::default(),
-            pending: Vec::new(),
             motion: Default::default(),
             end: None,
             input: Input { mx: spec.size().0 * 0.5, my: spec.size().1 * 0.5, ..Default::default() },
@@ -201,47 +440,71 @@ impl Machine {
         if self.end.is_some() || self.paused {
             return Ok(());
         }
-        let keys = serde_json::to_string(&self.input)?;
+        self.sink.borrow_mut().reset();
         self.interrupts.set(0);
         self.deadline.set(Instant::now() + Duration::from_millis(100));
-        let output = self.ctx.with(|cx| -> Result<String> {
+        self.ctx.with(|cx| -> Result<()> {
             let f: Function = cx.globals().get("__step").catch(&cx).map_err(js_err)?;
-            let reply: rquickjs::Array = f.call((dt, keys)).catch(&cx).map_err(js_err)?;
-            let json: String = reply.get(0).catch(&cx).map_err(js_err)?;
-            let rects: Option<rquickjs::TypedArray<f32>> = reply.get(1).catch(&cx).map_err(js_err)?;
-            // A failed frame must leave the previous draw list and its
-            // coordinates intact for the last frame and error overlay.
-            let packed = &mut self.pending;
-            packed.clear();
-            if let Some(rects) = rects {
-                // SAFETY: the VM is single-threaded. No JS calls are made until
-                // after this view has been copied to Rust-owned frame storage.
-                let bytes = unsafe { rects.as_bytes() }
-                    .context(crate::i18n::tr("游戏帧格式无效", "Invalid game frame"))?;
-                ensure!(
-                    bytes.len() <= 4096 * 20,
-                    crate::i18n::tr("帧数据超过上限", "Frame data too large")
-                );
-                packed.extend(bytes.as_chunks::<4>().0.iter().copied().map(f32::from_ne_bytes));
-            }
-            Ok(json)
+            let down: JsValue<'_> = if self.input.down.is_empty() {
+                JsValue::new_null(cx.clone())
+            } else {
+                let obj = Object::new(cx.clone()).catch(&cx).map_err(js_err)?;
+                for (k, &v) in &self.input.down {
+                    obj.set(k.as_str(), v).catch(&cx).map_err(js_err)?;
+                }
+                obj.into_value()
+            };
+            let hit: JsValue<'_> = if self.input.hit.is_empty() {
+                JsValue::new_null(cx.clone())
+            } else {
+                let obj = Object::new(cx.clone()).catch(&cx).map_err(js_err)?;
+                for (k, &v) in &self.input.hit {
+                    obj.set(k.as_str(), v).catch(&cx).map_err(js_err)?;
+                }
+                obj.into_value()
+            };
+            let mut args = Args::new(cx.clone(), 9);
+            args.push_args([dt, self.input.mx, self.input.my, self.input.dx, self.input.dy])
+                .catch(&cx)
+                .map_err(js_err)?;
+            args.push_arg(self.input.fire).catch(&cx).map_err(js_err)?;
+            args.push_arg(self.input.click).catch(&cx).map_err(js_err)?;
+            args.push_arg(down).catch(&cx).map_err(js_err)?;
+            args.push_arg(hit).catch(&cx).map_err(js_err)?;
+            let call_res = f.call_arg::<()>(args);
+            self.sink.borrow_mut().flush_run();
+            call_res.catch(&cx).map_err(js_err)?;
+            Ok(())
         })?;
-        ensure!(
-            output.len() + self.pending.len() * 4 < 450000,
-            crate::i18n::tr("帧数据超过上限", "Frame data too large")
-        );
-        let (commands, end): (Vec<Value>, Option<(bool, String)>) = serde_json::from_str(&output)
-            .context(crate::i18n::tr("游戏帧格式无效", "Invalid game frame"))?;
-        ensure!(commands.len() <= 4096, crate::i18n::tr("绘制指令过多", "Too many draw commands"));
+        let (commands, packed, end, bytes) = {
+            let mut s = self.sink.borrow_mut();
+            s.flush_run();
+            let commands = std::mem::take(&mut s.commands);
+            let packed = std::mem::take(&mut s.packed);
+            let end = s.done.take();
+            (commands, packed, end, s.bytes)
+        };
+        let restore_buffers = |sink: &Rc<RefCell<NativeSink>>, mut cmds: Vec<Value>, mut pkd: Vec<f32>| {
+            cmds.clear();
+            pkd.clear();
+            let mut s = sink.borrow_mut();
+            s.commands = cmds;
+            s.packed = pkd;
+        };
+        if bytes + packed.len() * 4 >= 450_000 {
+            restore_buffers(&self.sink, commands, packed);
+            bail!(crate::i18n::tr("帧数据超过上限", "Frame data too large"));
+        }
+        if commands.len() > 4096 {
+            restore_buffers(&self.sink, commands, packed);
+            bail!(crate::i18n::tr("绘制指令过多", "Too many draw commands"));
+        }
         let mut next = 0;
         let mut draws = commands.len();
-        ensure!(
-            self.pending.iter().all(|n| n.is_finite()),
-            crate::i18n::tr("未知绘制指令或非有限坐标", "Unknown command or invalid coordinates")
-        );
         for c in &commands {
             let Some(kind) = c.get(0).and_then(Value::as_str) else {
-                bail!(crate::i18n::tr("绘制指令无效", "Invalid draw command"))
+                restore_buffers(&self.sink, commands, packed);
+                bail!(crate::i18n::tr("绘制指令无效", "Invalid draw command"));
             };
             let valid = match kind {
                 "rects" => {
@@ -249,7 +512,7 @@ impl Machine {
                     next = c[2].as_u64().unwrap_or_default() as usize;
                     if c[1].as_u64() == Some(start as u64)
                         && next > start
-                        && next <= self.pending.len()
+                        && next <= packed.len()
                         && (next - start) % 5 == 0
                     {
                         draws += (next - start) / 5 - 1;
@@ -266,18 +529,32 @@ impl Machine {
                 "circle" | "ring" | "arc" | "poly" | "text" | "gradient" | "glow" => true,
                 _ => false,
             };
-            ensure!(
-                valid,
-                crate::i18n::tr("未知绘制指令或非有限坐标", "Unknown command or invalid coordinates")
-            );
+            if !valid {
+                restore_buffers(&self.sink, commands, packed);
+                bail!(crate::i18n::tr(
+                    "未知绘制指令或非有限坐标",
+                    "Unknown command or invalid coordinates"
+                ));
+            }
         }
-        ensure!(next == self.pending.len(), crate::i18n::tr("游戏帧格式无效", "Invalid game frame"));
-        self.motion.advance(&commands, dt)?;
-        if !self.pending.is_empty() || !self.packed.is_empty() {
-            let frame = Rc::new(std::mem::take(&mut self.pending));
-            self.pending = Rc::try_unwrap(std::mem::replace(&mut self.packed, frame)).unwrap_or_default();
+        if next != packed.len() {
+            restore_buffers(&self.sink, commands, packed);
+            bail!(crate::i18n::tr("游戏帧格式无效", "Invalid game frame"));
         }
-        self.commands = Rc::new(commands);
+        if let Err(err) = self.motion.advance(&commands, dt) {
+            restore_buffers(&self.sink, commands, packed);
+            return Err(err);
+        }
+        let mut s = self.sink.borrow_mut();
+        if !packed.is_empty() || !self.packed.is_empty() {
+            let frame = Rc::new(packed);
+            s.packed = Rc::try_unwrap(std::mem::replace(&mut self.packed, frame)).unwrap_or_default();
+        } else {
+            s.packed = packed;
+        }
+        let frame_cmds = Rc::new(commands);
+        s.commands = Rc::try_unwrap(std::mem::replace(&mut self.commands, frame_cmds)).unwrap_or_default();
+        drop(s);
         self.end = end;
         self.input.hit.clear();
         self.input.click = false;

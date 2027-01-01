@@ -17,6 +17,7 @@ arboard = "3.6"
 jian-ui = { path = ".deps/op/vendor/jian/crates/jian-ui", features = ["model-3d"] }
 jian-kit = { path = ".deps/op/vendor/jian/crates/jian-kit" }
 jian-gpu = { path = ".deps/op/vendor/jian/crates/jian-gpu" }
+jian-widgets = { path = ".deps/op/vendor/jian/crates/jian-widgets" }
 op-editor-core = { path = ".deps/op/crates/op-editor-core", default-features = false }
 op-editor-ui = { path = ".deps/op/crates/op-editor-ui", default-features = false, features = ["slim-corpus"] }
 winit = "0.30"

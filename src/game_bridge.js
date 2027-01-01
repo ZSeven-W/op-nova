@@ -5,30 +5,16 @@
     const encode = JSON.stringify, decode = JSON.parse;
     const output = [];
     const native = __NOVA_NATIVE__;
-    let packed, cursor=0, calls=0, run=null;
-    // Keep draw order, including transparent overlaps. Consecutive shapes of
-    // one color share a command and a VM-owned, frame-local coordinate buffer.
-    function rectBatch(x,y,w,h,color,r=0) {
-        if (++calls>4096) throw new RangeError("Frame command budget exceeded");
-        if (!run || run[3]!==color) {
-            run=["rects",cursor,cursor,color];
-            output.push(run);
-        }
-        if (!packed) packed=new Float32Array(4096*5);
-        const i=cursor;
-        packed[i]=x;
-        packed[i+1]=y;
-        packed[i+2]=w;
-        packed[i+3]=h;
-        packed[i+4]=r;
-        run[2]=cursor=i+5;
-    }
+    const host = native ? globalThis.__nova_host : null;
+    if (native) delete globalThis.__nova_host;
+    let calls=0;
     let done = null;
-    function emit(...parts) {
-        run=null;
-        if (++calls > 4096) throw new RangeError("Frame command budget exceeded");
-        output.push(parts);
-    }
+    const emit = native
+        ? host.emit
+        : function(...parts) {
+            if (++calls > 4096) throw new RangeError("Frame command budget exceeded");
+            output.push(parts);
+        };
     const art = new Set(__NOVA_ASSETS__);
     function ray(map, x, y, angle, far=40) {
         let dx = Math.cos(angle), dy = Math.sin(angle);
@@ -113,7 +99,7 @@
         cone:(x,y,z,r,h,color,yaw=0,pitch=0,roll=0)=>emit("cone",x,y,z,r,h,color,yaw,pitch,roll),
         ring3d:(x,y,z,r,h,color,yaw=0,pitch=0,roll=0)=>emit("ring3d",x,y,z,r,h,color,yaw,pitch,roll),
         model:(role,x,y,z,size,yaw=0,pitch=0,roll=0)=>emit("model",role,x,y,z,size,yaw,pitch,roll),
-        rect:native ? rectBatch
+        rect:native ? host.rect
                     : (x,y,w,h,color,r=0)=>emit("rect",x,y,w,h,color,r),
         strokeRect:(x,y,w,h,color,r=0,width=2)=>emit("strokeRect",x,y,w,h,color,r,width),
         gradient:(x,y,w,h,a,b,angle=90,r=0)=>emit("gradient",x,y,w,h,a,b,angle,r),
@@ -130,21 +116,38 @@
         poly:(points,color)=>emit("poly",points.slice(0,128),color),
         text:(label,x,y,size=18,color="#ffffff",align="left",weight=620)=>emit("text",String(label).slice(0,96),x,y,size,color,align,weight),
         sprite:(role,x,y,w,h=w,angle=0,mirror=false)=>emit("sprite",String(role).slice(0,40),x,y,w,h,angle,!!mirror),
-        finish:(won,message)=>{if(!done)done=[!!won,String(message).slice(0,50)];}
+        finish:native
+            ? (won,message)=>host.finish(!!won,String(message).slice(0,50))
+            : (won,message)=>{if(!done)done=[!!won,String(message).slice(0,50)];}
     });
     const step=(() => {
         __NOVA_PROGRAM__
         return frame;
     })();
+    if (native) {
+        const empty = Object.freeze({});
+        const input = { down: empty, hit: empty, mx: 0, my: 0, dx: 0, dy: 0, fire: false, click: false, touch: false };
+        return function(dt, mx, my, dx, dy, fire, click, down, hit) {
+            input.mx = mx;
+            input.my = my;
+            input.dx = dx;
+            input.dy = dy;
+            input.fire = fire;
+            input.click = click;
+            input.down = down || empty;
+            input.hit = hit || empty;
+            input.touch = false;
+            step(dt, input, gfx);
+        };
+    }
     const tick = function(dt, keys, observe) {
         output.length=0;
-        cursor=calls=0;run=null;
+        calls=0;
         const input=decode(keys);
         input.touch=!!input.touch;
         step(dt,observe ? observe(input) : input,gfx);
-        const json=encode([output,done]);
-        return native ? [json,cursor?packed.subarray(0,cursor):null] : json;
+        return encode([output,done]);
     };
-    if (!native) tick.touch = step.touch;
+    tick.touch = step.touch;
     return tick;
 })()

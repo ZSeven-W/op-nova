@@ -163,19 +163,36 @@ fn ring3d_mesh() -> Mesh3d {
 // an unchanged surface keeps the same GPU allocation on subsequent frames.
 fn loft(profile: &Value) -> Result<Mesh3d> {
     use std::cell::RefCell;
-    type LoftCache = BTreeMap<Vec<u32>, Mesh3d>;
+    type LoftCache = BTreeMap<([u32; 120], usize), Mesh3d>;
     thread_local! {static LOFTS:RefCell<LoftCache>=const{RefCell::new(BTreeMap::new())};}
-    let rows: Vec<[f32; 5]> = serde_json::from_value(profile.clone())?;
+    let list = profile.as_array().ok_or_else(|| {
+        anyhow::anyhow!(crate::i18n::tr("3D 场景的几何体过多", "3D scene exceeds geometry budget"))
+    })?;
     ensure!(
-        (2..=24).contains(&rows.len()),
+        (2..=24).contains(&list.len()),
         crate::i18n::tr("3D 场景的几何体过多", "3D scene exceeds geometry budget")
     );
-    let key = rows.iter().flatten().map(|v| v.to_bits()).collect::<Vec<_>>();
+    let mut rows = [[0.0_f32; 5]; 24];
+    let mut bits = [0u32; 120];
+    for (i, item) in list.iter().enumerate() {
+        let Some(arr) = item.as_array() else {
+            anyhow::bail!(crate::i18n::tr("3D 场景的几何体过多", "3D scene exceeds geometry budget"));
+        };
+        ensure!(arr.len() == 5, crate::i18n::tr("3D 场景的几何体过多", "3D scene exceeds geometry budget"));
+        for k in 0..5 {
+            let v = arr[k].as_f64().ok_or_else(|| {
+                anyhow::anyhow!(crate::i18n::tr("3D 场景的几何体过多", "3D scene exceeds geometry budget"))
+            })? as f32;
+            rows[i][k] = v;
+            bits[i * 5 + k] = v.to_bits();
+        }
+    }
+    let key = (bits, list.len());
     LOFTS.with_borrow_mut(|cache| {
         if let Some(mesh) = cache.get(&key) {
             return Ok(mesh.clone());
         }
-        let mesh = Mesh3d::loft_z(&rows, 16).map_err(anyhow::Error::msg)?;
+        let mesh = Mesh3d::loft_z(&rows[..list.len()], 16).map_err(anyhow::Error::msg)?;
         if cache.len() >= 96 {
             cache.clear();
         }

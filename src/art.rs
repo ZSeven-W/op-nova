@@ -3,7 +3,100 @@ use anyhow::Result;
 use jian_ui::{LayoutId, Painter, prelude::*, scene3d::Scene3d};
 use op_editor_core::model3d::Model3d;
 
-use std::sync::Arc;
+use std::{cell::RefCell, sync::Arc};
+
+const MAX_CACHED_IMAGE_BYTES: usize = 64 * 1024 * 1024;
+const MAX_CACHED_IMAGES: usize = 24;
+
+struct DecodedEntry {
+    key: (u64, usize),
+    frame: jian_widgets::VideoFrame,
+    used: u64,
+}
+
+struct ImageCache {
+    entries: Vec<DecodedEntry>,
+    bytes: usize,
+    tick: u64,
+}
+
+impl ImageCache {
+    const fn new() -> Self {
+        Self { entries: Vec::new(), bytes: 0, tick: 0 }
+    }
+
+    fn get_or_decode(&mut self, id: u64, encoded: &[u8]) -> Option<jian_widgets::VideoFrame> {
+        if encoded.is_empty() {
+            return None;
+        }
+        let key = (id, encoded.len());
+        self.tick = self.tick.wrapping_add(1);
+        let tick = self.tick;
+        if let Some(entry) = self.entries.iter_mut().find(|e| e.key == key) {
+            entry.used = tick;
+            return Some(entry.frame.clone());
+        }
+        let mut reader =
+            image::ImageReader::new(std::io::Cursor::new(encoded)).with_guessed_format().ok()?;
+        let mut limits = image::Limits::default();
+        limits.max_image_width = Some(8192);
+        limits.max_image_height = Some(8192);
+        limits.max_alloc = Some(128 * 1024 * 1024);
+        reader.limits(limits);
+        let rgba = reader.decode().ok()?.into_rgba8();
+        let (width, height) = rgba.dimensions();
+        let raw: Arc<[u8]> = Arc::from(rgba.into_raw());
+        let size = raw.len();
+        if size == 0 || size > MAX_CACHED_IMAGE_BYTES {
+            return None;
+        }
+        let frame = jian_widgets::VideoFrame {
+            width,
+            height,
+            id: id ^ (encoded.len() as u64).rotate_left(32),
+            rgba: raw,
+        };
+        while (self.bytes + size > MAX_CACHED_IMAGE_BYTES || self.entries.len() >= MAX_CACHED_IMAGES)
+            && !self.entries.is_empty()
+        {
+            if let Some((idx, _)) = self.entries.iter().enumerate().min_by_key(|(_, e)| e.used) {
+                let removed = self.entries.swap_remove(idx);
+                self.bytes = self.bytes.saturating_sub(removed.frame.rgba.len());
+            } else {
+                break;
+            }
+        }
+        self.bytes += size;
+        self.entries.push(DecodedEntry { key, frame: frame.clone(), used: tick });
+        Some(frame)
+    }
+}
+
+/// Draw a cached image without copying its encoded PNG/JPEG bytes on every frame.
+/// Falls back to [`Painter::draw_image`] when decoding fails or a custom painter
+/// does not support [`Painter::draw_video_frame`].
+pub(crate) fn draw_cached_image(p: &mut dyn Painter, rect: Rect, id: u64, encoded: &[u8]) {
+    thread_local! {
+        static CACHE: RefCell<ImageCache> = const { RefCell::new(ImageCache::new()) };
+    }
+    let frame = CACHE.with_borrow_mut(|cache| cache.get_or_decode(id, encoded));
+    if let Some(frame) = frame {
+        let placement = jian_widgets::VideoFramePlacement {
+            rect,
+            mode: jian_widgets::ImageDrawMode::Fill,
+            adjustments: jian_widgets::ImageAdjustments::default(),
+            opacity: 1.0,
+            corner_radius: 0.0,
+            transform: None,
+            blend_mode: jian_widgets::ImageBlendMode::Normal,
+            tile_scale: 1.0,
+        };
+        if p.draw_video_frame(id, &frame, placement) {
+            return;
+        }
+    }
+    p.draw_image(rect, id, encoded);
+}
 
 pub fn c(x: u32) -> Color {
     Color::rgb_u8((x >> 16) as u8, (x >> 8) as u8, x as u8)
@@ -96,7 +189,7 @@ impl Element for Brand {
         _: &mut App,
         p: &mut dyn Painter,
     ) {
-        p.draw_image(r, 0xfe7721, include_bytes!("../assets/nova-mark-64.png"));
+        draw_cached_image(p, r, 0xfe7721, include_bytes!("../assets/nova-mark-64.png"));
     }
 }
 pub struct Art {
@@ -164,7 +257,7 @@ impl Element for Art {
                 let scale =
                     if self.main { (w / ratio).min(h) * self.camera.zoom } else { (w / ratio).max(h) };
                 let size = Point2D::new(*ratio * scale, scale);
-                p.draw_image(Rect { origin: r.origin + (r.size - size) * 0.5, size }, *key, img);
+                draw_cached_image(p, Rect { origin: r.origin + (r.size - size) * 0.5, size }, *key, img);
             }
             Some(Media::Model(m)) => {
                 p.draw_scene_3d(r, scene(m, self.camera, w / h));

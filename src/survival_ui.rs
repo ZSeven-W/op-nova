@@ -60,14 +60,18 @@ impl Element for Sky {
             size: V::splat(2. * radius * z),
         };
         let glow = |p: &mut dyn Painter, v: V, radius: f32, col: u32, strength: f32| {
+            let opacity = strength.clamp(0., 1.);
+            if opacity <= 0. {
+                return;
+            }
             p.fill_round_rect_radial_gradient(
                 square(v, radius),
                 0.,
-                &[(0., alpha(col, strength)), (0.38, alpha(col, 0.37 * strength)), (1., alpha(col, 0.))],
+                &[(0., alpha(col, 1.)), (0.38, alpha(col, 0.37)), (1., alpha(col, 0.))],
                 0.5,
                 0.5,
                 0.5,
-                1.,
+                opacity,
             );
         };
         let line = |p: &mut dyn Painter, a: V, b: V, col: u32, weight: f32, opacity: f32| {
@@ -82,12 +86,12 @@ impl Element for Sky {
         let ship = |p: &mut dyn Painter, v: V, face: f32, rad: f32, asset: usize| {
             p.save();
             p.rotate(face, center(v));
-            p.draw_image(square(v, rad), 0xab7124 + asset as u64, SPRITES[asset]);
+            crate::art::draw_cached_image(p, square(v, rad), 0xab7124 + asset as u64, SPRITES[asset]);
             p.restore();
         };
         p.save();
         p.clip_rect(r);
-        p.draw_image(r, 0xab7120, include_bytes!("../assets/nebula.png"));
+        crate::art::draw_cached_image(p, r, 0xab7120, include_bytes!("../assets/nebula.png"));
         let t = g.now;
         for k in 0..95 {
             let x = ((k * 1973 + 19) % 1481) as f32;
@@ -104,14 +108,24 @@ impl Element for Sky {
             p.fill_round_rect(square(j, 3.), 1. * z, c(0xa2ffdc));
             p.restore();
         }
+        // Batch by primitive family while preserving visual z-order (trails under
+        // hulls, hit flashes and bright cores on top) to avoid per-entity pipeline flips.
         for e in &g.enemies {
             let radius = e.radius();
             let color = [0xff4763, 0xd054ff, 0xff9545, 0xff6540][e.kind as usize];
             let trail = e.p - unit(e.face) * radius;
             glow(p, trail, radius * 1.55, color, 0.35);
-            line(p, trail, trail - unit(e.face) * radius * 0.84, color, 3., 0.75);
             if e.kind == 3 {
                 ring(p, e.p, 105. + 5. * (t * 4.).cos(), RED, 1.6, 0.62);
+            }
+        }
+        for e in &g.enemies {
+            let radius = e.radius();
+            let color = [0xff4763, 0xd054ff, 0xff9545, 0xff6540][e.kind as usize];
+            let dir = unit(e.face);
+            let trail = e.p - dir * radius;
+            line(p, trail, trail - dir * radius * 0.84, color, 3., 0.75);
+            if e.kind == 3 {
                 for j in 0..14 {
                     let d = unit(e.face + TAU * j as f32 / 14.);
                     line(p, e.p + d * 101., e.p + d * 113., 0xff8c57, 3., 0.8);
@@ -120,6 +134,9 @@ impl Element for Sky {
                     }
                 }
             }
+        }
+        for e in &g.enemies {
+            let radius = e.radius();
             ship(
                 p,
                 e.p,
@@ -131,8 +148,21 @@ impl Element for Sky {
                     _ => 1,
                 },
             );
+        }
+        for e in &g.enemies {
             if e.flash > 0. {
-                glow(p, e.p, radius * 1.8, 0xffe4b3, e.flash * 6.);
+                glow(p, e.p, e.radius() * 1.8, 0xffe4b3, e.flash * 6.);
+            }
+        }
+        for shot in &g.shots {
+            let v = shot.p;
+            if shot.red {
+                line(p, v, v - shot.v * 0.076, RED, 3., 0.65);
+            } else {
+                let a = v - shot.v * 0.052;
+                line(p, a, v, AQUA, 10., 0.16);
+                line(p, a, v, AQUA, 4.3, 0.94);
+                line(p, a, v, 0xf1ffff, 1.8, 1.);
             }
         }
         for shot in &g.shots {
@@ -141,24 +171,19 @@ impl Element for Sky {
                 glow(p, v, 21., 0xff3838, 0.8);
                 dot(p, v, 6.3, RED, 1.);
                 dot(p, v, 3., 0xffe9cc, 1.);
-                line(p, v, v - shot.v * 0.076, RED, 3., 0.65);
             } else {
-                let a = v - shot.v * 0.052;
-                line(p, a, v, AQUA, 10., 0.16);
-                line(p, a, v, AQUA, 4.3, 0.94);
-                line(p, a, v, 0xf1ffff, 1.8, 1.);
                 glow(p, v, 15., 0x5edfff, 0.65);
             }
         }
         for bolt in &g.arcs {
             let mut last = bolt.a;
+            let d = (bolt.a - bolt.b).normalize_or_zero();
+            let perp = V::new(-d.y, d.x);
             for i in 1..=10 {
-                let d = (bolt.a - bolt.b).normalize_or_zero();
                 let q = if i == 10 {
                     bolt.b
                 } else {
-                    bolt.a.lerp(bolt.b, i as f32 / 10.)
-                        + V::new(-d.y, d.x) * (31.9 * i as f32 + t * 25.).sin() * 11.
+                    bolt.a.lerp(bolt.b, i as f32 / 10.) + perp * (31.9 * i as f32 + t * 25.).sin() * 11.
                 };
                 for (thick, c, a) in [(15., 0x8044ff, 0.24), (6., 0xa478ff, 0.78), (2.4, 0xfcf1ff, 1.)] {
                     line(p, last, q, c, thick, bolt.life * 5. * a);
@@ -168,15 +193,20 @@ impl Element for Sky {
         }
         if g.perks[1] > 0 {
             ring(p, g.hero, 114. + (t * 3.).sin() * 14., GOLD, 1., 0.38);
-            for i in 0..2 * g.perks[1] {
+            let blade_count = 2 * g.perks[1];
+            for i in 0..blade_count {
                 let v = g.blade(i);
                 let dir = crate::survival::angle(v - g.hero);
+                let dist = v.distance(g.hero);
                 let mut last = v;
                 for k in 1..=9 {
-                    let q = g.hero + unit(dir - 0.09 * k as f32) * v.distance(g.hero);
+                    let q = g.hero + unit(dir - 0.09 * k as f32) * dist;
                     line(p, last, q, 0xffad43, 8. - 0.75 * k as f32, 1. - k as f32 * 0.101);
                     last = q;
                 }
+            }
+            for i in 0..blade_count {
+                let v = g.blade(i);
                 glow(p, v, 32., 0xffa632, 0.9);
                 dot(p, v, 8., GOLD, 1.);
                 dot(p, v, 4., 0xfffee8, 1.);
@@ -184,6 +214,8 @@ impl Element for Sky {
         }
         for frag in &g.sparks {
             line(p, frag.p, frag.p - frag.v * 0.045, frag.color, 2.6, frag.life / frag.max);
+        }
+        for frag in &g.sparks {
             dot(p, frag.p, 1.7, 0xfffbdd, frag.life / frag.max);
         }
         if g.pulse > 0. {
@@ -275,7 +307,12 @@ impl Element for CardArt {
         let y = r.origin.y - (h - r.size.y) / 2. - (self.0 / 3) as f32 * h;
         p.save();
         p.clip_round_rect(r, 16.);
-        p.draw_image(Rect::xywh(x, y, 3. * w, 2. * h), 0xab7155, include_bytes!("../assets/upgrades.png"));
+        crate::art::draw_cached_image(
+            p,
+            Rect::xywh(x, y, 3. * w, 2. * h),
+            0xab7155,
+            include_bytes!("../assets/upgrades.png"),
+        );
         p.fill_round_rect_linear_gradient(
             r,
             0.,
