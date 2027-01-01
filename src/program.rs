@@ -244,10 +244,12 @@ fn js_to_json(v: &JsValue<'_>, depth: u8, bytes: &mut usize) -> rquickjs::Result
 }
 
 pub struct Machine {
+    // Drop `sink` (and any `Persistent<String>` inside `ActiveRun`) before
+    // `ctx` so QuickJS never frees the `Runtime` while persistent handles live.
+    sink: Rc<RefCell<NativeSink>>,
     ctx: Context,
     deadline: Rc<Cell<Instant>>,
     interrupts: Rc<Cell<usize>>,
-    sink: Rc<RefCell<NativeSink>>,
     pub commands: Rc<Vec<Value>>,
     pub packed: Rc<Vec<f32>>,
     pub motion: crate::motion::Motion,
