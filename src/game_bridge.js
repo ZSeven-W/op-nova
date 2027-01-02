@@ -476,11 +476,12 @@
     }
     const xrCall=(op,args={})=>native&&host&&host.xr?host.xr(op,args):webHost&&webHost.xr?webHost.xr(op,args):null;
     const defaultXr=Object.freeze({active:false,mode:"off",head:{x:0,y:1.65,z:0,yaw:0,pitch:0,roll:0},hands:[]});
+    let xrActiveFlag=false;
     const xrApi=Object.freeze({
         stereo:(ipd=0.064)=>emit("xr",Math.max(0.01,Math.min(0.3,Number(ipd)||0.064))),
-        off:()=>{xrCall("exit",{});emit("xr",0);},
-        enter:(ipd=0.064)=>{const v=Math.max(0.01,Math.min(0.3,Number(ipd)||0.064));emit("xr",v);return xrCall("enter",{ipd:v})||{active:true,mode:"stereo",ipd:v};},
-        exit:()=>{emit("xr",0);return xrCall("exit",{})||{active:false,mode:"off"};},
+        off:()=>{xrActiveFlag=false;xrCall("exit",{});emit("xr",0);},
+        enter:(ipd=0.064)=>{xrActiveFlag=true;const v=Math.max(0.01,Math.min(0.3,Number(ipd)||0.064));emit("xr",v);return xrCall("enter",{ipd:v})||{active:true,mode:"stereo",ipd:v};},
+        exit:()=>{xrActiveFlag=false;emit("xr",0);return xrCall("exit",{})||{active:false,mode:"off"};},
         info:()=>xrCall("info",{})||{openxrAvailable:false,webxrAvailable:false,runtime:"stereo-fallback",active:false,mode:"off",ipd:0.064},
     });
 
@@ -812,6 +813,10 @@
                 : emit("model",role,x,y,z,size,yaw,pitch,roll),
         rect:native ? host.rect
                     : (x,y,w,h,color,r=0)=>emit("rect",x,y,w,h,color,r),
+        rects:native ? host.rects
+                    : (coords,color)=>{if(!coords||!coords.length)return;for(let k=0;k+4<coords.length;k+=5)emit("rect",coords[k],coords[k+1],coords[k+2],coords[k+3],color,coords[k+4]);},
+        circles:native ? host.circles
+                    : (coords,color)=>{if(!coords||!coords.length)return;for(let k=0;k+2<coords.length;k+=3)emit("circle",coords[k],coords[k+1],coords[k+2],color);},
         strokeRect:(x,y,w,h,color,r=0,width=2)=>emit("strokeRect",x,y,w,h,color,r,width),
         gradient:(x,y,w,h,a,b,angle=90,r=0)=>emit("gradient",x,y,w,h,a,b,angle,r),
         glow:(x,y,r,color)=>emit("glow",x,y,r,color),
@@ -850,7 +855,7 @@
             input.down = down || empty;
             input.hit = hit || empty;
             input.pads = Array.isArray(pads) ? pads : [];
-            input.xr = xrCall("pose", {}) || defaultXr;
+            input.xr = xrActiveFlag ? (xrCall("pose", {}) || defaultXr) : defaultXr;
             input.touch = false;
             step(dt, input, gfx);
         };

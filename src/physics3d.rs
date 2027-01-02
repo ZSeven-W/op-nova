@@ -1656,4 +1656,90 @@ mod tests {
         assert_eq!(hit["id"], "ramp");
         assert!((hit["y"].as_f64().unwrap() - 1.8).abs() < 0.05, "unexpected raycast y={}", hit["y"]);
     }
+
+    #[test]
+    #[ignore = "explicit release 3D physics + BVH trimesh raycast benchmark"]
+    fn bench_physics3d_and_trimesh() {
+        use std::time::Instant;
+        let ticks = 180usize;
+
+        // Workload A: 500 dynamic 3D spheres dropping into a walled 3D box arena (180 ticks @ 60 Hz).
+        let mut w = World3d::default();
+        w.reset(&json!({"gx": 0, "gy": -18, "gz": 0, "iterations": 4, "substeps": 2}));
+        w.add_body(&json!({"id": "floor", "kind": "static", "shape": "plane", "ny": 1, "d": 0}));
+        w.add_body(&json!({"id": "w_l", "kind": "static", "shape": "box", "x": -12, "y": 8, "z": 0, "w": 1, "h": 16, "d": 24}));
+        w.add_body(&json!({"id": "w_r", "kind": "static", "shape": "box", "x": 12, "y": 8, "z": 0, "w": 1, "h": 16, "d": 24}));
+        w.add_body(&json!({"id": "w_f", "kind": "static", "shape": "box", "x": 0, "y": 8, "z": -12, "w": 24, "h": 16, "d": 1}));
+        w.add_body(&json!({"id": "w_b", "kind": "static", "shape": "box", "x": 0, "y": 8, "z": 12, "w": 24, "h": 16, "d": 1}));
+        for i in 0..500 {
+            let ix = i % 10;
+            let iz = (i / 10) % 10;
+            let iy = i / 100;
+            w.add_body(&json!({
+                "id": format!("s{i}"), "kind": "dynamic", "shape": "sphere",
+                "x": -9.0 + ix as f32 * 2.0, "y": 2.0 + iy as f32 * 2.2, "z": -9.0 + iz as f32 * 2.0,
+                "r": 0.45, "vx": ((i % 5) as f32 - 2.0) * 1.8, "vz": ((i % 7) as f32 - 3.0) * 1.2,
+                "restitution": 0.35, "friction": 0.4
+            }));
+        }
+        let t0 = Instant::now();
+        for _ in 0..ticks {
+            w.step(1. / 60.);
+        }
+        let phys3d_ms = t0.elapsed().as_secs_f64() * 1000.0;
+
+        // Workload B: 10,000-triangle terrain trimesh BVH build + 5,000 raycasts.
+        let n = 71usize; // 71*71*2 = 10,082 triangles
+        let mut verts = Vec::with_capacity((n + 1) * (n + 1));
+        for iz in 0..=n {
+            for ix in 0..=n {
+                let x = ix as f32 - n as f32 * 0.5;
+                let z = iz as f32 - n as f32 * 0.5;
+                let y = (x * 0.15).sin() * (z * 0.15).cos() * 2.0;
+                verts.push(Vec3::new(x, y, z));
+            }
+        }
+        let mut indices = Vec::with_capacity(n * n * 6);
+        for iz in 0..n {
+            for ix in 0..n {
+                let a = (iz * (n + 1) + ix) as u32;
+                let b = a + 1;
+                let c = a + (n + 1) as u32;
+                let d = c + 1;
+                indices.extend([a, c, b, b, c, d]);
+            }
+        }
+        let t_bvh0 = Instant::now();
+        let mesh = TrimeshData::build(&verts, &indices).unwrap();
+        let bvh_build_ms = t_bvh0.elapsed().as_secs_f64() * 1000.0;
+        let mut hit_sum = 0.0_f64;
+        let mut hits = 0usize;
+        let t_ray0 = Instant::now();
+        for r in 0..5000usize {
+            let rx = ((r % 100) as f32 - 50.0) * 0.65;
+            let rz = ((r / 100) as f32 - 25.0) * 1.25;
+            if let Some((t, _)) = mesh.raycast_local(Vec3::new(rx, 15.0, rz), Vec3::NEG_Y, 40.0, 0.0) {
+                hit_sum += t as f64;
+                hits += 1;
+            }
+        }
+        let ray_5k_ms = t_ray0.elapsed().as_secs_f64() * 1000.0;
+
+        println!(
+            "BENCH3D_JSON {}",
+            json!({
+                "ticks": ticks,
+                "phys3d_500_total_ms": phys3d_ms,
+                "phys3d_500_ms_per_tick": phys3d_ms / ticks as f64,
+                "phys3d_500_tps": ticks as f64 / (phys3d_ms / 1000.0),
+                "phys3d_checksum": w.bodies.last().map(|b| b.pos.y).unwrap_or(0.),
+                "trimesh_tris": indices.len() / 3,
+                "bvh_build_ms": bvh_build_ms,
+                "ray_5000_total_ms": ray_5k_ms,
+                "ray_5000_us_per_ray": ray_5k_ms * 1000.0 / 5000.0,
+                "ray_hits": hits,
+                "ray_checksum": hit_sum
+            })
+        );
+    }
 }

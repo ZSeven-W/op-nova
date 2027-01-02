@@ -326,6 +326,10 @@ impl GamepadHub {
         }
     }
 
+    pub fn any_connected(&self) -> bool {
+        self.pads.iter().any(|p| p.connected)
+    }
+
     pub fn snapshot_json(&self) -> Value {
         Value::Array(self.pads.iter().filter(|p| p.connected).map(PadState::to_json).collect())
     }

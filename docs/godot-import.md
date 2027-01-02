@@ -36,8 +36,9 @@ op-nova --project ./migrated-game package '{"target":"web"}'
 | `StandardMaterial3D` | 映射 `albedo_color`、`metallic`、`roughness`、`emission` 等到 `g.material` |
 | `Camera3D`、`DirectionalLight3D`、`WorldEnvironment` | 映射为 `g.camera` / `g.ortho` 与 `g.light`（光照、环境光与雾效） |
 | `Sprite2D`、`ColorRect` | 导入 `.png`/`.jpg`/`.webp` 并映射为 `g.sprite` / `g.rect` |
-| `RigidBody2D` / `StaticBody2D` / `CharacterBody2D` / `RigidBody3D` / `StaticBody3D` / `CharacterBody3D` + `CollisionShape*` | 映射为 `g.phys2d.body` / `g.phys3d.body` 注册代码 |
+| `RigidBody2D` / `StaticBody2D` / `CharacterBody2D` / `RigidBody3D` / `StaticBody3D` / `CharacterBody3D` + `CollisionShape*`（含 `ConcavePolygonShape3D`） | 映射为 `g.phys2d.body` / `g.phys3d.body` 注册代码；`ConcavePolygonShape3D` 的 `PackedVector3Array` 直接导入为 BVH 加速的 `shape: "trimesh"` 碰撞体 |
 | `AudioStreamPlayer*` + `.wav` | 导入项目音频并生成 `g.sfx` / `g.bgm` 提示 |
+| `.gd`（GDScript 脚本） | 内置缩进感知 GDScript → OP Nova ES2020 JS 自动转译器，自动转换 `@export var`、`var`/`const`、`_ready`/`_process`/`_physics_process`、`if/elif/else`、`for ... in range(...)`、`Input.is_action_*` / `get_axis`、`move_and_slide()`、`Vector2`/`Vector3`、常用数学函数与 `$Audio.play()`，输出至 `godot-transpiled/*.js` |
 
 ---
 
@@ -46,7 +47,7 @@ op-nova --project ./migrated-game package '{"target":"web"}'
 每次导入都会在目标项目根目录写出 `godot-migration-report.json`，包含：
 
 - 成功转换的节点统计、外部资源绑定表与导入文件列表；
-- 扫描到的 `.gd`（GDScript）脚本清单，以及常用 API（如 `_physics_process`、`move_and_slide`、`Input.is_action_pressed`、`AudioStreamPlayer`、`NavigationAgent`）到 OP Nova JS（`frame(dt, i, g)`、`g.phys2d`/`g.phys3d`、`i.down`、`g.sfx`、`g.nav`）的对照迁移提示；
+- 自动转译生成的 `godot-transpiled/*.js` 清单、转译统计（行数、覆盖率与需人工复核的复杂特性注释），以及常用 Godot API 到 OP Nova JS 的对照提示；
 - 未自动转换的节点类型或插件清单，方便创作者或 AI 助手继续补齐业务逻辑。
 
-> **已知边界**：导入器聚焦场景、美术资产、材质、物理体与基础运行骨架的保真迁移；不会自动把任意复杂 GDScript / C# 业务代码或第三方 C++ GDExtension 转译成等价 JS，相关脚本仍需结合迁移报告由创作者或 AI 助手改写。
+> **已知边界**：内置 GDScript 转译器可自动处理常见玩法/控制/物理/音频脚本，并在未覆盖的高级 Godot 特性（如复杂信号链、自定义 C# 脚本或第三方 C++ GDExtension）处保留清晰的迁移注释与报告，交由创作者或 AI 助手精准补齐。

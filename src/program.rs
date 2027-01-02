@@ -585,6 +585,159 @@ impl Machine {
             .catch(&cx)
             .map_err(js_err)?;
 
+            let circles_sink = sink.clone();
+            let circles_fn = Function::new(
+                cx.clone(),
+                move |cx: Ctx<'_>, coords: JsValue<'_>, color: JsValue<'_>| -> rquickjs::Result<()> {
+                    let mut s = circles_sink.borrow_mut();
+                    let (start, count) = if let Some(ta) = coords
+                        .as_object()
+                        .and_then(|o| rquickjs::TypedArray::<f32>::from_object(o.clone()).ok())
+                    {
+                        // SAFETY: QuickJS is single-threaded and no JS runs while `bytes` is borrowed.
+                        let bytes = unsafe { ta.as_bytes() }.unwrap_or(&[]);
+                        let n = bytes.len() / 12;
+                        if n == 0 {
+                            return Ok(());
+                        }
+                        s.calls += n;
+                        if s.calls > 4096 {
+                            return Err(Exception::throw_range(&cx, "Frame command budget exceeded"));
+                        }
+                        s.flush_run();
+                        let st = s.packed.len();
+                        s.packed.reserve(n * 5);
+                        for c in bytes[..n * 12].chunks_exact(12) {
+                            let xv = f32::from_ne_bytes([c[0], c[1], c[2], c[3]]);
+                            let yv = f32::from_ne_bytes([c[4], c[5], c[6], c[7]]);
+                            let rv = f32::from_ne_bytes([c[8], c[9], c[10], c[11]]);
+                            if !(xv.is_finite() && yv.is_finite() && rv.is_finite() && rv > 0.) {
+                                s.packed.truncate(st);
+                                return Err(Exception::throw_range(&cx, "Invalid circle coordinates"));
+                            }
+                            let d = rv * 2.;
+                            s.packed.extend_from_slice(&[xv - rv, yv - rv, d, d, rv]);
+                        }
+                        (st, n)
+                    } else if let Some(arr) = coords.as_array() {
+                        let n = arr.len() / 3;
+                        if n == 0 {
+                            return Ok(());
+                        }
+                        s.calls += n;
+                        if s.calls > 4096 {
+                            return Err(Exception::throw_range(&cx, "Frame command budget exceeded"));
+                        }
+                        s.flush_run();
+                        let st = s.packed.len();
+                        s.packed.reserve(n * 5);
+                        for idx in 0..n {
+                            let xv = js_to_f32(&arr.get::<JsValue<'_>>(idx * 3)?);
+                            let yv = js_to_f32(&arr.get::<JsValue<'_>>(idx * 3 + 1)?);
+                            let rv = js_to_f32(&arr.get::<JsValue<'_>>(idx * 3 + 2)?);
+                            if !(xv.is_finite() && yv.is_finite() && rv.is_finite() && rv > 0.) {
+                                s.packed.truncate(st);
+                                return Err(Exception::throw_range(&cx, "Invalid circle coordinates"));
+                            }
+                            let d = rv * 2.;
+                            s.packed.extend_from_slice(&[xv - rv, yv - rv, d, d, rv]);
+                        }
+                        (st, n)
+                    } else {
+                        return Ok(());
+                    };
+                    let color_str = if let Some(js_str) = color.as_string() {
+                        js_str.to_string()?
+                    } else {
+                        String::new()
+                    };
+                    s.bytes += 24 + color_str.len();
+                    s.commands.push(Value::Array(vec![
+                        Value::String("rects".into()),
+                        Value::from(start),
+                        Value::from(start + count * 5),
+                        Value::String(color_str),
+                    ]));
+                    Ok(())
+                },
+            )
+            .catch(&cx)
+            .map_err(js_err)?;
+
+            let rects_sink = sink.clone();
+            let rects_fn = Function::new(
+                cx.clone(),
+                move |cx: Ctx<'_>, coords: JsValue<'_>, color: JsValue<'_>| -> rquickjs::Result<()> {
+                    let mut s = rects_sink.borrow_mut();
+                    let (start, count) = if let Some(ta) = coords
+                        .as_object()
+                        .and_then(|o| rquickjs::TypedArray::<f32>::from_object(o.clone()).ok())
+                    {
+                        // SAFETY: QuickJS is single-threaded and no JS runs while `bytes` is borrowed.
+                        let bytes = unsafe { ta.as_bytes() }.unwrap_or(&[]);
+                        let n = bytes.len() / 20;
+                        if n == 0 {
+                            return Ok(());
+                        }
+                        s.calls += n;
+                        if s.calls > 4096 {
+                            return Err(Exception::throw_range(&cx, "Frame command budget exceeded"));
+                        }
+                        s.flush_run();
+                        let st = s.packed.len();
+                        s.packed.reserve(n * 5);
+                        for b in bytes[..n * 20].chunks_exact(4) {
+                            let f = f32::from_ne_bytes([b[0], b[1], b[2], b[3]]);
+                            if !f.is_finite() {
+                                s.packed.truncate(st);
+                                return Err(Exception::throw_range(&cx, "Non-finite rect coordinates"));
+                            }
+                            s.packed.push(f);
+                        }
+                        (st, n)
+                    } else if let Some(arr) = coords.as_array() {
+                        let n = arr.len() / 5;
+                        if n == 0 {
+                            return Ok(());
+                        }
+                        s.calls += n;
+                        if s.calls > 4096 {
+                            return Err(Exception::throw_range(&cx, "Frame command budget exceeded"));
+                        }
+                        s.flush_run();
+                        let st = s.packed.len();
+                        s.packed.reserve(n * 5);
+                        for idx in 0..n * 5 {
+                            let v: JsValue<'_> = arr.get(idx)?;
+                            let f = js_to_f32(&v);
+                            if !f.is_finite() {
+                                s.packed.truncate(st);
+                                return Err(Exception::throw_range(&cx, "Non-finite rect coordinates"));
+                            }
+                            s.packed.push(f);
+                        }
+                        (st, n)
+                    } else {
+                        return Ok(());
+                    };
+                    let color_str = if let Some(js_str) = color.as_string() {
+                        js_str.to_string()?
+                    } else {
+                        String::new()
+                    };
+                    s.bytes += 24 + color_str.len();
+                    s.commands.push(Value::Array(vec![
+                        Value::String("rects".into()),
+                        Value::from(start),
+                        Value::from(start + count * 5),
+                        Value::String(color_str),
+                    ]));
+                    Ok(())
+                },
+            )
+            .catch(&cx)
+            .map_err(js_err)?;
+
             let emit_sink = sink.clone();
             let emit_fn = Function::new(
                 cx.clone(),
@@ -673,6 +826,8 @@ impl Machine {
                 .map_err(js_err)?;
 
             host.set("rect", rect_fn).catch(&cx).map_err(js_err)?;
+            host.set("rects", rects_fn).catch(&cx).map_err(js_err)?;
+            host.set("circles", circles_fn).catch(&cx).map_err(js_err)?;
             host.set("emit", emit_fn).catch(&cx).map_err(js_err)?;
             host.set("finish", finish_fn).catch(&cx).map_err(js_err)?;
             host.set("audio", audio_fn).catch(&cx).map_err(js_err)?;
@@ -728,7 +883,11 @@ impl Machine {
         }
         self.sink.borrow_mut().reset();
         self.gamepad.borrow_mut().poll();
-        let pads_snap = self.gamepad.borrow().snapshot_json();
+        let pads_snap = if self.gamepad.borrow().any_connected() {
+            Some(self.gamepad.borrow().snapshot_json())
+        } else {
+            None
+        };
         self.profiler.borrow_mut().begin_frame();
         let step_t0 = Instant::now();
         self.interrupts.set(0);
@@ -753,10 +912,9 @@ impl Machine {
                 }
                 obj.into_value()
             };
-            let pads_js: JsValue<'_> = if pads_snap.as_array().is_some_and(|a| a.is_empty()) {
-                JsValue::new_null(cx.clone())
-            } else {
-                json_to_js(&cx, &pads_snap).catch(&cx).map_err(js_err)?
+            let pads_js: JsValue<'_> = match &pads_snap {
+                Some(snap) => json_to_js(&cx, snap).catch(&cx).map_err(js_err)?,
+                None => JsValue::new_null(cx.clone()),
             };
             let mut args = Args::new(cx.clone(), 10);
             args.push_args([dt, self.input.mx, self.input.my, self.input.dx, self.input.dy])
@@ -1249,6 +1407,116 @@ mod tests {
                 && c[1].as_str().is_some_and(|s| s.starts_with("rb:10:20:") && s.ends_with(":true:2"))),
             "unexpected rollback/xr output: {:?}",
             m.commands.iter().filter(|c| c[0] == "text").collect::<Vec<_>>()
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn batched_rects_and_circles_fast_path() -> Result<()> {
+        let p = Program {
+            parameters: vec![],
+            portrait: false,
+            goal: "Batch".into(),
+            controls: "A".into(),
+            systems: vec!["Batch".into()],
+            code: r##"
+                const rb = new Float32Array([10, 20, 30, 40, 4, 60, 70, 80, 90, 0]);
+                const cb = new Float32Array([100, 120, 15, 200, 220, 25]);
+                function frame(dt, i, g) {
+                    g.rects(rb, "#ff5533");
+                    g.circles(cb, "#33aaff");
+                }
+            "##
+            .into(),
+        };
+        let m = Machine::new(&p, &BTreeMap::new())?;
+        assert_eq!(m.commands.len(), 2);
+        assert_eq!(m.commands[0], serde_json::json!(["rects", 0, 10, "#ff5533"]));
+        assert_eq!(m.commands[1], serde_json::json!(["rects", 10, 20, "#33aaff"]));
+        assert_eq!(m.packed.len(), 20);
+        assert_eq!(&m.packed[0..5], &[10., 20., 30., 40., 4.]);
+        assert_eq!(&m.packed[10..15], &[85., 105., 30., 30., 15.]);
+        assert_eq!(&m.packed[15..20], &[175., 195., 50., 50., 25.]);
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "explicit release QuickJS 1,024-rect draw-prep benchmark"]
+    fn bench_script_draw_1024() -> Result<()> {
+        let frames = 1200usize;
+        let p_loop = Program {
+            parameters: vec![],
+            portrait: false,
+            goal: "BenchLoop".into(),
+            controls: "A".into(),
+            systems: vec!["Bench".into()],
+            code: r##"
+                let t = 0;
+                function frame(dt, i, g) {
+                    t += dt;
+                    const dx = Math.sin(t) * 4;
+                    for (let k = 0; k < 1024; k++) {
+                        g.rect((k & 31) * 38 + dx, (k >> 5) * 20, 30, 14, "#4aa8ff", 3);
+                    }
+                }
+            "##
+            .into(),
+        };
+        let p_batch = Program {
+            parameters: vec![],
+            portrait: false,
+            goal: "BenchBatch".into(),
+            controls: "A".into(),
+            systems: vec!["Bench".into()],
+            code: r##"
+                let t = 0;
+                const buf = new Float32Array(1024 * 5);
+                for (let k = 0; k < 1024; k++) {
+                    const o = k * 5;
+                    buf[o] = (k & 31) * 38;
+                    buf[o + 1] = (k >> 5) * 20;
+                    buf[o + 2] = 30;
+                    buf[o + 3] = 14;
+                    buf[o + 4] = 3;
+                }
+                function frame(dt, i, g) {
+                    t += dt;
+                    const dx = Math.sin(t) * 4;
+                    for (let k = 0; k < 1024; k++) {
+                        buf[k * 5] = (k & 31) * 38 + dx;
+                    }
+                    g.rects(buf, "#4aa8ff");
+                }
+            "##
+            .into(),
+        };
+        let mut ml = Machine::new(&p_loop, &BTreeMap::new())?;
+        let mut mb = Machine::new(&p_batch, &BTreeMap::new())?;
+        for _ in 0..30 {
+            ml.step(1. / 60.)?;
+            mb.step(1. / 60.)?;
+        }
+        let t0 = Instant::now();
+        for _ in 0..frames {
+            ml.step(1. / 60.)?;
+        }
+        let loop_ms = t0.elapsed().as_secs_f64() * 1000.0;
+        let t1 = Instant::now();
+        for _ in 0..frames {
+            mb.step(1. / 60.)?;
+        }
+        let batch_ms = t1.elapsed().as_secs_f64() * 1000.0;
+        println!(
+            "BENCH_DRAW_JSON {}",
+            serde_json::json!({
+                "frames": frames,
+                "rects_per_frame": 1024,
+                "loop_total_ms": loop_ms,
+                "loop_ms_per_frame": loop_ms / frames as f64,
+                "batch_total_ms": batch_ms,
+                "batch_ms_per_frame": batch_ms / frames as f64,
+                "packed_len": mb.packed.len()
+            })
         );
         Ok(())
     }

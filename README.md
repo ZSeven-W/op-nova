@@ -110,9 +110,10 @@ python3 scripts/record-demo.py --binary "out/OP Nova.app/Contents/MacOS/op-nova"
 除上述试改与手机试玩外，`main` 分支已补齐以下跨平台（桌面 Rust + 离线 Web + 微信小游戏）引擎子系统，零新增外部 Cargo 依赖：
 
 - **音频、存档、动画与完整 3D 模型**：内置 48 kHz 立体声混音器与 3D 空间音效（`g.sfx` / `g.bgm` / `g.audio`）、16 槽位版本化存档（`g.save`）、动画状态机/缓动/关键帧轨道（`g.anim`），以及完整保留贴图、PBR 与骨骼蒙皮动画的 GLB/glTF 渲染。见[音频、存档与动画指南](docs/audio-and-save.md)。
-- **2D/3D 刚体物理与运行时导航**：确定性 2D/3D 刚体物理（`g.phys2d` / `g.phys3d`，含关节、CCD、高度场与斜坡/自动爬台阶角色控制器），以及 2D A*、3D NavMesh、流场与 ORCA 群体避障（`g.nav`）。
-- **材质、后处理、安全着色器、局域网多人与 XR**：`g.material` PBR 光学覆写、`g.postfx` 画面后处理、`g.shader` 有界安全便携着色器、`g.net` 局域网 WebSocket 多人同步，以及 `g.xr.stereo` 双目立体视口与陀螺仪 `i.pose`。见[物理、导航与扩展能力指南](docs/physics-and-nav.md)。
-- **Godot 4.x 工程导入**：支持通过 `op-nova import-godot <目录>` 或 MCP `import` 自动迁移 Godot 4.x 场景树、PBR 材质、模型、物理体与音频，并输出迁移报告。见[Godot 工程导入指南](docs/godot-import.md)与[能力对照与双平台实测](docs/godot-coverage.md)。
+- **2D/3D 刚体物理、BVH Trimesh 与运行时导航**：确定性 2D/3D 刚体物理（`g.phys2d` / `g.phys3d`，含关节、CCD、高度场、BVH 加速任意三角网格 `trimesh` 碰撞器与斜坡/自动爬台阶角色控制器）、3D 视锥剔除 + 距离 LOD（`g.lod`），以及 2D A*、3D NavMesh、流场与 ORCA 群体避障（`g.nav`）。
+- **GPU 着色器、模糊/玻璃后处理与极速批量绘制**：`g.material` PBR 光学覆写、`g.postfx` GPU 模糊/玻璃折射/泛光后处理、`g.shader.define` / `g.shader.defineCode` 硬件 GPU 片元着色器（经 Jian Naga 静态审计直跑 Vulkan/Metal/DX12 与 WebGL2），以及单次 FFI 批量绘制 `g.rects` / `g.circles`。
+- **手柄、声明式 UI、关卡编辑器、Profiler、回滚联机与 OpenXR/WebXR**：零依赖 XInput / Linux 手柄与双马达震动 + 可重映射动作（`g.input` / `i.pads`）、声明式玩家 UI（`g.ui`）、`F2` 共享可视化 2D/3D 关卡编辑器（`level.json` + 64 步 Undo/Redo + CLI/MCP）、`F3` 实时帧率 Profiler（`g.prof`）、带房间隔离和**内置确定性回滚网络**的多人同步（`g.net` / `g.net.rollback`），以及动态 OpenXR 1.0 / WebXR 6DoF 与双目立体（`g.xr` / `i.xr` / `i.pose`）。见[物理、导航与扩展能力指南](docs/physics-and-nav.md)。
+- **Godot 4.x 工程导入与 GDScript 自动转译**：支持通过 `op-nova import-godot <目录>` 或 MCP `import` 自动迁移 Godot 4.x 场景树、PBR 材质、模型、`ConcavePolygonShape3D` BVH 碰撞体、物理体与音频，自动将 `.gd` 脚本转译为 OP Nova ES2020 JS（`godot-transpiled/*.js`）并输出迁移报告。见[Godot 工程导入指南](docs/godot-import.md)与[能力对照与双平台实测](docs/godot-coverage.md)。
 
 ### 用参考画面开始
 
