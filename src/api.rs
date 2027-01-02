@@ -230,7 +230,14 @@ fn handle(lib: &Library, msg: Value) -> Option<Value> {
         "ping" => json!({}),
         "tools/list" => json!({"tools":schema()}),
         "tools/call" => match call(lib, p["name"].as_str().unwrap_or(""), &p["arguments"]) {
-            Ok(v) => json!({"content":[{"type":"text","text":v.to_string()}],"structuredContent":v}),
+            Ok(v) => {
+                let mut result = json!({"content":[{"type":"text","text":v.to_string()}]});
+                // MCP structuredContent must be an object. Lists such as publish targets stay in text.
+                if v.is_object() {
+                    result["structuredContent"] = v;
+                }
+                result
+            }
             Err(e) => json!({"isError":true,"content":[{"type":"text","text":format!("{e:#}")}]}),
         },
         _ => {
