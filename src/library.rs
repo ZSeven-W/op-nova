@@ -248,6 +248,10 @@ impl Library {
                 crate::audio::decode_wav(&bytes)?;
                 self.add(n, "wav", &bytes)
             }
+            ext @ ("mp3" | "ogg" | "m4a" | "aac" | "flac") => {
+                crate::audio::validate_compressed_audio(ext, &bytes)?;
+                self.add(n, ext, &bytes)
+            }
             _ => self.add(n, validate_image(&bytes)?, &bytes),
         }
     }

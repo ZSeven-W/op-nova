@@ -150,20 +150,22 @@ fn write_files(lib: &Library, dir: &Path, data: &mut Value, assets: &Assets, lim
     if !pools.uvs.is_empty() {
         data["uvs"] = json!(pools.uvs.into_iter().map(|s| STANDARD.encode(s)).collect::<Vec<_>>());
     }
-    // Bundle project WAV clips as base64 inside data.audio so strict CSP and offline file:// work.
-    if let Ok(wavs) = lib.list_audio()
-        && !wavs.is_empty()
+    // Bundle project audio clips (WAV / MP3 / OGG / M4A / AAC / FLAC) as base64 inside data.audio so strict CSP and offline file:// work.
+    if let Ok(clips) = lib.list_audio()
+        && !clips.is_empty()
     {
         let mut audio_map = serde_json::Map::new();
         let mut audio_budget = (limit / 3).min(6 * 1024 * 1024) as usize;
-        for wav in wavs {
-            if let Ok(path) = lib.path(&wav)
+        for clip in clips {
+            let ext = clip.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
+            if let Ok(path) = lib.path(&clip)
                 && let Ok(bytes) = fs::read(path)
                 && bytes.len() <= audio_budget
-                && crate::audio::decode_wav(&bytes).is_ok()
+                && ((ext == "wav" && crate::audio::decode_wav(&bytes).is_ok())
+                    || (ext != "wav" && crate::audio::validate_compressed_audio(&ext, &bytes).is_ok()))
             {
                 audio_budget -= bytes.len();
-                audio_map.insert(wav, json!(STANDARD.encode(bytes)));
+                audio_map.insert(clip, json!(STANDARD.encode(bytes)));
             }
         }
         if !audio_map.is_empty() {
