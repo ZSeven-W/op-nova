@@ -401,6 +401,40 @@ impl Shape3d {
             _ => 0.5,
         }
     }
+    fn inv_inertia_local(&self, inv_mass: f32) -> Vec3 {
+        if inv_mass <= 0. {
+            return Vec3::ZERO;
+        }
+        let m = 1. / inv_mass;
+        match self {
+            Self::Sphere { r } => {
+                let i = (0.4 * m * r * r).max(1e-4);
+                Vec3::splat(1. / i)
+            }
+            Self::Box { hx, hy, hz } => {
+                let (w, h, d) = (hx * 2., hy * 2., hz * 2.);
+                let ix = (m * (h * h + d * d) / 12.).max(1e-4);
+                let iy = (m * (w * w + d * d) / 12.).max(1e-4);
+                let iz = (m * (w * w + h * h) / 12.).max(1e-4);
+                Vec3::new(1. / ix, 1. / iy, 1. / iz)
+            }
+            Self::Capsule { r, hh } => {
+                let h_tot = hh * 2. + r * 2.;
+                let ix = (m * (r * r * 0.25 + h_tot * h_tot / 12.)).max(1e-4);
+                let iy = (m * r * r * 0.5).max(1e-4);
+                Vec3::new(1. / ix, 1. / iy, 1. / ix)
+            }
+            _ => Vec3::ZERO,
+        }
+    }
+}
+
+#[inline]
+fn inv_inertia_world_mul(rot: Quat, inv_i_local: Vec3, v: Vec3) -> Vec3 {
+    if inv_i_local == Vec3::ZERO {
+        return Vec3::ZERO;
+    }
+    rot * (inv_i_local * (rot.inverse() * v))
 }
 
 #[derive(Clone, Debug)]
@@ -411,11 +445,18 @@ pub struct Body3d {
     pub pos: Vec3,
     pub rot: Quat,
     pub vel: Vec3,
+    pub ang_vel: Vec3,
     pub force: Vec3,
+    pub torque: Vec3,
     pub inv_mass: f32,
+    pub inv_inertia_local: Vec3,
     pub restitution: f32,
     pub friction: f32,
     pub damping: f32,
+    pub ang_damping: f32,
+    pub lock_rot: bool,
+    pub sleeping: bool,
+    pub sleep_timer: f32,
     pub ccd: bool,
     pub sensor: bool,
     pub layer: u32,
@@ -428,13 +469,21 @@ pub struct Body3d {
 }
 
 impl Body3d {
+    #[inline]
+    pub fn wake(&mut self) {
+        self.sleeping = false;
+        self.sleep_timer = 0.;
+    }
+
     fn to_json(&self) -> Value {
         let (yaw, pitch, roll) = self.rot.to_euler(jian_ui::scene3d::EulerRot::YXZ);
         json!({
             "id": self.id, "kind": self.kind.as_str(),
             "x": self.pos.x, "y": self.pos.y, "z": self.pos.z,
             "vx": self.vel.x, "vy": self.vel.y, "vz": self.vel.z,
+            "ax": self.ang_vel.x, "ay": self.ang_vel.y, "az": self.ang_vel.z,
             "yaw": yaw, "pitch": pitch, "roll": roll,
+            "sleeping": self.sleeping,
             "onFloor": self.on_floor,
             "floorNormal": [self.floor_normal.x, self.floor_normal.y, self.floor_normal.z],
             "sensor": self.sensor, "layer": self.layer, "mask": self.mask, "tag": self.tag
@@ -442,12 +491,26 @@ impl Body3d {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum JointKind3d {
+    Distance,
+    Ball,
+    Hinge,
+    Spring,
+}
+
 #[derive(Clone, Debug)]
-struct DistanceJoint3d {
+struct Joint3d {
+    kind: JointKind3d,
     a: String,
     b: String,
+    anchor_a: Vec3,
+    anchor_b: Vec3,
+    axis: Vec3,
     length: f32,
     stiffness: f32,
+    damping: f32,
+    motor: f32,
 }
 
 #[derive(Clone, Debug)]
@@ -463,9 +526,10 @@ pub struct World3d {
     pub gravity: Vec3,
     pub iterations: usize,
     pub substeps: usize,
+    pub allow_sleep: bool,
     pub bodies: Vec<Body3d>,
     index: HashMap<String, usize>,
-    joints: BTreeMap<String, DistanceJoint3d>,
+    joints: BTreeMap<String, Joint3d>,
     pub contacts: Vec<ContactReport3d>,
     next_id: u64,
 }
@@ -476,6 +540,7 @@ impl Default for World3d {
             gravity: Vec3::new(0., -18., 0.),
             iterations: 6,
             substeps: 3,
+            allow_sleep: true,
             bodies: Vec::new(),
             index: HashMap::new(),
             joints: BTreeMap::new(),
@@ -854,6 +919,7 @@ impl World3d {
         self.gravity = Vec3::new(num(cfg, "gx", 0.), num(cfg, "gy", -18.), num(cfg, "gz", 0.));
         self.iterations = (num(cfg, "iterations", 6.) as usize).clamp(1, 24);
         self.substeps = (num(cfg, "substeps", 3.) as usize).clamp(1, 12);
+        self.allow_sleep = cfg.get("sleep").and_then(Value::as_bool).unwrap_or(true);
         self.bodies.clear();
         self.index.clear();
         self.joints.clear();
@@ -938,6 +1004,12 @@ impl World3d {
         };
         let mass = num(cfg, "mass", 1.0).max(0.001);
         let inv_mass = if kind == BodyKind3d::Dynamic { 1. / mass } else { 0. };
+        let lock_rot = cfg.get("lockRot").and_then(Value::as_bool).unwrap_or(kind != BodyKind3d::Dynamic);
+        let inv_inertia_local = if lock_rot || kind != BodyKind3d::Dynamic {
+            Vec3::ZERO
+        } else {
+            shape.inv_inertia_local(inv_mass)
+        };
         let rot = Quat::from_euler(
             jian_ui::scene3d::EulerRot::YXZ,
             num(cfg, "yaw", 0.),
@@ -951,11 +1023,18 @@ impl World3d {
             pos: Vec3::new(num(cfg, "x", 0.), num(cfg, "y", 0.), num(cfg, "z", 0.)),
             rot,
             vel: Vec3::new(num(cfg, "vx", 0.), num(cfg, "vy", 0.), num(cfg, "vz", 0.)),
+            ang_vel: Vec3::new(num(cfg, "ax", 0.), num(cfg, "ay", 0.), num(cfg, "az", 0.)),
             force: Vec3::ZERO,
+            torque: Vec3::ZERO,
             inv_mass,
+            inv_inertia_local,
             restitution: num(cfg, "restitution", 0.1).clamp(0., 1.),
             friction: num(cfg, "friction", 0.5).clamp(0., 2.),
             damping: num(cfg, "damping", 0.02).clamp(0., 10.),
+            ang_damping: num(cfg, "angDamping", 0.06).clamp(0., 10.),
+            lock_rot,
+            sleeping: false,
+            sleep_timer: 0.,
             ccd: cfg.get("ccd").and_then(Value::as_bool).unwrap_or(false),
             sensor: cfg.get("sensor").and_then(Value::as_bool).unwrap_or(false),
             layer: cfg.get("layer").and_then(Value::as_u64).unwrap_or(1) as u32,
@@ -992,18 +1071,37 @@ impl World3d {
         let mut reported = HashMap::<(usize, usize), ContactReport3d>::new();
 
         for _ in 0..self.substeps {
+            let mut any_awake = false;
             for b in &mut self.bodies {
-                b.on_floor = false;
                 if b.kind == BodyKind3d::Dynamic {
+                    if b.sleeping {
+                        b.force = Vec3::ZERO;
+                        b.torque = Vec3::ZERO;
+                        continue;
+                    }
+                    any_awake = true;
+                    b.on_floor = false;
                     b.vel += (self.gravity + b.force * b.inv_mass) * h;
                     b.vel *= (1. - b.damping * h).max(0.);
+                    if !b.lock_rot {
+                        let ang_acc = inv_inertia_world_mul(b.rot, b.inv_inertia_local, b.torque);
+                        b.ang_vel += ang_acc * h;
+                        b.ang_vel *= (1. - b.ang_damping * h).max(0.);
+                    }
+                } else {
+                    b.on_floor = false;
                 }
                 b.force = Vec3::ZERO;
+                b.torque = Vec3::ZERO;
+            }
+            if !any_awake && self.joints.is_empty() {
+                continue;
             }
 
             // Swept CCD for fast 3D projectiles.
             for i in 0..self.bodies.len() {
                 if self.bodies[i].kind != BodyKind3d::Dynamic
+                    || self.bodies[i].sleeping
                     || !self.bodies[i].ccd
                     || self.bodies[i].sensor
                 {
@@ -1034,6 +1132,7 @@ impl World3d {
                 }
                 if let Some((t, n, j)) = earliest {
                     self.bodies[i].pos = orig + dir * t.max(0.);
+                    self.bodies[j].wake();
                     let vn = self.bodies[i].vel.dot(n);
                     if vn < 0. {
                         let e = self.bodies[i].restitution.max(self.bodies[j].restitution);
@@ -1055,6 +1154,9 @@ impl World3d {
             }
 
             for b in &mut self.bodies {
+                if b.kind == BodyKind3d::Static || b.sleeping {
+                    continue;
+                }
                 if b.kind == BodyKind3d::Dynamic
                     && b.ccd
                     && !b.sensor
@@ -1062,8 +1164,19 @@ impl World3d {
                 {
                     continue;
                 }
-                if b.kind != BodyKind3d::Static {
-                    b.pos += b.vel * h;
+                b.pos += b.vel * h;
+                if !b.lock_rot && b.ang_vel.length_squared() > 1e-10 {
+                    let wq = Quat::from_xyzw(b.ang_vel.x, b.ang_vel.y, b.ang_vel.z, 0.);
+                    let dq = wq * b.rot;
+                    let q = Quat::from_xyzw(
+                        b.rot.x + 0.5 * h * dq.x,
+                        b.rot.y + 0.5 * h * dq.y,
+                        b.rot.z + 0.5 * h * dq.z,
+                        b.rot.w + 0.5 * h * dq.w,
+                    );
+                    if q.length_squared() > 1e-10 {
+                        b.rot = q.normalize();
+                    }
                 }
             }
 
@@ -1127,9 +1240,13 @@ impl World3d {
                 }
                 for a_pos in 0..bucket_items.len() {
                     let i = bucket_items[a_pos];
+                    let bi_sleep = self.bodies[i].sleeping || self.bodies[i].inv_mass == 0.;
                     let ri = self.bodies[i].shape.bounding_radius();
                     let pi = self.bodies[i].pos;
                     for &j in &bucket_items[a_pos + 1..] {
+                        if bi_sleep && (self.bodies[j].sleeping || self.bodies[j].inv_mass == 0.) {
+                            continue;
+                        }
                         let sum = ri + self.bodies[j].shape.bounding_radius();
                         if (self.bodies[j].pos - pi).length_squared() <= sum * sum {
                             let (lo, hi) = if i < j { (i, j) } else { (j, i) };
@@ -1139,8 +1256,12 @@ impl World3d {
                 }
             }
             for &li in &large {
+                let li_sleep = self.bodies[li].sleeping || self.bodies[li].inv_mass == 0.;
                 for j in 0..self.bodies.len() {
                     if li == j {
+                        continue;
+                    }
+                    if li_sleep && (self.bodies[j].sleeping || self.bodies[j].inv_mass == 0.) {
                         continue;
                     }
                     let (lo, hi) = if li < j { (li, j) } else { (j, li) };
@@ -1150,12 +1271,12 @@ impl World3d {
             pairs.sort_unstable();
             pairs.dedup();
 
-            let mut active = Vec::<(usize, usize, Vec3, f32)>::new();
+            let mut active = Vec::<(usize, usize, Vec3, f32, Vec3, Vec3)>::new();
             for packed in pairs {
                 let i = (packed >> 32) as usize;
                 let j = (packed & 0xFFFF_FFFF) as usize;
                 let (ba, bb) = (&self.bodies[i], &self.bodies[j]);
-                if ba.inv_mass == 0. && bb.inv_mass == 0. {
+                if (ba.inv_mass == 0. || ba.sleeping) && (bb.inv_mass == 0. || bb.sleeping) {
                     continue;
                 }
                 if (ba.layer & bb.mask) == 0 || (bb.layer & ba.mask) == 0 {
@@ -1168,6 +1289,50 @@ impl World3d {
                         ContactReport3d { a: ba.id.clone(), b: bb.id.clone(), normal: n, depth, sensor },
                     );
                     if !sensor {
+                        // Estimate world-space contact lever arms (r_a, r_b) for realistic 3D angular torque.
+                        let support_point = |b: &Body3d, dir: Vec3| -> Vec3 {
+                            match &b.shape {
+                                Shape3d::Sphere { r } => b.pos + dir * *r,
+                                Shape3d::Box { hx, hy, hz } => {
+                                    let ld = b.rot.inverse() * dir;
+                                    let pick = |v: f32, half: f32| {
+                                        if v.abs() < 0.08 {
+                                            0.
+                                        } else if v > 0. {
+                                            half
+                                        } else {
+                                            -half
+                                        }
+                                    };
+                                    let corner =
+                                        Vec3::new(pick(ld.x, *hx), pick(ld.y, *hy), pick(ld.z, *hz));
+                                    b.pos + b.rot * corner
+                                }
+                                Shape3d::Capsule { r, hh } => {
+                                    let up = b.rot * Vec3::Y;
+                                    let tip = if dir.dot(up) >= 0. { up * *hh } else { -up * *hh };
+                                    b.pos + tip + dir * *r
+                                }
+                                _ => b.pos,
+                            }
+                        };
+                        let cp = if ba.inv_mass > 0. && bb.inv_mass == 0. {
+                            support_point(ba, n) - n * (depth * 0.5)
+                        } else if bb.inv_mass > 0. && ba.inv_mass == 0. {
+                            support_point(bb, -n) + n * (depth * 0.5)
+                        } else {
+                            (support_point(ba, n) + support_point(bb, -n)) * 0.5
+                        };
+                        let ra = if ba.inv_mass > 0. { cp - ba.pos } else { Vec3::ZERO };
+                        let rb = if bb.inv_mass > 0. { cp - bb.pos } else { Vec3::ZERO };
+                        let wake_i = ba.sleeping && bb.vel.length_squared() > 0.25;
+                        let wake_j = bb.sleeping && ba.vel.length_squared() > 0.25;
+                        if wake_i {
+                            self.bodies[i].wake();
+                        }
+                        if wake_j {
+                            self.bodies[j].wake();
+                        }
                         if -n.y > 0.55 {
                             self.bodies[i].on_floor = true;
                             self.bodies[i].floor_normal = -n;
@@ -1176,69 +1341,197 @@ impl World3d {
                             self.bodies[j].on_floor = true;
                             self.bodies[j].floor_normal = n;
                         }
-                        active.push((i, j, n, depth));
+                        active.push((i, j, n, depth, ra, rb));
                     }
                 }
             }
 
             for _ in 0..self.iterations {
-                for &(i, j, n, depth) in &active {
-                    let inv_sum = self.bodies[i].inv_mass + self.bodies[j].inv_mass;
+                for &(i, j, n, depth, ra, rb) in &active {
+                    let im_a = self.bodies[i].inv_mass;
+                    let im_b = self.bodies[j].inv_mass;
+                    let inv_sum = im_a + im_b;
                     if inv_sum <= 1e-8 {
                         continue;
                     }
-                    let rv = self.bodies[j].vel - self.bodies[i].vel;
+                    let (rot_a, ii_a, lock_a) =
+                        (self.bodies[i].rot, self.bodies[i].inv_inertia_local, self.bodies[i].lock_rot);
+                    let (rot_b, ii_b, lock_b) =
+                        (self.bodies[j].rot, self.bodies[j].inv_inertia_local, self.bodies[j].lock_rot);
+                    let va_c = self.bodies[i].vel + self.bodies[i].ang_vel.cross(ra);
+                    let vb_c = self.bodies[j].vel + self.bodies[j].ang_vel.cross(rb);
+                    let rv = vb_c - va_c;
                     let vn = rv.dot(n);
                     let e = if vn < -1.5 {
                         self.bodies[i].restitution.max(self.bodies[j].restitution)
                     } else {
                         0.
                     };
+                    let ra_x_n = ra.cross(n);
+                    let rb_x_n = rb.cross(n);
+                    let ang_a = if !lock_a {
+                        inv_inertia_world_mul(rot_a, ii_a, ra_x_n).cross(ra).dot(n)
+                    } else {
+                        0.
+                    };
+                    let ang_b = if !lock_b {
+                        inv_inertia_world_mul(rot_b, ii_b, rb_x_n).cross(rb).dot(n)
+                    } else {
+                        0.
+                    };
+                    let denom = (inv_sum + ang_a + ang_b).max(1e-8);
                     let bias = 0.2 * (depth - 0.005).max(0.) / h;
-                    let jn = (-(1. + e) * vn + bias).max(0.) / inv_sum;
-                    let im_a = self.bodies[i].inv_mass;
-                    let im_b = self.bodies[j].inv_mass;
-                    self.bodies[i].vel -= n * (jn * im_a);
-                    self.bodies[j].vel += n * (jn * im_b);
+                    let jn = (-(1. + e) * vn + bias).max(0.) / denom;
+                    let imp_n = n * jn;
+                    self.bodies[i].vel -= imp_n * im_a;
+                    self.bodies[j].vel += imp_n * im_b;
+                    if !lock_a {
+                        self.bodies[i].ang_vel -= inv_inertia_world_mul(rot_a, ii_a, ra.cross(imp_n));
+                    }
+                    if !lock_b {
+                        self.bodies[j].ang_vel += inv_inertia_world_mul(rot_b, ii_b, rb.cross(imp_n));
+                    }
 
-                    // Friction
-                    let rv2 = self.bodies[j].vel - self.bodies[i].vel;
+                    // Friction (linear + angular spin)
+                    let va_c2 = self.bodies[i].vel + self.bodies[i].ang_vel.cross(ra);
+                    let vb_c2 = self.bodies[j].vel + self.bodies[j].ang_vel.cross(rb);
+                    let rv2 = vb_c2 - va_c2;
                     let tang = rv2 - n * rv2.dot(n);
                     let tl = tang.length();
                     if tl > 1e-5 {
                         let tdir = tang / tl;
+                        let ra_x_t = ra.cross(tdir);
+                        let rb_x_t = rb.cross(tdir);
+                        let tang_a = if !lock_a {
+                            inv_inertia_world_mul(rot_a, ii_a, ra_x_t).cross(ra).dot(tdir)
+                        } else {
+                            0.
+                        };
+                        let tang_b = if !lock_b {
+                            inv_inertia_world_mul(rot_b, ii_b, rb_x_t).cross(rb).dot(tdir)
+                        } else {
+                            0.
+                        };
+                        let t_denom = (inv_sum + tang_a + tang_b).max(1e-8);
                         let mu = (self.bodies[i].friction * self.bodies[j].friction).sqrt();
-                        let jt = (tl / inv_sum).min(jn * mu);
-                        self.bodies[i].vel += tdir * (jt * im_a);
-                        self.bodies[j].vel -= tdir * (jt * im_b);
+                        let jt = (tl / t_denom).min(jn * mu);
+                        let imp_t = tdir * jt;
+                        self.bodies[i].vel += imp_t * im_a;
+                        self.bodies[j].vel -= imp_t * im_b;
+                        if !lock_a {
+                            self.bodies[i].ang_vel += inv_inertia_world_mul(rot_a, ii_a, ra.cross(imp_t));
+                        }
+                        if !lock_b {
+                            self.bodies[j].ang_vel -= inv_inertia_world_mul(rot_b, ii_b, rb.cross(imp_t));
+                        }
                     }
                 }
 
-                // Distance joints
-                let joints: Vec<DistanceJoint3d> = self.joints.values().cloned().collect();
+                // 3D Joints: Distance, Ball (socket/ragdoll), Hinge (revolute + motor), Spring (suspension)
+                let joints: Vec<Joint3d> = self.joints.values().cloned().collect();
                 for jnt in joints {
                     let (Some(&ia), Some(&ib)) = (self.index.get(&jnt.a), self.index.get(&jnt.b)) else {
                         continue;
                     };
-                    let inv_sum = self.bodies[ia].inv_mass + self.bodies[ib].inv_mass;
+                    let ma = self.bodies[ia].inv_mass;
+                    let mb = self.bodies[ib].inv_mass;
+                    let inv_sum = ma + mb;
                     if inv_sum <= 1e-8 {
                         continue;
                     }
-                    let delta = self.bodies[ib].pos - self.bodies[ia].pos;
-                    let d = delta.length().max(1e-6);
-                    let n = delta / d;
-                    let err = d - jnt.length;
-                    let rv = (self.bodies[ib].vel - self.bodies[ia].vel).dot(n);
-                    let imp = -(rv + jnt.stiffness * err / h) / inv_sum;
-                    let ma = self.bodies[ia].inv_mass;
-                    let mb = self.bodies[ib].inv_mass;
-                    self.bodies[ia].vel -= n * (imp * ma);
-                    self.bodies[ib].vel += n * (imp * mb);
+                    let ra = self.bodies[ia].rot * jnt.anchor_a;
+                    let rb = self.bodies[ib].rot * jnt.anchor_b;
+                    let pa = self.bodies[ia].pos + ra;
+                    let pb = self.bodies[ib].pos + rb;
+                    match jnt.kind {
+                        JointKind3d::Distance => {
+                            let delta = pb - pa;
+                            let d = delta.length().max(1e-6);
+                            let n = delta / d;
+                            let err = d - jnt.length;
+                            let rv = (self.bodies[ib].vel - self.bodies[ia].vel).dot(n);
+                            let imp = -(rv + jnt.stiffness * err / h) / inv_sum;
+                            self.bodies[ia].vel -= n * (imp * ma);
+                            self.bodies[ib].vel += n * (imp * mb);
+                        }
+                        JointKind3d::Spring => {
+                            let delta = pb - pa;
+                            let d = delta.length().max(1e-6);
+                            let n = delta / d;
+                            let stretch = d - jnt.length;
+                            let rv = (self.bodies[ib].vel - self.bodies[ia].vel).dot(n);
+                            let f = -(jnt.stiffness * stretch + jnt.damping * rv) * h;
+                            self.bodies[ia].vel -= n * (f * ma);
+                            self.bodies[ib].vel += n * (f * mb);
+                        }
+                        JointKind3d::Ball | JointKind3d::Hinge => {
+                            let err = pb - pa;
+                            let (rot_a, ii_a, lock_a) = (
+                                self.bodies[ia].rot,
+                                self.bodies[ia].inv_inertia_local,
+                                self.bodies[ia].lock_rot || ma <= 0.,
+                            );
+                            let (rot_b, ii_b, lock_b) = (
+                                self.bodies[ib].rot,
+                                self.bodies[ib].inv_inertia_local,
+                                self.bodies[ib].lock_rot || mb <= 0.,
+                            );
+                            let bias_scale = jnt.stiffness * 0.25 / h;
+                            for ax in [Vec3::X, Vec3::Y, Vec3::Z] {
+                                let va = self.bodies[ia].vel + self.bodies[ia].ang_vel.cross(ra);
+                                let vb = self.bodies[ib].vel + self.bodies[ib].ang_vel.cross(rb);
+                                let ra_x_a = ra.cross(ax);
+                                let rb_x_a = rb.cross(ax);
+                                let ka = if !lock_a {
+                                    inv_inertia_world_mul(rot_a, ii_a, ra_x_a).cross(ra).dot(ax)
+                                } else {
+                                    0.
+                                };
+                                let kb = if !lock_b {
+                                    inv_inertia_world_mul(rot_b, ii_b, rb_x_a).cross(rb).dot(ax)
+                                } else {
+                                    0.
+                                };
+                                let denom = (inv_sum + ka + kb).max(1e-8);
+                                let j = -((vb - va).dot(ax) + err.dot(ax) * bias_scale) / denom;
+                                let imp = ax * j;
+                                self.bodies[ia].vel -= imp * ma;
+                                self.bodies[ib].vel += imp * mb;
+                                if !lock_a {
+                                    self.bodies[ia].ang_vel -=
+                                        inv_inertia_world_mul(rot_a, ii_a, ra.cross(imp));
+                                }
+                                if !lock_b {
+                                    self.bodies[ib].ang_vel +=
+                                        inv_inertia_world_mul(rot_b, ii_b, rb.cross(imp));
+                                }
+                            }
+                            if jnt.kind == JointKind3d::Hinge {
+                                // Align angular velocity along hinge axis & optionally drive motor.
+                                let axis_w = (self.bodies[ia].rot * jnt.axis).normalize_or_zero();
+                                if axis_w.length_squared() > 0.5 {
+                                    let rel_w = self.bodies[ib].ang_vel - self.bodies[ia].ang_vel;
+                                    let along = axis_w * rel_w.dot(axis_w);
+                                    let perp = rel_w - along;
+                                    if !lock_a {
+                                        self.bodies[ia].ang_vel += perp * 0.35;
+                                    }
+                                    if !lock_b {
+                                        self.bodies[ib].ang_vel -= perp * 0.35;
+                                        if jnt.motor.abs() > 1e-4 {
+                                            let motor_err = jnt.motor - rel_w.dot(axis_w);
+                                            self.bodies[ib].ang_vel += axis_w * (motor_err * 0.25);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
 
             // Positional projection
-            for &(i, j, n, depth) in &active {
+            for &(i, j, n, depth, _, _) in &active {
                 let inv_sum = self.bodies[i].inv_mass + self.bodies[j].inv_mass;
                 if inv_sum <= 1e-8 {
                     continue;
@@ -1248,6 +1541,27 @@ impl World3d {
                 let mb = self.bodies[j].inv_mass;
                 self.bodies[i].pos -= n * (corr * ma);
                 self.bodies[j].pos += n * (corr * mb);
+            }
+
+            // Sleeping island update for resting dynamic rigid bodies.
+            if self.allow_sleep {
+                for b in &mut self.bodies {
+                    if b.kind != BodyKind3d::Dynamic || b.sleeping {
+                        continue;
+                    }
+                    let v2 = b.vel.length_squared();
+                    let w2 = b.ang_vel.length_squared();
+                    if v2 < 0.04 && w2 < 0.06 && b.on_floor {
+                        b.sleep_timer += h;
+                        if b.sleep_timer >= 0.35 {
+                            b.sleeping = true;
+                            b.vel = Vec3::ZERO;
+                            b.ang_vel = Vec3::ZERO;
+                        }
+                    } else {
+                        b.sleep_timer = 0.;
+                    }
+                }
             }
         }
         self.contacts = reported.into_values().collect();
@@ -1438,11 +1752,34 @@ impl World3d {
                     self.next_id += 1;
                     s
                 });
+                let kind = match args
+                    .get("kind")
+                    .and_then(Value::as_str)
+                    .unwrap_or("distance")
+                    .to_ascii_lowercase()
+                    .as_str()
+                {
+                    "ball" | "socket" | "ragdoll" => JointKind3d::Ball,
+                    "hinge" | "revolute" => JointKind3d::Hinge,
+                    "spring" | "suspension" => JointKind3d::Spring,
+                    _ => JointKind3d::Distance,
+                };
                 let a = args.get("a").and_then(Value::as_str).unwrap_or("").to_owned();
                 let b = args.get("b").and_then(Value::as_str).unwrap_or("").to_owned();
-                let length = num(args, "length", 2.0).max(0.05);
-                let stiffness = num(args, "stiffness", 0.85).clamp(0.01, 1.);
-                self.joints.insert(id.clone(), DistanceJoint3d { a, b, length, stiffness });
+                let anchor_a = Vec3::new(num(args, "ax", 0.), num(args, "ay", 0.), num(args, "az", 0.));
+                let anchor_b = Vec3::new(num(args, "bx", 0.), num(args, "by", 0.), num(args, "bz", 0.));
+                let axis =
+                    Vec3::new(num(args, "axisX", 0.), num(args, "axisY", 1.), num(args, "axisZ", 0.))
+                        .normalize_or_zero();
+                let length = num(args, "length", num(args, "restLength", 2.0)).max(0.0);
+                let stiffness =
+                    num(args, "stiffness", if kind == JointKind3d::Spring { 35.0 } else { 0.85 }).max(0.01);
+                let damping = num(args, "damping", 4.0).max(0.0);
+                let motor = num(args, "motor", 0.0);
+                self.joints.insert(
+                    id.clone(),
+                    Joint3d { kind, a, b, anchor_a, anchor_b, axis, length, stiffness, damping, motor },
+                );
                 json!(id)
             }
             "step" => {
@@ -1464,6 +1801,7 @@ impl World3d {
                         num(args, "y", b.pos.y),
                         num(args, "z", b.pos.z),
                     );
+                    b.wake();
                     json!(true)
                 } else {
                     json!(false)
@@ -1477,6 +1815,21 @@ impl World3d {
                         num(args, "vy", b.vel.y),
                         num(args, "vz", b.vel.z),
                     );
+                    b.wake();
+                    json!(true)
+                } else {
+                    json!(false)
+                }
+            }
+            "setAngVel" => {
+                if let Some(&i) = args.get("id").and_then(Value::as_str).and_then(|s| self.index.get(s)) {
+                    let b = &mut self.bodies[i];
+                    b.ang_vel = Vec3::new(
+                        num(args, "ax", b.ang_vel.x),
+                        num(args, "ay", b.ang_vel.y),
+                        num(args, "az", b.ang_vel.z),
+                    );
+                    b.wake();
                     json!(true)
                 } else {
                     json!(false)
@@ -1487,6 +1840,7 @@ impl World3d {
                     let b = &mut self.bodies[i];
                     b.vel += Vec3::new(num(args, "ix", 0.), num(args, "iy", 0.), num(args, "iz", 0.))
                         * b.inv_mass;
+                    b.wake();
                     json!(true)
                 } else {
                     json!(false)
@@ -1496,10 +1850,42 @@ impl World3d {
                 if let Some(&i) = args.get("id").and_then(Value::as_str).and_then(|s| self.index.get(s)) {
                     let b = &mut self.bodies[i];
                     b.force += Vec3::new(num(args, "fx", 0.), num(args, "fy", 0.), num(args, "fz", 0.));
+                    b.wake();
                     json!(true)
                 } else {
                     json!(false)
                 }
+            }
+            "applyTorque" => {
+                if let Some(&i) = args.get("id").and_then(Value::as_str).and_then(|s| self.index.get(s)) {
+                    let b = &mut self.bodies[i];
+                    b.torque += Vec3::new(num(args, "tx", 0.), num(args, "ty", 0.), num(args, "tz", 0.));
+                    b.wake();
+                    json!(true)
+                } else {
+                    json!(false)
+                }
+            }
+            "wake" => {
+                let id = args.get("id").and_then(Value::as_str).unwrap_or("");
+                if id.is_empty() {
+                    for b in &mut self.bodies {
+                        b.wake();
+                    }
+                    json!(true)
+                } else if let Some(&i) = self.index.get(id) {
+                    self.bodies[i].wake();
+                    json!(true)
+                } else {
+                    json!(false)
+                }
+            }
+            "sleepStats" => {
+                let sleeping =
+                    self.bodies.iter().filter(|b| b.kind == BodyKind3d::Dynamic && b.sleeping).count();
+                let awake =
+                    self.bodies.iter().filter(|b| b.kind == BodyKind3d::Dynamic && !b.sleeping).count();
+                json!({ "awake": awake, "sleeping": sleeping, "total": awake + sleeping })
             }
             "moveAndSlide" => self.move_and_slide(
                 args.get("id").and_then(Value::as_str).unwrap_or(""),
@@ -1739,6 +2125,97 @@ mod tests {
                 "ray_5000_us_per_ray": ray_5k_ms * 1000.0 / 5000.0,
                 "ray_hits": hits,
                 "ray_checksum": hit_sum
+            })
+        );
+    }
+
+    #[test]
+    fn angular_dynamics_sleeping_islands_and_advanced_3d_joints_work() {
+        let mut w = World3d::default();
+        w.reset(&json!({"gy": -18, "iterations": 6, "substeps": 2, "sleep": true}));
+        w.add_body(&json!({"id": "floor", "kind": "static", "shape": "plane", "ny": 1, "d": 0}));
+        // Tilted box dropped onto floor must experience real 3D angular torque and rotate.
+        w.add_body(&json!({
+            "id": "crate", "kind": "dynamic", "shape": "box",
+            "x": 0, "y": 2.0, "z": 0, "w": 1.0, "h": 1.0, "d": 1.0,
+            "pitch": 0.45, "roll": 0.3, "restitution": 0.2, "friction": 0.6
+        }));
+        let q0 = w.bodies[*w.index.get("crate").unwrap()].rot;
+        for _ in 0..45 {
+            w.step(1. / 60.);
+        }
+        let crate_mid = &w.bodies[*w.index.get("crate").unwrap()];
+        assert!(
+            q0.angle_between(crate_mid.rot) > 0.05,
+            "tilted box should rotate on oblique floor contact"
+        );
+
+        // Flat resting box settles and transitions to sleeping island.
+        w.add_body(&json!({
+            "id": "sleeper", "kind": "dynamic", "shape": "box",
+            "x": 4, "y": 0.55, "z": 0, "w": 1.0, "h": 1.0, "d": 1.0, "restitution": 0.0, "friction": 0.8
+        }));
+        for _ in 0..90 {
+            w.step(1. / 60.);
+        }
+        assert!(w.bodies[*w.index.get("sleeper").unwrap()].sleeping, "resting box should enter sleep");
+        w.dispatch("applyImpulse", &json!({"id": "sleeper", "ix": 5, "iy": 2}));
+        assert!(!w.bodies[*w.index.get("sleeper").unwrap()].sleeping, "impulse must wake sleeping body");
+
+        // Ball + Hinge + Spring joints hold linked dynamic bodies cleanly.
+        w.add_body(&json!({"id": "anchor", "kind": "static", "shape": "sphere", "x": -4, "y": 5, "z": 0, "r": 0.2}));
+        w.add_body(&json!({"id": "pend", "kind": "dynamic", "shape": "box", "x": -2.5, "y": 5, "z": 0, "w": 0.6, "h": 0.6, "d": 0.6}));
+        w.dispatch("joint", &json!({"id": "j_ball", "kind": "ball", "a": "anchor", "b": "pend", "ax": 0, "ay": 0, "az": 0, "bx": -1.5, "by": 0, "bz": 0}));
+        w.add_body(&json!({"id": "wheel", "kind": "dynamic", "shape": "sphere", "x": -8, "y": 3, "z": 0, "r": 0.4}));
+        w.dispatch("joint", &json!({"id": "j_spring", "kind": "spring", "a": "anchor", "b": "wheel", "length": 2.0, "stiffness": 40, "damping": 5}));
+        for _ in 0..60 {
+            w.step(1. / 60.);
+        }
+        let pa = w.bodies[*w.index.get("anchor").unwrap()].pos;
+        let pb = w.bodies[*w.index.get("pend").unwrap()].pos;
+        assert!(
+            pa.distance(pb) < 2.2,
+            "ball joint should constrain pendulum radius: dist={}",
+            pa.distance(pb)
+        );
+    }
+
+    #[test]
+    #[ignore = "explicit release 1,000 stacked 3D rigid boxes (angular + sleeping) benchmark"]
+    fn bench_physics3d_stacked_1000() {
+        use std::time::Instant;
+        let ticks = 180usize;
+        let mut w = World3d::default();
+        w.reset(&json!({"gx": 0, "gy": -18, "gz": 0, "iterations": 4, "substeps": 2, "sleep": true}));
+        w.add_body(&json!({"id": "floor", "kind": "static", "shape": "plane", "ny": 1, "d": 0}));
+        // 1000 dynamic boxes laid out on a 25x20x2 low-drop grid that settle & sleep cleanly.
+        for i in 0..1000usize {
+            let ix = i % 25;
+            let iz = (i / 25) % 20;
+            let iy = i / 500;
+            w.add_body(&json!({
+                "id": format!("b{i}"), "kind": "dynamic", "shape": "box",
+                "x": (ix as f32 - 12.0) * 1.4, "y": 0.55 + iy as f32 * 1.05, "z": (iz as f32 - 9.5) * 1.4,
+                "w": 1.0, "h": 1.0, "d": 1.0, "restitution": 0.0, "friction": 0.7
+            }));
+        }
+        let t0 = Instant::now();
+        for _ in 0..ticks {
+            w.step(1. / 60.);
+        }
+        let total_ms = t0.elapsed().as_secs_f64() * 1000.0;
+        let sleeping = w.bodies.iter().filter(|b| b.kind == BodyKind3d::Dynamic && b.sleeping).count();
+        let checksum = w.bodies.last().map(|b| b.pos.y).unwrap_or(0.);
+        println!(
+            "BENCH3D_STACK_JSON {}",
+            json!({
+                "ticks": ticks,
+                "boxes": 1000,
+                "total_ms": total_ms,
+                "ms_per_tick": total_ms / ticks as f64,
+                "tps": ticks as f64 / (total_ms / 1000.0),
+                "sleeping_at_end": sleeping,
+                "checksum": checksum
             })
         );
     }

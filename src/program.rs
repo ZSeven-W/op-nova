@@ -412,6 +412,8 @@ pub struct Machine {
     #[allow(dead_code)]
     pub xr: Rc<RefCell<crate::xr::XrRuntime>>,
     pub level: Rc<RefCell<crate::level_edit::LevelStore>>,
+    #[allow(dead_code)]
+    pub particles: Rc<RefCell<crate::particles::ParticleHub>>,
     pub end: Option<(bool, String)>,
     pub size: (f32, f32),
     pub input: Input,
@@ -492,6 +494,7 @@ impl Machine {
         let profiler = Rc::new(RefCell::new(crate::gamepad::FrameProfiler::default()));
         let xr = Rc::new(RefCell::new(crate::xr::XrRuntime::probe()));
         let level = Rc::new(RefCell::new(level_store));
+        let particles = Rc::new(RefCell::new(crate::particles::ParticleHub::default()));
         let source = spec.source(art, true)?;
         ctx.with(|cx| -> Result<()> {
             let host = Object::new(cx.clone()).catch(&cx).map_err(js_err)?;
@@ -824,6 +827,38 @@ impl Machine {
             let level_fn = bind_json_engine(&cx, level.clone(), |l, op, a| l.dispatch(op, a))
                 .catch(&cx)
                 .map_err(js_err)?;
+            let particles_fn = bind_json_engine(&cx, particles.clone(), |p, op, a| p.dispatch(op, a))
+                .catch(&cx)
+                .map_err(js_err)?;
+            let pdraw_hub = particles.clone();
+            let pdraw_sink = sink.clone();
+            let particles_draw_fn = Function::new(cx.clone(), move |id: String| -> usize {
+                let mut s = pdraw_sink.borrow_mut();
+                let budget_3d = 4096usize.saturating_sub(s.calls);
+                if budget_3d == 0 {
+                    return 0;
+                }
+                s.flush_run();
+                let hub = pdraw_hub.borrow();
+                let s = &mut *s;
+                let cmds_before = s.commands.len();
+                let d2 = hub.pack_2d_draw(
+                    &id,
+                    crate::particles::MAX_PARTICLES_TOTAL,
+                    &mut s.packed,
+                    &mut s.commands,
+                    &mut s.bytes,
+                );
+                if d2 > 0 {
+                    s.calls += (s.commands.len() - cmds_before).max(1);
+                    return d2;
+                }
+                let d3 = hub.pack_3d_draw(&id, budget_3d, &mut s.commands, &mut s.bytes);
+                s.calls += d3;
+                d3
+            })
+            .catch(&cx)
+            .map_err(js_err)?;
 
             host.set("rect", rect_fn).catch(&cx).map_err(js_err)?;
             host.set("rects", rects_fn).catch(&cx).map_err(js_err)?;
@@ -842,6 +877,8 @@ impl Machine {
             host.set("prof", prof_fn).catch(&cx).map_err(js_err)?;
             host.set("xr", xr_fn).catch(&cx).map_err(js_err)?;
             host.set("level", level_fn).catch(&cx).map_err(js_err)?;
+            host.set("particles", particles_fn).catch(&cx).map_err(js_err)?;
+            host.set("particlesDraw", particles_draw_fn).catch(&cx).map_err(js_err)?;
             cx.globals().set("__nova_host", host).catch(&cx).map_err(js_err)?;
             let eval_res = cx.eval::<Function, _>(source);
             sink.borrow_mut().flush_run();
@@ -869,6 +906,7 @@ impl Machine {
             profiler,
             xr,
             level,
+            particles,
             end: None,
             input: Input { mx: spec.size().0 * 0.5, my: spec.size().1 * 0.5, ..Default::default() },
             paused: false,
@@ -1517,6 +1555,54 @@ mod tests {
                 "batch_ms_per_frame": batch_ms / frames as f64,
                 "packed_len": mb.packed.len()
             })
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn angular_3d_physics_and_particles_bridge_end_to_end() -> Result<()> {
+        let p = Program {
+            parameters: vec![],
+            portrait: false,
+            goal: "Particles & 3D Angular".into(),
+            controls: "A".into(),
+            systems: vec!["Particles".into()],
+            code: r##"
+                let init = false;
+                function frame(dt, i, g) {
+                    if (!init) {
+                        init = true;
+                        g.phys3d.world({ gy: -18, sleep: true });
+                        g.phys3d.body({ id: "gnd", kind: "static", shape: "plane", ny: 1, d: 0 });
+                        g.phys3d.body({ id: "box", kind: "dynamic", shape: "box", x: 0, y: 2, z: 0, w: 1, h: 1, d: 1, pitch: 0.4 });
+                        g.phys3d.applyTorque("box", 0, 12, 0);
+                        g.particles.create("fx", { mode: "2d", x: 640, y: 360, speed: 120, life: 1.0, burst: 40, color: "#ffcc44" });
+                    }
+                    g.phys3d.step(dt);
+                    g.particles.step(dt);
+                    const drawn = g.particles.draw("fx");
+                    const b = g.phys3d.get("box");
+                    const st = g.particles.stats("fx");
+                    const sl = g.phys3d.sleepStats();
+                    g.text(`p:${drawn}:${st.alive}:${Math.abs(b.ay) > 0.01 || Math.abs(b.yaw) > 0.001}:${sl.total}`, 20, 40, 16, "#fff");
+                }
+            "##
+            .into(),
+        };
+        let mut m = Machine::new(&p, &BTreeMap::new())?;
+        for _ in 0..5 {
+            m.step(1. / 60.)?;
+        }
+        assert!(
+            m.commands.iter().any(|c| c[0] == "rects"),
+            "2D particles should pack into GPU rects batches"
+        );
+        assert!(
+            m.commands
+                .iter()
+                .any(|c| c[0] == "text" && c[1].as_str().is_some_and(|s| s.starts_with("p:40:40:true:1"))),
+            "unexpected particle/angular output: {:?}",
+            m.commands.iter().filter(|c| c[0] == "text").collect::<Vec<_>>()
         );
         Ok(())
     }

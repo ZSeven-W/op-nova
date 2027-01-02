@@ -385,7 +385,7 @@ function novaPhysics3d() {
     return [p.x, p.y, p.z, hits];
   }
 
-  const pub = (b) => ({ id: b.id, kind: b.kind, x: b.x, y: b.y, z: b.z, vx: b.vx, vy: b.vy, vz: b.vz, yaw: 0, pitch: 0, roll: 0, onFloor: b.onFloor, floorNormal: b.floorNormal, sensor: b.sensor, layer: b.layer, mask: b.mask, tag: b.tag });
+  const pub = (b) => ({ id: b.id, kind: b.kind, x: b.x, y: b.y, z: b.z, vx: b.vx, vy: b.vy, vz: b.vz, ax: b.ax || 0, ay: b.ay || 0, az: b.az || 0, yaw: b.yaw || 0, pitch: b.pitch || 0, roll: b.roll || 0, sleeping: !!b.sleeping, onFloor: b.onFloor, floorNormal: b.floorNormal, sensor: b.sensor, layer: b.layer, mask: b.mask, tag: b.tag });
 
   return function dispatch(op, a = {}) {
     if (op === "world" || op === "reset") {
@@ -411,6 +411,9 @@ function novaPhysics3d() {
         d: Number(a.d ?? a.y ?? 0),
         x: Number(a.x) || 0, y: Number(a.y) || 0, z: Number(a.z) || 0,
         vx: Number(a.vx) || 0, vy: Number(a.vy) || 0, vz: Number(a.vz) || 0,
+        ax: Number(a.ax) || 0, ay: Number(a.ay) || 0, az: Number(a.az) || 0,
+        yaw: Number(a.yaw) || 0, pitch: Number(a.pitch) || 0, roll: Number(a.roll) || 0,
+        sleeping: false, sleepTimer: 0, lockRot: a.lockRot != null ? !!a.lockRot : kind !== "dynamic",
         invMass: kind === "dynamic" ? 1 / Math.max(0.001, Number(a.mass) || 1) : 0,
         restitution: Number(a.restitution ?? 0.1), friction: Number(a.friction ?? 0.5),
         damping: Number(a.damping ?? 0.02), sensor: !!a.sensor,
@@ -429,11 +432,13 @@ function novaPhysics3d() {
         for (const b of bodies) {
           b.onFloor = false;
           if (b.kind === "dynamic") {
+            if (b.sleeping) continue;
             b.vx += g[0] * h; b.vy += g[1] * h; b.vz += g[2] * h;
             const d = Math.max(0, 1 - b.damping * h);
             b.vx *= d; b.vy *= d; b.vz *= d;
+            if (!b.lockRot) { const ad = Math.max(0, 1 - 0.06 * h); b.ax *= ad; b.ay *= ad; b.az *= ad; b.pitch += b.ax * h; b.yaw += b.ay * h; b.roll += b.az * h; }
           }
-          if (b.kind !== "static") { b.x += b.vx * h; b.y += b.vy * h; b.z += b.vz * h; }
+          if (b.kind !== "static" && !b.sleeping) { b.x += b.vx * h; b.y += b.vy * h; b.z += b.vz * h; }
         }
         for (let i = 0; i < bodies.length; i++) {
           for (let j = i + 1; j < bodies.length; j++) {
@@ -499,9 +504,13 @@ function novaPhysics3d() {
     }
     if (op === "get") { const i = idx.get(String(a.id || "")); return i == null ? null : pub(bodies[i]); }
     if (op === "list") return bodies.map(pub);
-    if (op === "setPos") { const b = bodies[idx.get(String(a.id || ""))]; if (!b) return false; if (a.x != null) b.x = +a.x; if (a.y != null) b.y = +a.y; if (a.z != null) b.z = +a.z; return true; }
-    if (op === "setVel") { const b = bodies[idx.get(String(a.id || ""))]; if (!b) return false; if (a.vx != null) b.vx = +a.vx; if (a.vy != null) b.vy = +a.vy; if (a.vz != null) b.vz = +a.vz; return true; }
-    if (op === "applyImpulse") { const b = bodies[idx.get(String(a.id || ""))]; if (!b) return false; b.vx += (+a.ix || 0) * b.invMass; b.vy += (+a.iy || 0) * b.invMass; b.vz += (+a.iz || 0) * b.invMass; return true; }
+    if (op === "setPos") { const b = bodies[idx.get(String(a.id || ""))]; if (!b) return false; if (a.x != null) b.x = +a.x; if (a.y != null) b.y = +a.y; if (a.z != null) b.z = +a.z; b.sleeping = false; return true; }
+    if (op === "setVel") { const b = bodies[idx.get(String(a.id || ""))]; if (!b) return false; if (a.vx != null) b.vx = +a.vx; if (a.vy != null) b.vy = +a.vy; if (a.vz != null) b.vz = +a.vz; b.sleeping = false; return true; }
+    if (op === "setAngVel") { const b = bodies[idx.get(String(a.id || ""))]; if (!b) return false; if (a.ax != null) b.ax = +a.ax; if (a.ay != null) b.ay = +a.ay; if (a.az != null) b.az = +a.az; b.sleeping = false; return true; }
+    if (op === "applyImpulse") { const b = bodies[idx.get(String(a.id || ""))]; if (!b) return false; b.vx += (+a.ix || 0) * b.invMass; b.vy += (+a.iy || 0) * b.invMass; b.vz += (+a.iz || 0) * b.invMass; b.sleeping = false; return true; }
+    if (op === "applyTorque") { const b = bodies[idx.get(String(a.id || ""))]; if (!b) return false; if (!b.lockRot) { b.ax += (+a.tx || 0) * b.invMass * 0.25; b.ay += (+a.ty || 0) * b.invMass * 0.25; b.az += (+a.tz || 0) * b.invMass * 0.25; } b.sleeping = false; return true; }
+    if (op === "wake") { if (!a.id) { for (const b of bodies) b.sleeping = false; return true; } const b = bodies[idx.get(String(a.id))]; if (!b) return false; b.sleeping = false; return true; }
+    if (op === "sleepStats") { let sleeping = 0, awake = 0; for (const b of bodies) if (b.kind === "dynamic") { if (b.sleeping) sleeping++; else awake++; } return { awake, sleeping, total: awake + sleeping }; }
     if (op === "contacts") return a.id ? contacts.filter((c) => c.a === a.id || c.b === a.id) : contacts.slice();
     if (op === "clear") { bodies.length = 0; idx.clear(); contacts = []; return true; }
     return null;
