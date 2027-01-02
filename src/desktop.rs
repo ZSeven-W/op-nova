@@ -453,12 +453,22 @@ impl ApplicationHandler for Desktop {
                                 let result = s.restart_program();
                                 s.report(result)
                             }
+                        } else if *key == Key::Named(NamedKey::F3) {
+                            if down
+                                && !event.repeat
+                                && let Some(m) = s.machine_mut()
+                            {
+                                let mut p = m.profiler.borrow_mut();
+                                p.overlay = !p.overlay;
+                            }
                         } else if let Some(m) = s.machine_mut() {
                             let code = match key {
                                 Key::Character(ch) => ch.to_ascii_lowercase().to_string(),
                                 Key::Named(n) => match n {
                                     NamedKey::Space => "space",
                                     NamedKey::Shift => "shift",
+                                    NamedKey::Tab => "tab",
+                                    NamedKey::Enter => "enter",
                                     NamedKey::ArrowLeft => "left",
                                     NamedKey::ArrowUp => "up",
                                     NamedKey::ArrowDown => "down",

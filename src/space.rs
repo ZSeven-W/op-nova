@@ -268,6 +268,75 @@ pub fn build(
     build_eye(commands, assets, aspect, actors, 0.)
 }
 
+fn sphere_lod_low() -> Mesh3d {
+    static LOW: OnceLock<Mesh3d> = OnceLock::new();
+    LOW.get_or_init(|| {
+        let mut positions = vec![];
+        let mut indices = vec![];
+        const N: u32 = 10;
+        for y in 0..=N / 2 {
+            let (s, c) = (std::f32::consts::PI * y as f32 / (N / 2) as f32).sin_cos();
+            for x in 0..=N {
+                let (u, v) = (std::f32::consts::TAU * x as f32 / N as f32).sin_cos();
+                positions.push([s * v, c, s * u]);
+                let a = y * (N + 1) + x;
+                let b = a + N + 1;
+                if y < N / 2 && x < N {
+                    indices.extend([a, a + 1, b, b, a + 1, b + 1]);
+                }
+            }
+        }
+        Mesh3d::new(positions.clone(), indices).unwrap().with_normals(positions).unwrap()
+    })
+    .clone()
+}
+
+struct Frustum3d {
+    planes: [[f32; 4]; 6],
+    eye: Vec3,
+}
+
+impl Frustum3d {
+    fn from_camera(cam: &Camera3d, aspect: f32) -> Option<Self> {
+        let vp = cam.view_projection(aspect)?;
+        let cols = vp.to_cols_array_2d();
+        let row = |r: usize| [cols[0][r], cols[1][r], cols[2][r], cols[3][r]];
+        let (r0, r1, r2, r3) = (row(0), row(1), row(2), row(3));
+        let norm = |p: [f32; 4]| -> [f32; 4] {
+            let l = (p[0] * p[0] + p[1] * p[1] + p[2] * p[2]).sqrt().max(1e-6);
+            [p[0] / l, p[1] / l, p[2] / l, p[3] / l]
+        };
+        let add = |a: [f32; 4], b: [f32; 4]| [a[0] + b[0], a[1] + b[1], a[2] + b[2], a[3] + b[3]];
+        let sub = |a: [f32; 4], b: [f32; 4]| [a[0] - b[0], a[1] - b[1], a[2] - b[2], a[3] - b[3]];
+        Some(Self {
+            planes: [
+                norm(add(r3, r0)), // left
+                norm(sub(r3, r0)), // right
+                norm(add(r3, r1)), // bottom
+                norm(sub(r3, r1)), // top
+                norm(r2),          // near (wgpu 0..1 depth)
+                norm(sub(r3, r2)), // far
+            ],
+            eye: cam.eye,
+        })
+    }
+
+    fn sphere_visible(&self, center: Vec3, radius: f32) -> bool {
+        // Keep close objects (within shadow caster radius) so off-screen casters behind camera don't pop shadows.
+        if (center - self.eye).length_squared() <= (radius + 14.0).powi(2) {
+            return true;
+        }
+        let r = radius * 1.15 + 0.25;
+        for p in &self.planes {
+            let dist = p[0] * center.x + p[1] * center.y + p[2] * center.z + p[3];
+            if dist < -r {
+                return false;
+            }
+        }
+        true
+    }
+}
+
 pub fn build_eye(
     commands: &[Value],
     assets: &BTreeMap<String, Media>,
@@ -279,6 +348,7 @@ pub fn build_eye(
         Scene3d { objects: actors.to_vec(), ambient: 0.44, softbox: true, ..Default::default() };
     let mut instances = BTreeMap::<String, Vec<Object3d>>::new();
     let mut mat_override: Option<MaterialOverride> = None;
+    let mut frustum: Option<Frustum3d> = None;
     let mut triangles = 0;
     for v in commands {
         match v[0].as_str() {
@@ -308,6 +378,7 @@ pub fn build_eye(
                     near: 0.035,
                     far: 1500.,
                 };
+                frustum = Frustum3d::from_camera(&scene.camera, aspect);
             }
             Some("light") => {
                 if let Some(direction) = vec3(v, 1).try_normalize() {
@@ -335,9 +406,22 @@ pub fn build_eye(
                 if scale.min_element() <= 0. {
                     continue;
                 }
+                let center = vec3(v, 1);
+                let bound_r = if ball { scale.x } else { scale.length() * 0.55 };
+                if let Some(fr) = &frustum
+                    && !fr.sphere_visible(center, bound_r)
+                {
+                    continue;
+                }
                 let rot = Quat::from_euler(EulerRot::YXZ, number(&v[8]), number(&v[9]), number(&v[10]));
-                let transform = Mat4::from_scale_rotation_translation(scale, rot, vec3(v, 1));
-                let mesh = apply_override(primitive(ball || v[0] == "ellipsoid"), mat_override.as_ref())?;
+                let transform = Mat4::from_scale_rotation_translation(scale, rot, center);
+                let use_low_lod = (ball || v[0] == "ellipsoid")
+                    && frustum
+                        .as_ref()
+                        .is_some_and(|fr| (center - fr.eye).length() > (bound_r * 38.0).max(45.0));
+                let base_mesh =
+                    if use_low_lod { sphere_lod_low() } else { primitive(ball || v[0] == "ellipsoid") };
+                let mesh = apply_override(base_mesh, mat_override.as_ref())?;
                 triangles += mesh.indices().len() / 3;
                 scene.objects.push(Object3d::new(
                     scene.objects.len() as u64,
@@ -354,8 +438,15 @@ pub fn build_eye(
                 if scale.min_element() <= 0. {
                     continue;
                 }
+                let center = vec3(v, 1);
+                let bound_r = (r.max(h * 0.5)) * 1.45;
+                if let Some(fr) = &frustum
+                    && !fr.sphere_visible(center, bound_r)
+                {
+                    continue;
+                }
                 let rot = Quat::from_euler(EulerRot::YXZ, number(&v[7]), number(&v[8]), number(&v[9]));
-                let transform = Mat4::from_scale_rotation_translation(scale, rot, vec3(v, 1));
+                let transform = Mat4::from_scale_rotation_translation(scale, rot, center);
                 let mesh = apply_override(
                     match v[0].as_str() {
                         Some("cylinder") => cylinder_mesh(),
@@ -468,5 +559,23 @@ mod tests {
                 assert_eq!(walls, [56, 56]);
             }
         }
+    }
+
+    #[test]
+    fn frustum_culling_drops_distant_offscreen_primitives_and_uses_distance_lod() -> Result<()> {
+        let cmds = vec![
+            serde_json::json!(["camera", 0, 2, 10, 0, 2, 0, 60]),
+            serde_json::json!(["sphere", 0, 2, 0, 1.0, "#ffffff"]), // visible near -> high poly
+            serde_json::json!(["sphere", 0, 2, -120, 1.0, "#ffffff"]), // visible far -> low poly LOD
+            serde_json::json!(["sphere", 200, 2, 0, 1.0, "#ff0000"]), // far off-right -> culled
+            serde_json::json!(["box", 0, 2, 200, 1, 1, 1, "#00ff00", 0, 0, 0]), // far behind -> culled
+        ];
+        let scene = build(&cmds, &BTreeMap::new(), 16. / 9., &[])?;
+        assert_eq!(scene.objects.len(), 2, "expected 2 visible objects, got {}", scene.objects.len());
+        assert!(
+            scene.objects[1].mesh.indices().len() < scene.objects[0].mesh.indices().len(),
+            "far sphere should use lower-poly LOD"
+        );
+        Ok(())
     }
 }

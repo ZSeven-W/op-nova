@@ -364,16 +364,257 @@
             if(webHost&&webHost.shaders)return !!webHost.shaders.define(String(name),String(expr));
             return false;
         },
+        defineCode:(name,code)=>{
+            if(native&&host&&host.shaderCode)return !!host.shaderCode(String(name),String(code));
+            if(webHost&&webHost.shaders&&webHost.shaders.defineCode)return !!webHost.shaders.defineCode(String(name),String(code));
+            return false;
+        },
         draw:(name,x,y,w,h,opts={})=>emit("shader",String(name).slice(0,32),x,y,w,h,opts||{}),
     });
+    function lod(x,y,z,levels){
+        if(!Array.isArray(levels)||!levels.length)return null;
+        const d=cam?Math.hypot(x-cam.x,y-cam.y,z-cam.z):0;
+        for(const lv of levels){
+            if(lv&&(lv.maxDist==null||d<=lv.maxDist))return lv;
+        }
+        return levels[levels.length-1];
+    }
     const xrApi=Object.freeze({
         stereo:(ipd=0.064)=>emit("xr",Math.max(0.01,Math.min(0.3,Number(ipd)||0.064))),
         off:()=>emit("xr",0),
     });
 
+    // ---------- Remappable Actions + Gamepad Rumble ----------
+    const actionBinds=new Map([
+        ["up",["w","up","pad:up","pad:ly-"]],
+        ["down",["s","down","pad:down","pad:ly+"]],
+        ["left",["a","left","pad:left","pad:lx-"]],
+        ["right",["d","right","pad:right","pad:lx+"]],
+        ["jump",["space","pad:a"]],
+        ["fire",["mouse:left","j","pad:rt","pad:x"]],
+        ["dash",["shift","k","pad:b","pad:rb"]],
+        ["confirm",["enter","space","pad:a"]],
+        ["cancel",["escape","pad:b"]],
+    ]);
+    let curInput=null;
+    function readBinding(inp,spec,edge){
+        if(!inp||typeof spec!=="string")return 0;
+        if(spec==="mouse:left")return edge?(inp.click?1:0):(inp.fire?1:0);
+        if(spec.startsWith("pad:")){
+            const tok=spec.slice(4);
+            const pads=Array.isArray(inp.pads)?inp.pads:[];
+            for(const p of pads){
+                if(!p||!p.connected)continue;
+                if(!edge){
+                    if(tok==="lx+")return Math.max(0,(p.axes&&p.axes[0])||0);
+                    if(tok==="lx-")return Math.max(0,-((p.axes&&p.axes[0])||0));
+                    if(tok==="ly+")return Math.max(0,(p.axes&&p.axes[1])||0);
+                    if(tok==="ly-")return Math.max(0,-((p.axes&&p.axes[1])||0));
+                    if(tok==="rx+")return Math.max(0,(p.axes&&p.axes[2])||0);
+                    if(tok==="rx-")return Math.max(0,-((p.axes&&p.axes[2])||0));
+                    if(tok==="ry+")return Math.max(0,(p.axes&&p.axes[3])||0);
+                    if(tok==="ry-")return Math.max(0,-((p.axes&&p.axes[3])||0));
+                    if(tok==="lt")return (p.axes&&p.axes[4])||0;
+                    if(tok==="rt")return (p.axes&&p.axes[5])||0;
+                }
+                const map=edge?p.hit:p.down;
+                if(map&&map[tok])return 1;
+            }
+            return 0;
+        }
+        const map=edge?inp.hit:inp.down;
+        return map&&map[spec]?1:0;
+    }
+    function actionVal(inp,name,edge){
+        const list=actionBinds.get(String(name));
+        if(!list)return 0;
+        let best=0;
+        for(const s of list){
+            const v=readBinding(inp,s,edge);
+            if(v>best)best=v;
+        }
+        return best;
+    }
+    function attachInputHelpers(inp){
+        curInput=inp;
+        if(!Array.isArray(inp.pads))inp.pads=[];
+        inp.action=(name)=>actionVal(inp,name,false)>0.35;
+        inp.actionValue=(name)=>actionVal(inp,name,false);
+        inp.actionHit=(name)=>actionVal(inp,name,true)>0.35;
+        inp.axis=(neg,pos)=>Math.max(-1,Math.min(1,actionVal(inp,pos,false)-actionVal(inp,neg,false)));
+        return inp;
+    }
+    const inputApi=Object.freeze({
+        bind:(name,keys)=>{
+            if(typeof name!=="string"||!name)return false;
+            const list=Array.isArray(keys)?keys.map(String):[String(keys)];
+            actionBinds.set(name,list.slice(0,12));
+            return true;
+        },
+        unbind:(name)=>actionBinds.delete(String(name)),
+        bindings:()=>{const o={};for(const [k,v] of actionBinds)o[k]=v.slice();return o;},
+        rumble:(pad=0,low=0.5,high=0.5,durMs=140)=>{
+            if(native&&host&&host.rumble)return !!host.rumble(pad|0,Number(low)||0,Number(high)||0,Math.max(10,durMs|0));
+            if(webHost&&webHost.rumble)return !!webHost.rumble(pad|0,Number(low)||0,Number(high)||0,Math.max(10,durMs|0));
+            return false;
+        },
+    });
+
+    // ---------- Live Frame Profiler (`g.prof`) ----------
+    const webProfScopes=new Map(), webProfTimes={}, webProfHist=[];
+    let webProfOverlay=false;
+    const profApi=Object.freeze({
+        begin:(label)=>{
+            const k=String(label||"").slice(0,24);
+            if(native&&host&&host.prof)return host.prof("begin",k);
+            webProfScopes.set(k,Date.now());
+            return true;
+        },
+        end:(label)=>{
+            const k=String(label||"").slice(0,24);
+            if(native&&host&&host.prof)return host.prof("end",k);
+            const t0=webProfScopes.get(k);
+            if(t0!=null){webProfScopes.delete(k);webProfTimes[k]=(webProfTimes[k]||0)+(Date.now()-t0);}
+            return true;
+        },
+        overlay:(on)=>{
+            if(native&&host&&host.prof)return !!host.prof("overlay",on===undefined?null:!!on);
+            webProfOverlay=on===undefined?!webProfOverlay:!!on;
+            return webProfOverlay;
+        },
+        stats:()=>{
+            if(native&&host&&host.prof)return host.prof("stats");
+            if(webHost&&webHost.prof)return webHost.prof.stats(webProfTimes,webProfOverlay);
+            const avg=webProfHist.length?webProfHist.reduce((a,b)=>a+b,0)/webProfHist.length:16.67;
+            return {fps:1000/Math.max(0.1,avg),ms:avg,p95:avg,low1:1000/Math.max(0.1,avg),drawCalls:calls,scriptMs:0,overlay:webProfOverlay,scopes:{...webProfTimes}};
+        },
+    });
+
+    // ---------- Declarative Responsive Player UI Layout (`g.ui`) ----------
+    const UI_THEMES={
+        dark:{bg:"#0F172AE0",panel:"#17233BE6",border:"#64748B55",text:"#F8FAFC",muted:"#94A3B8",accent:"#38BDF8",btn:"#1E293B",btnHover:"#334155",btnFocus:"#0284C7",barBg:"#0B1120"},
+        glass:{bg:"#141F36B8",panel:"#1E2E4E9C",border:"#E2E8F048",text:"#F8FAFC",muted:"#CBD5E1",accent:"#60A5FA",btn:"#1E293BB0",btnHover:"#334155C8",btnFocus:"#3B82F6CC",barBg:"#0F172AA0",blur:true},
+        light:{bg:"#F8FAFCF0",panel:"#FFFFFFF5",border:"#CBD5E1B0",text:"#0F172A",muted:"#475569",accent:"#2563EB",btn:"#E2E8F0",btnHover:"#CBD5E1",btnFocus:"#3B82F6",barBg:"#E2E8F0"},
+        retro:{bg:"#090A14F0",panel:"#131628F0",border:"#4ADE80A0",text:"#DCFCE7",muted:"#86EFAC",accent:"#22C55E",btn:"#14532D",btnHover:"#166534",btnFocus:"#22C55E",barBg:"#052E16"},
+    };
+    const uiStack=[];
+    let uiFocusList=[], uiFocusIdx=0, uiPrevFocusCount=0;
+    const uiTheme=()=>UI_THEMES[(uiStack[0]&&uiStack[0].theme)||"dark"]||UI_THEMES.dark;
+    function uiAlloc(w,h){
+        const top=uiStack[uiStack.length-1];
+        if(!top)return {x:24,y:24,w:w||200,h:h||36};
+        const bw=w||Math.max(40,top.dir==="row"?(top.w-top.pad*2)/Math.max(1,top.cols||2):top.w-top.pad*2);
+        const bh=h||36;
+        const rx=top.cx, ry=top.cy;
+        if(top.dir==="row"){top.cx+=bw+top.gap;top.maxH=Math.max(top.maxH,bh);}
+        else {top.cy+=bh+top.gap;top.maxW=Math.max(top.maxW,bw);}
+        return {x:rx,y:ry,w:bw,h:bh};
+    }
+    const uiApi=Object.freeze({
+        begin:(opts={})=>{
+            uiStack.length=0;
+            const x=Math.max(8,Number(opts.x??24)), y=Math.max(8,Number(opts.y??24));
+            const w=Math.min(W-x-8,Number(opts.w??320)), h=Math.min(H-y-8,Number(opts.h??240));
+            const pad=Number(opts.pad??14), gap=Number(opts.gap??10);
+            const theme=String(opts.theme||"dark");
+            const th=UI_THEMES[theme]||UI_THEMES.dark;
+            if(uiPrevFocusCount>0&&curInput){
+                if(curInput.hit.tab||curInput.actionHit("down")||curInput.actionHit("right"))uiFocusIdx=(uiFocusIdx+1)%uiPrevFocusCount;
+                else if(curInput.actionHit("up")||curInput.actionHit("left"))uiFocusIdx=(uiFocusIdx-1+uiPrevFocusCount)%uiPrevFocusCount;
+            }
+            uiFocusList=[];
+            if(opts.backdrop!==false){
+                if(th.blur)emit("postfx","backdropBlur",{x,y,w,h,radius:opts.radius??12,sigma:10,tint:th.bg});
+                else emit("rect",x,y,w,h,th.bg,opts.radius??12);
+                emit("strokeRect",x,y,w,h,th.border,opts.radius??12,1.5);
+            }
+            uiStack.push({x,y,w,h,pad,gap,dir:opts.dir==="row"?"row":"col",cx:x+pad,cy:y+pad,maxW:0,maxH:0,theme,cols:opts.cols||2});
+        },
+        row:(opts,fn)=>{
+            if(typeof opts==="function"){fn=opts;opts={};}
+            const o=opts||{};
+            const box=uiAlloc(o.w,o.h||40);
+            const parent=uiStack[uiStack.length-1];
+            uiStack.push({x:box.x,y:box.y,w:box.w,h:box.h,pad:Number(o.pad??0),gap:Number(o.gap??8),dir:"row",cx:box.x+Number(o.pad??0),cy:box.y+Number(o.pad??0),maxW:0,maxH:box.h,theme:parent?parent.theme:"dark",cols:o.cols||2});
+            if(typeof fn==="function")fn();
+            uiStack.pop();
+        },
+        col:(opts,fn)=>{
+            if(typeof opts==="function"){fn=opts;opts={};}
+            const o=opts||{};
+            const box=uiAlloc(o.w,o.h||120);
+            const parent=uiStack[uiStack.length-1];
+            uiStack.push({x:box.x,y:box.y,w:box.w,h:box.h,pad:Number(o.pad??0),gap:Number(o.gap??8),dir:"col",cx:box.x+Number(o.pad??0),cy:box.y+Number(o.pad??0),maxW:box.w,maxH:0,theme:parent?parent.theme:"dark",cols:1});
+            if(typeof fn==="function")fn();
+            uiStack.pop();
+        },
+        label:(txt,opts={})=>{
+            const th=uiTheme(), size=Number(opts.size??16), box=uiAlloc(opts.w,opts.h??(size+8));
+            const align=opts.align||"left";
+            const tx=align==="center"?box.x+box.w*0.5:align==="right"?box.x+box.w:box.x;
+            emit("text",String(txt).slice(0,96),tx,box.y+box.h*0.5,size,opts.color||(opts.muted?th.muted:th.text),align,opts.weight??600);
+            return box;
+        },
+        bar:(val,max=100,opts={})=>{
+            const th=uiTheme(), box=uiAlloc(opts.w,opts.h??18), r=opts.radius??6;
+            const ratio=Math.max(0,Math.min(1,max>0?Number(val)/Number(max):0));
+            emit("rect",box.x,box.y,box.w,box.h,th.barBg,r);
+            if(ratio>0.005)emit("rect",box.x,box.y,Math.max(r*2,box.w*ratio),box.h,opts.color||th.accent,r);
+            emit("strokeRect",box.x,box.y,box.w,box.h,th.border,r,1);
+            if(opts.label)emit("text",String(opts.label).slice(0,48),box.x+box.w*0.5,box.y+box.h*0.5,Math.max(11,box.h*0.65),th.text,"center",650);
+            return box;
+        },
+        button:(id,txt,opts={})=>{
+            const th=uiTheme(), box=uiAlloc(opts.w,opts.h??38), r=opts.radius??8;
+            const idx=uiFocusList.length;
+            uiFocusList.push(String(id));
+            const inp=curInput;
+            const hovered=!!(inp&&inp.mx>=box.x&&inp.mx<=box.x+box.w&&inp.my>=box.y&&inp.my<=box.y+box.h);
+            if(hovered&&inp.click)uiFocusIdx=idx;
+            const focused=idx===uiFocusIdx;
+            const bg=hovered?th.btnHover:focused?th.btnFocus:th.btn;
+            emit("rect",box.x,box.y,box.w,box.h,opts.color||bg,r);
+            emit("strokeRect",box.x,box.y,box.w,box.h,focused?th.accent:th.border,r,focused?2:1);
+            emit("text",String(txt).slice(0,64),box.x+box.w*0.5,box.y+box.h*0.5,Number(opts.size??16),th.text,"center",650);
+            return !!((hovered&&inp&&inp.click)||(focused&&inp&&inp.actionHit("confirm")));
+        },
+        slider:(id,txt,value,min=0,max=100,step=1,opts={})=>{
+            const th=uiTheme(), box=uiAlloc(opts.w,opts.h??42);
+            const idx=uiFocusList.length;
+            uiFocusList.push(String(id));
+            const inp=curInput;
+            let v=Number(value);
+            const trackY=box.y+24, trackH=10;
+            const hovered=!!(inp&&inp.mx>=box.x&&inp.mx<=box.x+box.w&&inp.my>=box.y&&inp.my<=box.y+box.h);
+            if(hovered&&inp.fire){
+                uiFocusIdx=idx;
+                const u=Math.max(0,Math.min(1,(inp.mx-box.x)/Math.max(1,box.w)));
+                v=min+u*(max-min);
+            }
+            const focused=idx===uiFocusIdx;
+            if(focused&&inp){
+                if(inp.actionHit("right"))v+=step;
+                else if(inp.actionHit("left"))v-=step;
+            }
+            if(step>0)v=min+Math.round((v-min)/step)*step;
+            v=Math.max(min,Math.min(max,v));
+            const ratio=max>min?(v-min)/(max-min):0;
+            emit("text",`${txt}: ${Number(v.toFixed(2))}`.slice(0,64),box.x,box.y+10,13,focused?th.accent:th.text,"left",600);
+            emit("rect",box.x,trackY,box.w,trackH,th.barBg,5);
+            emit("rect",box.x,trackY,Math.max(10,box.w*ratio),trackH,th.accent,5);
+            emit("circle",box.x+box.w*ratio,trackY+trackH*0.5,7,th.text);
+            return v;
+        },
+        end:()=>{
+            uiPrevFocusCount=uiFocusList.length;
+            if(uiPrevFocusCount>0)uiFocusIdx%=uiPrevFocusCount;
+            uiStack.length=0;
+        },
+    });
+
     const gfx=Object.freeze({
         width:W, height:H, has:role=>art.has(role), ray,
-        camera,project,unprojectY,param,sweepCircle,loft,
+        camera,project,unprojectY,param,sweepCircle,loft,lod,
         sfx:(spec,opts)=>audioDispatch("sfx",spec,opts||{}),
         bgm:(spec,opts)=>audioDispatch("bgm",spec,opts||{}),
         bgmStop:(fade=0.25)=>audioDispatch("bgmStop",Number(fade),null),
@@ -386,6 +627,9 @@
         net:netApi,
         shader:shaderApi,
         xr:xrApi,
+        input:inputApi,
+        ui:uiApi,
+        prof:profApi,
         material:(opts=null)=>emit("material",opts&&typeof opts==="object"?opts:null),
         postfx:(name,opts={})=>emit("postfx",String(name||"").slice(0,24),opts||{}),
         swim:(role,x,y,z,size,yaw=0,pitch=0,roll=0,phase=0)=>emit("swim",role,x,y,z,size,yaw,pitch,roll,phase),
@@ -430,8 +674,8 @@
     if (native) {
         const empty = Object.freeze({});
         const defaultPose = Object.freeze({ yaw: 0, pitch: 0, roll: 0, available: false });
-        const input = { down: empty, hit: empty, mx: 0, my: 0, dx: 0, dy: 0, fire: false, click: false, touch: false, pose: defaultPose };
-        return function(dt, mx, my, dx, dy, fire, click, down, hit) {
+        const input = attachInputHelpers({ down: empty, hit: empty, mx: 0, my: 0, dx: 0, dy: 0, fire: false, click: false, touch: false, pose: defaultPose, pads: [] });
+        return function(dt, mx, my, dx, dy, fire, click, down, hit, pads) {
             stepTweens(dt);
             input.mx = mx;
             input.my = my;
@@ -441,15 +685,19 @@
             input.click = click;
             input.down = down || empty;
             input.hit = hit || empty;
+            input.pads = Array.isArray(pads) ? pads : [];
             input.touch = false;
             step(dt, input, gfx);
         };
     }
     const tick = function(dt, keys, observe) {
         stepTweens(dt);
+        if(webProfHist.length>=120)webProfHist.shift();
+        webProfHist.push(Math.max(0.1,dt*1000));
+        for(const k in webProfTimes)delete webProfTimes[k];
         output.length=0;
         calls=0;
-        const input=decode(keys);
+        const input=attachInputHelpers(decode(keys));
         input.touch=!!input.touch;
         if(!input.pose)input.pose={yaw:0,pitch:0,roll:0,available:false};
         step(dt,observe ? observe(input) : input,gfx);

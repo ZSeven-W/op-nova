@@ -349,6 +349,42 @@ fn bind_json_engine<'js, T: 'static>(
     )
 }
 
+fn bind_prof<'js>(
+    cx: &Ctx<'js>,
+    prof_ref: Rc<RefCell<crate::gamepad::FrameProfiler>>,
+) -> rquickjs::Result<Function<'js>> {
+    Function::new(
+        cx.clone(),
+        move |cx: Ctx<'js>, op: String, arg: Opt<JsValue<'js>>| -> rquickjs::Result<JsValue<'js>> {
+            let mut p = prof_ref.borrow_mut();
+            match op.as_str() {
+                "begin" => {
+                    if let Some(s) = arg.0.and_then(|v| v.as_string().and_then(|s| s.to_string().ok())) {
+                        p.begin_scope(&s);
+                    }
+                    Ok(JsValue::new_bool(cx, true))
+                }
+                "end" => {
+                    if let Some(s) = arg.0.and_then(|v| v.as_string().and_then(|s| s.to_string().ok())) {
+                        p.end_scope(&s);
+                    }
+                    Ok(JsValue::new_bool(cx, true))
+                }
+                "overlay" => {
+                    if let Some(b) = arg.0.and_then(|v| v.as_bool()) {
+                        p.overlay = b;
+                    } else {
+                        p.overlay = !p.overlay;
+                    }
+                    Ok(JsValue::new_bool(cx, p.overlay))
+                }
+                "stats" => json_to_js(&cx, &p.stats_json()),
+                _ => Ok(JsValue::new_null(cx)),
+            }
+        },
+    )
+}
+
 pub struct Machine {
     // Drop `sink` (and any `Persistent<String>` inside `ActiveRun`) before
     // `ctx` so QuickJS never frees the `Runtime` while persistent handles live.
@@ -371,6 +407,8 @@ pub struct Machine {
     pub shaders: Rc<RefCell<crate::shader_dsl::ShaderLibrary>>,
     #[allow(dead_code)]
     pub net: Rc<RefCell<crate::multiplayer::NetSession>>,
+    pub gamepad: Rc<RefCell<crate::gamepad::GamepadHub>>,
+    pub profiler: Rc<RefCell<crate::gamepad::FrameProfiler>>,
     pub end: Option<(bool, String)>,
     pub size: (f32, f32),
     pub input: Input,
@@ -439,6 +477,8 @@ impl Machine {
         let nav = Rc::new(RefCell::new(crate::nav::NavEngine::default()));
         let shaders = Rc::new(RefCell::new(crate::shader_dsl::ShaderLibrary::default()));
         let net = Rc::new(RefCell::new(crate::multiplayer::NetSession::default()));
+        let gamepad = Rc::new(RefCell::new(crate::gamepad::GamepadHub::new()));
+        let profiler = Rc::new(RefCell::new(crate::gamepad::FrameProfiler::default()));
         let source = spec.source(art, true)?;
         ctx.with(|cx| -> Result<()> {
             let host = Object::new(cx.clone()).catch(&cx).map_err(js_err)?;
@@ -598,6 +638,20 @@ impl Machine {
             })
             .catch(&cx)
             .map_err(js_err)?;
+            let shader_code_ref = shaders.clone();
+            let shader_code_fn = Function::new(cx.clone(), move |name: String, code: String| -> bool {
+                shader_code_ref.borrow_mut().define_code(&name, &code).is_ok()
+            })
+            .catch(&cx)
+            .map_err(js_err)?;
+            let pad_ref = gamepad.clone();
+            let rumble_fn =
+                Function::new(cx.clone(), move |idx: usize, low: f32, high: f32, dur_ms: u32| -> bool {
+                    pad_ref.borrow_mut().rumble(idx, low, high, dur_ms)
+                })
+                .catch(&cx)
+                .map_err(js_err)?;
+            let prof_fn = bind_prof(&cx, profiler.clone()).catch(&cx).map_err(js_err)?;
 
             host.set("rect", rect_fn).catch(&cx).map_err(js_err)?;
             host.set("emit", emit_fn).catch(&cx).map_err(js_err)?;
@@ -609,6 +663,9 @@ impl Machine {
             host.set("nav", nav_fn).catch(&cx).map_err(js_err)?;
             host.set("net", net_fn).catch(&cx).map_err(js_err)?;
             host.set("shader", shader_fn).catch(&cx).map_err(js_err)?;
+            host.set("shaderCode", shader_code_fn).catch(&cx).map_err(js_err)?;
+            host.set("rumble", rumble_fn).catch(&cx).map_err(js_err)?;
+            host.set("prof", prof_fn).catch(&cx).map_err(js_err)?;
             cx.globals().set("__nova_host", host).catch(&cx).map_err(js_err)?;
             let eval_res = cx.eval::<Function, _>(source);
             sink.borrow_mut().flush_run();
@@ -632,6 +689,8 @@ impl Machine {
             nav,
             shaders,
             net,
+            gamepad,
+            profiler,
             end: None,
             input: Input { mx: spec.size().0 * 0.5, my: spec.size().1 * 0.5, ..Default::default() },
             paused: false,
@@ -645,6 +704,10 @@ impl Machine {
             return Ok(());
         }
         self.sink.borrow_mut().reset();
+        self.gamepad.borrow_mut().poll();
+        let pads_snap = self.gamepad.borrow().snapshot_json();
+        self.profiler.borrow_mut().begin_frame();
+        let step_t0 = Instant::now();
         self.interrupts.set(0);
         self.deadline.set(Instant::now() + Duration::from_millis(100));
         self.ctx.with(|cx| -> Result<()> {
@@ -667,7 +730,12 @@ impl Machine {
                 }
                 obj.into_value()
             };
-            let mut args = Args::new(cx.clone(), 9);
+            let pads_js: JsValue<'_> = if pads_snap.as_array().is_some_and(|a| a.is_empty()) {
+                JsValue::new_null(cx.clone())
+            } else {
+                json_to_js(&cx, &pads_snap).catch(&cx).map_err(js_err)?
+            };
+            let mut args = Args::new(cx.clone(), 10);
             args.push_args([dt, self.input.mx, self.input.my, self.input.dx, self.input.dy])
                 .catch(&cx)
                 .map_err(js_err)?;
@@ -675,11 +743,13 @@ impl Machine {
             args.push_arg(self.input.click).catch(&cx).map_err(js_err)?;
             args.push_arg(down).catch(&cx).map_err(js_err)?;
             args.push_arg(hit).catch(&cx).map_err(js_err)?;
+            args.push_arg(pads_js).catch(&cx).map_err(js_err)?;
             let call_res = f.call_arg::<()>(args);
             self.sink.borrow_mut().flush_run();
             call_res.catch(&cx).map_err(js_err)?;
             Ok(())
         })?;
+        let script_ms = step_t0.elapsed().as_secs_f32() * 1000.;
         let (commands, packed, end, bytes) = {
             let mut s = self.sink.borrow_mut();
             s.flush_run();
@@ -751,6 +821,7 @@ impl Machine {
             restore_buffers(&self.sink, commands, packed);
             return Err(err);
         }
+        self.profiler.borrow_mut().record_frame(dt, script_ms, draws);
         if let Some(cam) = commands.iter().find(|c| c[0] == "camera") {
             let f = |i: usize| cam.get(i).and_then(Value::as_f64).unwrap_or(0.) as f32;
             self.audio.borrow().set_listener([f(1), f(2), f(3)], [f(4), f(5), f(6)]);
@@ -1059,6 +1130,54 @@ mod tests {
         assert!((left.objects[0].mesh.reflectance().clearcoat - 0.8).abs() < 1e-4);
         assert_eq!(left.objects[0].mesh.optics(), jian_ui::scene3d::SurfaceOptics::Patent);
         assert!(left.objects[1].mesh.finish().is_none(), "material(null) reset override");
+        Ok(())
+    }
+
+    #[test]
+    fn gamepad_actions_ui_layout_and_profiler_bridge() -> Result<()> {
+        let p = Program {
+            parameters: vec![],
+            portrait: false,
+            goal: "Test".into(),
+            controls: "A".into(),
+            systems: vec!["Gamepad".into()],
+            code: r##"
+                let bound = false, clicked = false, vol = 50;
+                function frame(dt, i, g) {
+                    g.prof.begin("logic");
+                    if (!bound) {
+                        g.input.bind("boost", ["shift", "pad:a"]);
+                        bound = true;
+                    }
+                    const boosted = i.action("boost");
+                    const hit = i.actionHit("boost");
+                    const moveX = i.axis("left", "right");
+                    g.ui.begin({ x: 20, y: 20, w: 300, h: 200, theme: "glass" });
+                    g.ui.label("HUD");
+                    g.ui.bar(vol, 100, { label: "HP" });
+                    if (g.ui.button("go", "Start")) clicked = true;
+                    vol = g.ui.slider("vol", "Volume", vol, 0, 100, 10);
+                    g.ui.end();
+                    g.prof.end("logic");
+                    const st = g.prof.stats();
+                    g.text(`g:${boosted}:${hit}:${moveX.toFixed(1)}:${clicked}:${vol}:${st.fps > 0}`, 20, 300, 16, "#fff");
+                }
+            "##
+            .into(),
+        };
+        let mut m = Machine::new(&p, &BTreeMap::new())?;
+        let mut btns = [false; 14];
+        btns[0] = true; // A -> triggers "boost" AND "confirm" on focused UI button "go"
+        m.gamepad.borrow_mut().inject_virtual(0, [0.85, 0., 0., 0., 0., 0.], btns);
+        m.step(1. / 60.)?;
+        assert!(
+            m.commands.iter().any(|c| c[0] == "text"
+                && c[1]
+                    .as_str()
+                    .is_some_and(|s| s.starts_with("g:true:true:") && s.contains(":true:50:true"))),
+            "unexpected bridge output: {:?}",
+            m.commands.iter().filter(|c| c[0] == "text").collect::<Vec<_>>()
+        );
         Ok(())
     }
 
