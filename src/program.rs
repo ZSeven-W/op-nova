@@ -360,6 +360,7 @@ pub struct Machine {
     pub packed: Rc<Vec<f32>>,
     pub motion: crate::motion::Motion,
     pub audio: Rc<RefCell<crate::audio::AudioEngine>>,
+    #[allow(dead_code)]
     pub save: Rc<RefCell<crate::save::SaveStore>>,
     #[allow(dead_code)]
     pub phys2d: Rc<RefCell<crate::physics2d::World2d>>,
