@@ -7,7 +7,10 @@ const canvas = host ? makeCanvas() : document.getElementById("play");
 const ctx = canvas.getContext("2d");
 const images = [],
   textures = [],
-  input = { mx: W / 2, my: H / 2, dx: 0, dy: 0, fire: false, click: false, down: {}, hit: {} };
+  input = {
+    mx: W / 2, my: H / 2, dx: 0, dy: 0, fire: false, click: false, down: {}, hit: {},
+    pose: { yaw: 0, pitch: 0, roll: 0, available: false },
+  };
 const decode = (s) =>
   host && host.base64ToArrayBuffer
     ? host.base64ToArrayBuffer(s)
@@ -86,7 +89,149 @@ const save = {
 const phys2d = typeof novaPhysics2d === "function" ? novaPhysics2d() : null;
 const phys3d = typeof novaPhysics3d === "function" ? novaPhysics3d() : null;
 const nav = typeof novaNav === "function" ? novaNav() : null;
-const webHost = { audio, save, phys2d, phys3d, nav };
+const shaders = typeof novaShaders === "function" ? novaShaders(makeCanvas) : null;
+const net = typeof novaNet === "function" ? novaNet(host) : null;
+const padButtonMap = ["a","b","x","y","lb","rb","lt_btn","rt_btn","back","start","l3","r3","up","down","left","right"];
+const prevPadBtns = [{}, {}, {}, {}];
+let profOverlayWeb = false;
+const profHistWeb = [];
+function pollWebGamepads() {
+  if (host || typeof navigator === "undefined" || !navigator.getGamepads) return [];
+  const gps = navigator.getGamepads() || [];
+  const out = [];
+  for (let i = 0; i < Math.min(4, gps.length); i++) {
+    const gp = gps[i];
+    if (!gp || !gp.connected) continue;
+    const dz = (v) => (Math.abs(v) <= 0.16 ? 0 : Math.sign(v) * Math.min(1, (Math.abs(v) - 0.16) / 0.84));
+    const down = {}, hit = {}, prev = prevPadBtns[i];
+    for (let b = 0; b < Math.min(gp.buttons.length, padButtonMap.length); b++) {
+      const name = padButtonMap[b];
+      if (name === "lt_btn" || name === "rt_btn") continue;
+      const on = !!(gp.buttons[b] && (gp.buttons[b].pressed || gp.buttons[b].value > 0.5));
+      if (on) { down[name] = true; if (!prev[name]) hit[name] = true; }
+      prev[name] = on;
+    }
+    const lt = gp.buttons[6] ? Number(gp.buttons[6].value || 0) : 0;
+    const rt = gp.buttons[7] ? Number(gp.buttons[7].value || 0) : 0;
+    out.push({
+      id: gp.id || "Gamepad " + (i + 1),
+      connected: true,
+      axes: [dz(gp.axes[0] || 0), dz(gp.axes[1] || 0), dz(gp.axes[2] || 0), dz(gp.axes[3] || 0), lt, rt],
+      down, hit,
+    });
+  }
+  return out;
+}
+function rumbleWebPad(idx, low, high, durMs) {
+  try {
+    if (host || typeof navigator === "undefined" || !navigator.getGamepads) return false;
+    const gp = (navigator.getGamepads() || [])[idx | 0];
+    if (gp && gp.vibrationActuator && gp.vibrationActuator.playEffect) {
+      gp.vibrationActuator.playEffect("dual-rumble", {
+        duration: Math.max(10, Math.min(5000, durMs | 0)),
+        weakMagnitude: Math.max(0, Math.min(1, Number(high) || 0)),
+        strongMagnitude: Math.max(0, Math.min(1, Number(low) || 0)),
+      });
+      return true;
+    }
+  } catch {}
+  return false;
+}
+const profWeb = {
+  stats(scopes, overlay) {
+    profOverlayWeb = !!overlay;
+    const s = profHistWeb.slice().sort((a, b) => a - b);
+    const avg = s.length ? s.reduce((a, b) => a + b, 0) / s.length : 16.67;
+    const p95 = s.length ? s[Math.min(s.length - 1, Math.floor(s.length * 0.95))] : 16.67;
+    const tail = s.length ? s[s.length - 1] : 16.67;
+    return { fps: 1000 / Math.max(0.1, avg), ms: avg, p95, low1: 1000 / Math.max(0.1, tail), drawCalls: 0, scriptMs: 0, overlay: profOverlayWeb, scopes: scopes || {} };
+  },
+};
+let webxrSupported = false, webxrSession = null, webxrIpd = 0.064, webxrActive = false;
+const webxrPose = { active: false, mode: "off", head: { x: 0, y: 1.65, z: 0, yaw: 0, pitch: 0, roll: 0 }, hands: [] };
+if (!host && typeof navigator !== "undefined" && navigator.xr && navigator.xr.isSessionSupported) {
+  navigator.xr.isSessionSupported("immersive-vr").then((ok) => { webxrSupported = !!ok; }).catch(() => {});
+}
+function xrWeb(op, a = {}) {
+  if (op === "info") return { openxrAvailable: false, webxrAvailable: webxrSupported, runtime: webxrSupported ? "WebXR" : "stereo-fallback", active: webxrActive, mode: !webxrActive ? "off" : webxrSession ? "webxr" : "stereo", ipd: webxrIpd };
+  if (op === "enter") {
+    webxrIpd = Math.max(0.01, Math.min(0.3, Number(a.ipd) || 0.064));
+    webxrActive = true;
+    webxrPose.active = true;
+    webxrPose.mode = webxrSupported ? "webxr" : "stereo";
+    if (!host && webxrSupported && !webxrSession && typeof navigator !== "undefined" && navigator.xr && navigator.xr.requestSession) {
+      navigator.xr.requestSession("immersive-vr", { optionalFeatures: ["local-floor"] }).then((s) => {
+        webxrSession = s;
+        s.addEventListener("end", () => { webxrSession = null; webxrActive = false; webxrPose.active = false; webxrPose.mode = "off"; });
+      }).catch(() => {});
+    }
+    return xrWeb("info");
+  }
+  if (op === "exit") {
+    webxrActive = false; webxrPose.active = false; webxrPose.mode = "off";
+    if (webxrSession) { try { webxrSession.end(); } catch {} webxrSession = null; }
+    return xrWeb("info");
+  }
+  if (op === "pose") {
+    if (input.pose && input.pose.available) {
+      webxrPose.head.yaw = input.pose.yaw; webxrPose.head.pitch = input.pose.pitch; webxrPose.head.roll = input.pose.roll;
+    }
+    return webxrPose;
+  }
+  return null;
+}
+// Lightweight Web/WeChat mirror of LevelStore (loaded from data.level).
+const webLevel = (() => {
+  let doc = data.level ? JSON.parse(JSON.stringify(data.level)) : { version: 1, grid_snap: 0, entities: [] };
+  if (!Array.isArray(doc.entities)) doc.entities = [];
+  const undo = [], redo = [];
+  let editMode = false, selected = null, nid = doc.entities.length + 1;
+  const snap = (v) => (doc.grid_snap > 1e-4 ? Math.round(v / doc.grid_snap) * doc.grid_snap : v);
+  const pushUndo = () => { if (undo.length >= 64) undo.shift(); undo.push(JSON.parse(JSON.stringify(doc))); redo.length = 0; };
+  return function dispatch(op, a = {}) {
+    if (op === "entities" || op === "list" || op === "getAll") return doc.entities.map((e) => ({ ...e }));
+    if (op === "doc") return { version: doc.version || 1, gridSnap: doc.grid_snap || 0, editMode, selected, undoDepth: undo.length, redoDepth: redo.length, entities: doc.entities.map((e) => ({ ...e })) };
+    if (op === "get") return doc.entities.find((e) => e.id === a.id) || null;
+    if (op === "add") {
+      pushUndo();
+      const id = a.id && !doc.entities.some((e) => e.id === a.id) ? String(a.id) : "ent_" + nid++;
+      const e = { id, name: String(a.name || id), kind: String(a.kind || "box").toLowerCase(), x: snap(+a.x || 0), y: snap(+a.y || 0), z: snap(+a.z || 0), rx: +a.rx || 0, ry: +a.ry || 0, rz: +a.rz || 0, sx: Math.max(0.05, +(a.sx ?? a.w ?? 1)), sy: Math.max(0.05, +(a.sy ?? a.h ?? 1)), sz: Math.max(0.05, +(a.sz ?? a.d ?? 1)), color: String(a.color || "#7cc4ff"), role: String(a.role || ""), tag: String(a.tag || "") };
+      doc.entities.push(e); selected = id; return { ...e };
+    }
+    if (op === "set" || op === "update" || op === "move") {
+      const e = doc.entities.find((x) => x.id === a.id); if (!e) return null;
+      pushUndo();
+      if (a.x != null) e.x = snap(+a.x); if (a.y != null) e.y = snap(+a.y); if (a.z != null) e.z = snap(+a.z);
+      if (a.dx != null) e.x = snap(e.x + +a.dx); if (a.dy != null) e.y = snap(e.y + +a.dy); if (a.dz != null) e.z = snap(e.z + +a.dz);
+      if (a.color != null) e.color = String(a.color);
+      return { ...e };
+    }
+    if (op === "duplicate") {
+      const o = doc.entities.find((x) => x.id === a.id); if (!o) return null;
+      return dispatch("add", { ...o, id: null, x: o.x + (+a.dx || 24), y: o.y + (+a.dy || 0), z: o.z + (+a.dz || 0) });
+    }
+    if (op === "remove" || op === "delete") {
+      const idx = doc.entities.findIndex((x) => x.id === a.id); if (idx < 0) return false;
+      pushUndo(); doc.entities.splice(idx, 1); if (selected === a.id) selected = null; return true;
+    }
+    if (op === "undo") { if (!undo.length) return false; redo.push(JSON.parse(JSON.stringify(doc))); doc = undo.pop(); return true; }
+    if (op === "redo") { if (!redo.length) return false; undo.push(JSON.parse(JSON.stringify(doc))); doc = redo.pop(); return true; }
+    if (op === "snap") { if (a.grid != null) doc.grid_snap = Math.max(0, Math.min(256, +a.grid || 0)); return doc.grid_snap; }
+    if (op === "select") { selected = a.id || null; return selected; }
+    if (op === "editMode") { editMode = a.enabled == null ? !editMode : !!a.enabled; return editMode; }
+    if (op === "pick2d") {
+      const mx = +a.x || 0, my = +a.y || 0;
+      for (let i = doc.entities.length - 1; i >= 0; i--) {
+        const e = doc.entities[i];
+        const hit = e.kind === "circle" ? Math.hypot(mx - e.x, my - e.y) <= Math.max(12, e.sx) : (mx >= e.x && mx <= e.x + e.sx && my >= e.y && my <= e.y + e.sy);
+        if (hit) return e.id;
+      }
+      return null;
+    }
+    return null;
+  };
+})();
+const webHost = { audio, save, phys2d, phys3d, nav, shaders, net, rumble: rumbleWebPad, prof: profWeb, xr: xrWeb, level: webLevel };
 let surface,
   world,
   portraitRenderer,
@@ -244,14 +389,25 @@ if (host) {
   });
   updateVisibility();
   window.addEventListener("blur", clear);
+  if (typeof DeviceOrientationEvent !== "undefined" && window.addEventListener) {
+    window.addEventListener("deviceorientation", (e) => {
+      if (e.alpha == null && e.beta == null && e.gamma == null) return;
+      input.pose.yaw = ((e.alpha || 0) * Math.PI) / 180;
+      input.pose.pitch = ((e.beta || 0) * Math.PI) / 180;
+      input.pose.roll = ((e.gamma || 0) * Math.PI) / 180;
+      input.pose.available = true;
+    });
+  }
   for (const type of ["keydown", "keyup"])
     window.addEventListener(type, (e) => {
       if (type === "keydown" && audio) audio.unlock();
       if (hidden || e.altKey || e.metaKey || e.ctrlKey) return;
       const k = e.key === " " ? "space" : e.key.toLowerCase().replace(/^arrow/, "");
+      if (type === "keydown" && k === "f3") { profOverlayWeb = !profOverlayWeb; e.preventDefault(); return; }
+      if (type === "keydown" && k === "f2") { webLevel("editMode", {}); e.preventDefault(); return; }
       if (end && type === "keydown" && (k === "enter" || k === "r")) start();
       else key(k, type === "keydown");
-      if (["space", "right", "left", "up", "down"].includes(k)) e.preventDefault();
+      if (["space", "right", "left", "up", "down", "tab"].includes(k)) e.preventDefault();
     });
   canvas.onpointerdown = (e) => {
     if (hidden) return;
@@ -410,6 +566,57 @@ function paint(commands, dt) {
       case "image":
         sprite(x, y, w, h, color, r);
         break;
+      case "shader":
+        if (shaders) shaders.draw(ctx, x, y, w, h, color, r || {});
+        break;
+      case "postfx": {
+        const opts = y && typeof y === "object" ? y : {};
+        if (x === "vignette") {
+          const s = Math.max(0, Math.min(1, Number(opts.strength ?? 0.45)));
+          const g = ctx.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.25, W / 2, H / 2, Math.hypot(W, H) * 0.55);
+          g.addColorStop(0, "rgba(0,0,0,0)");
+          g.addColorStop(1, "rgba(0,0,0," + s + ")");
+          rect(0, 0, W, H, g);
+        } else if (x === "bloom") {
+          const s = Math.max(0, Math.min(0.8, Number(opts.intensity ?? 0.25)));
+          const g = ctx.createRadialGradient(W / 2, H / 2, 0, W / 2, H / 2, Math.max(W, H) * 0.6);
+          g.addColorStop(0, "rgba(255,240,210," + (s * 0.45) + ")");
+          g.addColorStop(1, "rgba(255,240,210,0)");
+          rect(0, 0, W, H, g);
+        } else if (x === "crt") {
+          const s = Math.max(0, Math.min(0.8, Number(opts.strength ?? 0.22)));
+          const stepY = Math.max(3, Number(opts.scanlines ?? 4));
+          ctx.fillStyle = "rgba(0,0,0," + s + ")";
+          for (let sy = 0; sy < H; sy += stepY) ctx.fillRect(0, sy, W, 1);
+        } else if (x === "chromatic") {
+          const s = Math.max(0, Math.min(0.6, Number(opts.strength ?? 0.18)));
+          const strip = Math.max(2, Math.min(24, Number(opts.offset ?? 6)));
+          rect(0, 0, strip, H, "rgba(255,30,80," + s + ")");
+          rect(W - strip, 0, strip, H, "rgba(30,220,255," + s + ")");
+        } else if (x === "grade") {
+          rect(0, 0, W, H, opts.tint || "rgba(255,220,180,0.12)");
+        } else if (x === "shockwave") {
+          const cx = Number(opts.x ?? W / 2), cy = Number(opts.y ?? H / 2), rad = Number(opts.radius ?? 120);
+          if (rad > 0) {
+            ctx.beginPath();
+            ctx.arc(cx, cy, rad, 0, Math.PI * 2);
+            ctx.strokeStyle = opts.color || "rgba(160,235,255,0.65)";
+            ctx.lineWidth = Math.max(1, Number(opts.width ?? 12));
+            ctx.stroke();
+          }
+        } else if (x === "blur" || x === "backdropBlur" || x === "glass") {
+          const bx = opts.w != null ? Number(opts.x || 0) : 0;
+          const by = opts.h != null ? Number(opts.y || 0) : 0;
+          const bw = opts.w != null ? Number(opts.w) : W;
+          const bh = opts.h != null ? Number(opts.h) : H;
+          const rad = Math.max(0, Number(opts.radius ?? (x === "glass" ? 14 : 0)));
+          if (bw > 0 && bh > 0) {
+            rect(bx, by, bw, bh, opts.tint || (x === "glass" ? "rgba(210,232,255,0.16)" : "rgba(14,18,28,0.22)"), rad);
+            if (x === "glass") strokeRect(bx, by, bw, bh, "rgba(255,255,255,0.28)", rad, 1.5);
+          }
+        }
+        break;
+      }
       case "camera":
         if (drawn) break;
         if (!world) {
@@ -440,6 +647,9 @@ function tick(now) {
       const dt = last == null ? 1 / 60 : Math.min(0.05, Math.max(0.001, (now - last) / 1000));
       last = now;
       if (pad) input.touch = pad.touch;
+      input.pads = pollWebGamepads();
+      if (profHistWeb.length >= 120) profHistWeb.shift();
+      profHistWeb.push(dt * 1000);
       const [commands, result] = JSON.parse(step(dt, JSON.stringify(input), pad && pad.observe));
       if (padContext) padContext.clearRect(0, 0, overlay.width, overlay.height);
       if (pad && !padContext && ctx.clearRect && (left > 0 || top > 0)) {
@@ -447,6 +657,12 @@ function tick(now) {
         ctx.clearRect(-left / scale, -top / scale, W + 2 * left / scale, H + 2 * top / scale);
       }
       paint(commands, dt);
+      if (profOverlayWeb) {
+        const st = profWeb.stats({}, true);
+        rect(12, 12, 248, 56, "rgba(8,12,22,0.84)", 8);
+        text(`FPS ${Math.round(st.fps)} · ${st.ms.toFixed(1)}ms · P95 ${st.p95.toFixed(1)}ms`, 22, 30, 13, "#8ff5d4", "left", 650);
+        text(`1%L ${Math.round(st.low1)} · Draws ${commands.length}`, 22, 50, 12, "#d5e2ff", "left", 500);
+      }
       if (pad && !result) pad.draw();
       if (host && host.painted) host.painted();
       end = result;

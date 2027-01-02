@@ -346,9 +346,439 @@
         clear:()=>navCall("clear",{}),
     });
 
+    const netCall=(op,args={})=>native&&host&&host.net?host.net(op,args):webHost&&webHost.net?webHost.net(op,args):null;
+    // Built-in deterministic rollback netcode (snapshot ring + input prediction + misprediction rewind/resim).
+    let rb=null;
+    function rbClone(v){return v===undefined?null:decode(encode(v));}
+    const rollbackApi=Object.freeze({
+        init:(cfg={})=>{
+            const players=Math.max(2,Math.min(8,(cfg.players|0)||2));
+            const maxRollback=Math.max(1,Math.min(30,(cfg.maxRollback|0)||8));
+            const inputDelay=Math.max(0,Math.min(8,(cfg.inputDelay|0)||0));
+            const localSlot=Math.max(0,Math.min(players-1,cfg.localSlot|0));
+            rb={
+                players,maxRollback,inputDelay,localSlot,
+                frame:0,confirmedFrame:-1,rollbacks:0,lastRollbackDepth:0,
+                snaps:new Map(),
+                confirmed:Array.from({length:players},()=>new Map()),
+                used:Array.from({length:players},()=>new Map()),
+                lastConfirmed:Array.from({length:players},()=>null),
+                dirtyFrom:Infinity,
+            };
+            return true;
+        },
+        feedRemote:(slot,frameNum,inputVal)=>{
+            if(!rb)return false;
+            const s=slot|0, f=frameNum|0;
+            if(s<0||s>=rb.players||s===rb.localSlot||f<0)return false;
+            const val=rbClone(inputVal);
+            rb.confirmed[s].set(f,val);
+            rb.lastConfirmed[s]=val;
+            if(f<rb.frame){
+                const prev=rb.used[s].get(f);
+                if(encode(prev)!==encode(val)&&f<rb.dirtyFrom)rb.dirtyFrom=f;
+            }
+            return true;
+        },
+        step:(localInput,cbs={})=>{
+            if(!rb)rollbackApi.init({});
+            const f=rb.frame;
+            const targetFrame=f+rb.inputDelay;
+            const loc=rbClone(localInput);
+            rb.confirmed[rb.localSlot].set(targetFrame,loc);
+            rb.lastConfirmed[rb.localSlot]=loc;
+            netCall("broadcast",{data:{__rb:1,slot:rb.localSlot,frame:targetFrame,input:loc}});
+            // Ingest any pending network rollback frames
+            const incoming=netCall("poll",{})||[];
+            for(const ev of incoming){
+                const d=ev&&ev.data;
+                if(d&&d.__rb===1)rollbackApi.feedRemote(d.slot,d.frame,d.input);
+            }
+            // Rewind & resimulate if a late remote input invalidated our prediction
+            const minSnap=Math.max(0,f-rb.maxRollback);
+            if(rb.dirtyFrom<f&&typeof cbs.load==="function"&&typeof cbs.advance==="function"){
+                const start=Math.max(minSnap,rb.dirtyFrom);
+                const snap=rb.snaps.get(start);
+                if(snap!==undefined){
+                    cbs.load(rbClone(snap));
+                    rb.rollbacks++;
+                    rb.lastRollbackDepth=f-start;
+                    for(let k=start;k<f;k++){
+                        if(typeof cbs.save==="function")rb.snaps.set(k,rbClone(cbs.save()));
+                        const frameInputs=new Array(rb.players);
+                        for(let p=0;p<rb.players;p++){
+                            const inp=rb.confirmed[p].has(k)?rb.confirmed[p].get(k):rb.lastConfirmed[p];
+                            rb.used[p].set(k,rbClone(inp));
+                            frameInputs[p]=rbClone(inp);
+                        }
+                        cbs.advance(frameInputs,k);
+                    }
+                }
+                rb.dirtyFrom=Infinity;
+            }
+            // Snapshot current frame before advancing
+            if(typeof cbs.save==="function")rb.snaps.set(f,rbClone(cbs.save()));
+            const frameInputs=new Array(rb.players);
+            let allConfirmed=true;
+            for(let p=0;p<rb.players;p++){
+                const has=rb.confirmed[p].has(f);
+                if(!has)allConfirmed=false;
+                const inp=has?rb.confirmed[p].get(f):rb.lastConfirmed[p];
+                rb.used[p].set(f,rbClone(inp));
+                frameInputs[p]=rbClone(inp);
+            }
+            if(typeof cbs.advance==="function")cbs.advance(frameInputs,f);
+            if(allConfirmed&&f>rb.confirmedFrame)rb.confirmedFrame=f;
+            rb.frame=f+1;
+            const prune=rb.frame-rb.maxRollback-4;
+            if(prune>=0){
+                rb.snaps.delete(prune);
+                for(let p=0;p<rb.players;p++){rb.confirmed[p].delete(prune);rb.used[p].delete(prune);}
+            }
+            return {frame:rb.frame,confirmedFrame:rb.confirmedFrame,rollbacks:rb.rollbacks,lastRollbackDepth:rb.lastRollbackDepth,predicted:!allConfirmed};
+        },
+        stats:()=>rb?{frame:rb.frame,confirmedFrame:rb.confirmedFrame,rollbacks:rb.rollbacks,lastRollbackDepth:rb.lastRollbackDepth}:null,
+        reset:()=>{rb=null;return true;},
+    });
+    const netApi=Object.freeze({
+        host:(cfg={})=>netCall("host",cfg),
+        connect:(url,cfg={})=>netCall("connect",{url,...cfg}),
+        ping:()=>!!netCall("ping",{}),
+        status:()=>netCall("status",{})||{connected:false,id:null,room:null,isHost:false,peers:[],rttMs:0,jitterMs:0},
+        sync:(data)=>!!netCall("sync",{data}),
+        broadcast:(data)=>!!netCall("broadcast",{data}),
+        send:(to,data)=>!!netCall("send",{to,data}),
+        poll:()=>netCall("poll",{})||[],
+        state:()=>netCall("state",{}),
+        close:()=>!!netCall("close",{}),
+        rollback:rollbackApi,
+    });
+    const shaderApi=Object.freeze({
+        define:(name,expr)=>{
+            if(native&&host&&host.shader)return !!host.shader(String(name),String(expr));
+            if(webHost&&webHost.shaders)return !!webHost.shaders.define(String(name),String(expr));
+            return false;
+        },
+        defineCode:(name,code)=>{
+            if(native&&host&&host.shaderCode)return !!host.shaderCode(String(name),String(code));
+            if(webHost&&webHost.shaders&&webHost.shaders.defineCode)return !!webHost.shaders.defineCode(String(name),String(code));
+            return false;
+        },
+        draw:(name,x,y,w,h,opts={})=>emit("shader",String(name).slice(0,32),x,y,w,h,opts||{}),
+    });
+    function lod(x,y,z,levels){
+        if(!Array.isArray(levels)||!levels.length)return null;
+        const d=cam?Math.hypot(x-cam.x,y-cam.y,z-cam.z):0;
+        for(const lv of levels){
+            if(lv&&(lv.maxDist==null||d<=lv.maxDist))return lv;
+        }
+        return levels[levels.length-1];
+    }
+    const xrCall=(op,args={})=>native&&host&&host.xr?host.xr(op,args):webHost&&webHost.xr?webHost.xr(op,args):null;
+    const defaultXr=Object.freeze({active:false,mode:"off",head:{x:0,y:1.65,z:0,yaw:0,pitch:0,roll:0},hands:[]});
+    let xrActiveFlag=false;
+    const xrApi=Object.freeze({
+        stereo:(ipd=0.064)=>emit("xr",Math.max(0.01,Math.min(0.3,Number(ipd)||0.064))),
+        off:()=>{xrActiveFlag=false;xrCall("exit",{});emit("xr",0);},
+        enter:(ipd=0.064)=>{xrActiveFlag=true;const v=Math.max(0.01,Math.min(0.3,Number(ipd)||0.064));emit("xr",v);return xrCall("enter",{ipd:v})||{active:true,mode:"stereo",ipd:v};},
+        exit:()=>{xrActiveFlag=false;emit("xr",0);return xrCall("exit",{})||{active:false,mode:"off"};},
+        info:()=>xrCall("info",{})||{openxrAvailable:false,webxrAvailable:false,runtime:"stereo-fallback",active:false,mode:"off",ipd:0.064},
+    });
+
+    // ---------- Remappable Actions + Gamepad Rumble ----------
+    const actionBinds=new Map([
+        ["up",["w","up","pad:up","pad:ly-"]],
+        ["down",["s","down","pad:down","pad:ly+"]],
+        ["left",["a","left","pad:left","pad:lx-"]],
+        ["right",["d","right","pad:right","pad:lx+"]],
+        ["jump",["space","pad:a"]],
+        ["fire",["mouse:left","j","pad:rt","pad:x"]],
+        ["dash",["shift","k","pad:b","pad:rb"]],
+        ["confirm",["enter","space","pad:a"]],
+        ["cancel",["escape","pad:b"]],
+    ]);
+    let curInput=null;
+    function readBinding(inp,spec,edge){
+        if(!inp||typeof spec!=="string")return 0;
+        if(spec==="mouse:left")return edge?(inp.click?1:0):(inp.fire?1:0);
+        if(spec.startsWith("pad:")){
+            const tok=spec.slice(4);
+            const pads=Array.isArray(inp.pads)?inp.pads:[];
+            for(const p of pads){
+                if(!p||!p.connected)continue;
+                if(!edge){
+                    if(tok==="lx+")return Math.max(0,(p.axes&&p.axes[0])||0);
+                    if(tok==="lx-")return Math.max(0,-((p.axes&&p.axes[0])||0));
+                    if(tok==="ly+")return Math.max(0,(p.axes&&p.axes[1])||0);
+                    if(tok==="ly-")return Math.max(0,-((p.axes&&p.axes[1])||0));
+                    if(tok==="rx+")return Math.max(0,(p.axes&&p.axes[2])||0);
+                    if(tok==="rx-")return Math.max(0,-((p.axes&&p.axes[2])||0));
+                    if(tok==="ry+")return Math.max(0,(p.axes&&p.axes[3])||0);
+                    if(tok==="ry-")return Math.max(0,-((p.axes&&p.axes[3])||0));
+                    if(tok==="lt")return (p.axes&&p.axes[4])||0;
+                    if(tok==="rt")return (p.axes&&p.axes[5])||0;
+                }
+                const map=edge?p.hit:p.down;
+                if(map&&map[tok])return 1;
+            }
+            return 0;
+        }
+        const map=edge?inp.hit:inp.down;
+        return map&&map[spec]?1:0;
+    }
+    function actionVal(inp,name,edge){
+        const list=actionBinds.get(String(name));
+        if(!list)return 0;
+        let best=0;
+        for(const s of list){
+            const v=readBinding(inp,s,edge);
+            if(v>best)best=v;
+        }
+        return best;
+    }
+    function attachInputHelpers(inp){
+        curInput=inp;
+        if(!Array.isArray(inp.pads))inp.pads=[];
+        if(!inp.xr)inp.xr=xrCall("pose",{})||defaultXr;
+        inp.action=(name)=>actionVal(inp,name,false)>0.35;
+        inp.actionValue=(name)=>actionVal(inp,name,false);
+        inp.actionHit=(name)=>actionVal(inp,name,true)>0.35;
+        inp.axis=(neg,pos)=>Math.max(-1,Math.min(1,actionVal(inp,pos,false)-actionVal(inp,neg,false)));
+        return inp;
+    }
+    const inputApi=Object.freeze({
+        bind:(name,keys)=>{
+            if(typeof name!=="string"||!name)return false;
+            const list=Array.isArray(keys)?keys.map(String):[String(keys)];
+            actionBinds.set(name,list.slice(0,12));
+            return true;
+        },
+        unbind:(name)=>actionBinds.delete(String(name)),
+        bindings:()=>{const o={};for(const [k,v] of actionBinds)o[k]=v.slice();return o;},
+        rumble:(pad=0,low=0.5,high=0.5,durMs=140)=>{
+            if(native&&host&&host.rumble)return !!host.rumble(pad|0,Number(low)||0,Number(high)||0,Math.max(10,durMs|0));
+            if(webHost&&webHost.rumble)return !!webHost.rumble(pad|0,Number(low)||0,Number(high)||0,Math.max(10,durMs|0));
+            return false;
+        },
+    });
+
+    // ---------- Live Frame Profiler (`g.prof`) ----------
+    const webProfScopes=new Map(), webProfTimes={}, webProfHist=[];
+    let webProfOverlay=false;
+    const profApi=Object.freeze({
+        begin:(label)=>{
+            const k=String(label||"").slice(0,24);
+            if(native&&host&&host.prof)return host.prof("begin",k);
+            webProfScopes.set(k,Date.now());
+            return true;
+        },
+        end:(label)=>{
+            const k=String(label||"").slice(0,24);
+            if(native&&host&&host.prof)return host.prof("end",k);
+            const t0=webProfScopes.get(k);
+            if(t0!=null){webProfScopes.delete(k);webProfTimes[k]=(webProfTimes[k]||0)+(Date.now()-t0);}
+            return true;
+        },
+        overlay:(on)=>{
+            if(native&&host&&host.prof)return !!host.prof("overlay",on===undefined?null:!!on);
+            webProfOverlay=on===undefined?!webProfOverlay:!!on;
+            return webProfOverlay;
+        },
+        stats:()=>{
+            if(native&&host&&host.prof)return host.prof("stats");
+            if(webHost&&webHost.prof)return webHost.prof.stats(webProfTimes,webProfOverlay);
+            const avg=webProfHist.length?webProfHist.reduce((a,b)=>a+b,0)/webProfHist.length:16.67;
+            return {fps:1000/Math.max(0.1,avg),ms:avg,p95:avg,low1:1000/Math.max(0.1,avg),drawCalls:calls,scriptMs:0,overlay:webProfOverlay,scopes:{...webProfTimes}};
+        },
+    });
+
+    // ---------- Declarative Responsive Player UI Layout (`g.ui`) ----------
+    const UI_THEMES={
+        dark:{bg:"#0F172AE0",panel:"#17233BE6",border:"#64748B55",text:"#F8FAFC",muted:"#94A3B8",accent:"#38BDF8",btn:"#1E293B",btnHover:"#334155",btnFocus:"#0284C7",barBg:"#0B1120"},
+        glass:{bg:"#141F36B8",panel:"#1E2E4E9C",border:"#E2E8F048",text:"#F8FAFC",muted:"#CBD5E1",accent:"#60A5FA",btn:"#1E293BB0",btnHover:"#334155C8",btnFocus:"#3B82F6CC",barBg:"#0F172AA0",blur:true},
+        light:{bg:"#F8FAFCF0",panel:"#FFFFFFF5",border:"#CBD5E1B0",text:"#0F172A",muted:"#475569",accent:"#2563EB",btn:"#E2E8F0",btnHover:"#CBD5E1",btnFocus:"#3B82F6",barBg:"#E2E8F0"},
+        retro:{bg:"#090A14F0",panel:"#131628F0",border:"#4ADE80A0",text:"#DCFCE7",muted:"#86EFAC",accent:"#22C55E",btn:"#14532D",btnHover:"#166534",btnFocus:"#22C55E",barBg:"#052E16"},
+    };
+    const uiStack=[];
+    let uiFocusList=[], uiFocusIdx=0, uiPrevFocusCount=0;
+    const uiTheme=()=>UI_THEMES[(uiStack[0]&&uiStack[0].theme)||"dark"]||UI_THEMES.dark;
+    function uiAlloc(w,h){
+        const top=uiStack[uiStack.length-1];
+        if(!top)return {x:24,y:24,w:w||200,h:h||36};
+        const bw=w||Math.max(40,top.dir==="row"?(top.w-top.pad*2)/Math.max(1,top.cols||2):top.w-top.pad*2);
+        const bh=h||36;
+        const rx=top.cx, ry=top.cy;
+        if(top.dir==="row"){top.cx+=bw+top.gap;top.maxH=Math.max(top.maxH,bh);}
+        else {top.cy+=bh+top.gap;top.maxW=Math.max(top.maxW,bw);}
+        return {x:rx,y:ry,w:bw,h:bh};
+    }
+    // ---------- Shared Visual 2D/3D Level Editor (`g.level`, F2 canvas edit) ----------
+    const lvCall=(op,args={})=>native&&host&&host.level?host.level(op,args):webHost&&webHost.level?webHost.level(op,args):null;
+    const levelApi=Object.freeze({
+        doc:()=>lvCall("doc",{})||{version:1,gridSnap:0,editMode:false,selected:null,entities:[]},
+        entities:()=>lvCall("entities",{})||[],
+        get:(id)=>lvCall("get",{id}),
+        add:(spec)=>lvCall("add",spec||{}),
+        set:(id,patch)=>lvCall("set",{...(patch||{}),id}),
+        duplicate:(id,dx=24,dy=0,dz=0)=>lvCall("duplicate",{id,dx,dy,dz}),
+        remove:(id)=>!!lvCall("remove",{id}),
+        undo:()=>!!lvCall("undo",{}),
+        redo:()=>!!lvCall("redo",{}),
+        snap:(grid)=>lvCall("snap",grid===undefined?{}:{grid}),
+        select:(id)=>lvCall("select",{id}),
+        editMode:(on)=>!!lvCall("editMode",on===undefined?{}:{enabled:!!on}),
+        draw:()=>{
+            const d=levelApi.doc();
+            const inp=curInput;
+            if(d.editMode&&inp){
+                if(inp.click){
+                    const hitId=lvCall("pick2d",{x:inp.mx,y:inp.my});
+                    lvCall("select",{id:hitId});
+                    d.selected=hitId;
+                }else if(inp.fire&&d.selected&&(inp.dx||inp.dy)){
+                    lvCall("set",{id:d.selected,dx:inp.dx,dy:inp.dy});
+                }
+                if(inp.hit.g)lvCall("snap",{grid:d.gridSnap>0?0:16});
+                if(inp.hit.z)lvCall("undo",{});
+                if(inp.hit.y)lvCall("redo",{});
+                if(inp.hit.d&&d.selected)lvCall("duplicate",{id:d.selected,dx:24,dy:24,dz:0});
+            }
+            const ents=lvCall("entities",{})||[];
+            for(const e of ents){
+                const sel=d.editMode&&d.selected===e.id;
+                if(e.kind==="rect"){
+                    emit("rect",e.x,e.y,e.sx,e.sy,e.color||"#7cc4ff",0);
+                    if(sel)emit("strokeRect",e.x-2,e.y-2,e.sx+4,e.sy+4,"#38bdf8",2,2.5);
+                }else if(e.kind==="circle"){
+                    emit("circle",e.x,e.y,e.sx,e.color||"#7cc4ff");
+                    if(sel)emit("ring",e.x,e.y,e.sx+4,"#38bdf8",2.5);
+                }else if(e.kind==="sprite"&&e.role){
+                    emit("sprite",e.role,e.x,e.y,e.sx,e.sy,e.rz||0,false);
+                    if(sel)emit("strokeRect",e.x-e.sx*0.5-2,e.y-e.sy*0.5-2,e.sx+4,e.sy+4,"#38bdf8",2,2.5);
+                }else if(e.kind==="sphere"){
+                    emit("sphere",e.x,e.y,e.z,e.sx,sel?"#38bdf8":(e.color||"#7cc4ff"));
+                }else if(e.kind==="cylinder"){
+                    emit("cylinder",e.x,e.y,e.z,e.sx,e.sy,sel?"#38bdf8":(e.color||"#7cc4ff"),e.ry||0,e.rx||0,e.rz||0);
+                }else if(e.kind==="cone"){
+                    emit("cone",e.x,e.y,e.z,e.sx,e.sy,sel?"#38bdf8":(e.color||"#7cc4ff"),e.ry||0,e.rx||0,e.rz||0);
+                }else if(e.kind==="model"&&e.role){
+                    emit("model",e.role,e.x,e.y,e.z,e.sx,e.ry||0,e.rx||0,e.rz||0);
+                }else{
+                    emit("box",e.x,e.y,e.z,e.sx,e.sy,e.sz,sel?"#38bdf8":(e.color||"#7cc4ff"),e.ry||0,e.rx||0,e.rz||0);
+                }
+            }
+            if(d.editMode){
+                emit("rect",12,H-42,420,30,"#0f172ae0",6);
+                emit("text",`EDIT [F2] · Snap:${d.gridSnap||"Off"} [G] · Sel:${d.selected||"-"} · [D]Dup [Z]Undo`,22,H-27,13,"#38bdf8","left",620);
+            }
+            return ents.length;
+        },
+    });
+    const uiApi=Object.freeze({
+        begin:(opts={})=>{
+            uiStack.length=0;
+            const x=Math.max(8,Number(opts.x??24)), y=Math.max(8,Number(opts.y??24));
+            const w=Math.min(W-x-8,Number(opts.w??320)), h=Math.min(H-y-8,Number(opts.h??240));
+            const pad=Number(opts.pad??14), gap=Number(opts.gap??10);
+            const theme=String(opts.theme||"dark");
+            const th=UI_THEMES[theme]||UI_THEMES.dark;
+            if(uiPrevFocusCount>0&&curInput){
+                if(curInput.hit.tab||curInput.actionHit("down")||curInput.actionHit("right"))uiFocusIdx=(uiFocusIdx+1)%uiPrevFocusCount;
+                else if(curInput.actionHit("up")||curInput.actionHit("left"))uiFocusIdx=(uiFocusIdx-1+uiPrevFocusCount)%uiPrevFocusCount;
+            }
+            uiFocusList=[];
+            if(opts.backdrop!==false){
+                if(th.blur)emit("postfx","backdropBlur",{x,y,w,h,radius:opts.radius??12,sigma:10,tint:th.bg});
+                else emit("rect",x,y,w,h,th.bg,opts.radius??12);
+                emit("strokeRect",x,y,w,h,th.border,opts.radius??12,1.5);
+            }
+            uiStack.push({x,y,w,h,pad,gap,dir:opts.dir==="row"?"row":"col",cx:x+pad,cy:y+pad,maxW:0,maxH:0,theme,cols:opts.cols||2});
+        },
+        row:(opts,fn)=>{
+            if(typeof opts==="function"){fn=opts;opts={};}
+            const o=opts||{};
+            const box=uiAlloc(o.w,o.h||40);
+            const parent=uiStack[uiStack.length-1];
+            uiStack.push({x:box.x,y:box.y,w:box.w,h:box.h,pad:Number(o.pad??0),gap:Number(o.gap??8),dir:"row",cx:box.x+Number(o.pad??0),cy:box.y+Number(o.pad??0),maxW:0,maxH:box.h,theme:parent?parent.theme:"dark",cols:o.cols||2});
+            if(typeof fn==="function")fn();
+            uiStack.pop();
+        },
+        col:(opts,fn)=>{
+            if(typeof opts==="function"){fn=opts;opts={};}
+            const o=opts||{};
+            const box=uiAlloc(o.w,o.h||120);
+            const parent=uiStack[uiStack.length-1];
+            uiStack.push({x:box.x,y:box.y,w:box.w,h:box.h,pad:Number(o.pad??0),gap:Number(o.gap??8),dir:"col",cx:box.x+Number(o.pad??0),cy:box.y+Number(o.pad??0),maxW:box.w,maxH:0,theme:parent?parent.theme:"dark",cols:1});
+            if(typeof fn==="function")fn();
+            uiStack.pop();
+        },
+        label:(txt,opts={})=>{
+            const th=uiTheme(), size=Number(opts.size??16), box=uiAlloc(opts.w,opts.h??(size+8));
+            const align=opts.align||"left";
+            const tx=align==="center"?box.x+box.w*0.5:align==="right"?box.x+box.w:box.x;
+            emit("text",String(txt).slice(0,96),tx,box.y+box.h*0.5,size,opts.color||(opts.muted?th.muted:th.text),align,opts.weight??600);
+            return box;
+        },
+        bar:(val,max=100,opts={})=>{
+            const th=uiTheme(), box=uiAlloc(opts.w,opts.h??18), r=opts.radius??6;
+            const ratio=Math.max(0,Math.min(1,max>0?Number(val)/Number(max):0));
+            emit("rect",box.x,box.y,box.w,box.h,th.barBg,r);
+            if(ratio>0.005)emit("rect",box.x,box.y,Math.max(r*2,box.w*ratio),box.h,opts.color||th.accent,r);
+            emit("strokeRect",box.x,box.y,box.w,box.h,th.border,r,1);
+            if(opts.label)emit("text",String(opts.label).slice(0,48),box.x+box.w*0.5,box.y+box.h*0.5,Math.max(11,box.h*0.65),th.text,"center",650);
+            return box;
+        },
+        button:(id,txt,opts={})=>{
+            const th=uiTheme(), box=uiAlloc(opts.w,opts.h??38), r=opts.radius??8;
+            const idx=uiFocusList.length;
+            uiFocusList.push(String(id));
+            const inp=curInput;
+            const hovered=!!(inp&&inp.mx>=box.x&&inp.mx<=box.x+box.w&&inp.my>=box.y&&inp.my<=box.y+box.h);
+            if(hovered&&inp.click)uiFocusIdx=idx;
+            const focused=idx===uiFocusIdx;
+            const bg=hovered?th.btnHover:focused?th.btnFocus:th.btn;
+            emit("rect",box.x,box.y,box.w,box.h,opts.color||bg,r);
+            emit("strokeRect",box.x,box.y,box.w,box.h,focused?th.accent:th.border,r,focused?2:1);
+            emit("text",String(txt).slice(0,64),box.x+box.w*0.5,box.y+box.h*0.5,Number(opts.size??16),th.text,"center",650);
+            return !!((hovered&&inp&&inp.click)||(focused&&inp&&inp.actionHit("confirm")));
+        },
+        slider:(id,txt,value,min=0,max=100,step=1,opts={})=>{
+            const th=uiTheme(), box=uiAlloc(opts.w,opts.h??42);
+            const idx=uiFocusList.length;
+            uiFocusList.push(String(id));
+            const inp=curInput;
+            let v=Number(value);
+            const trackY=box.y+24, trackH=10;
+            const hovered=!!(inp&&inp.mx>=box.x&&inp.mx<=box.x+box.w&&inp.my>=box.y&&inp.my<=box.y+box.h);
+            if(hovered&&inp.fire){
+                uiFocusIdx=idx;
+                const u=Math.max(0,Math.min(1,(inp.mx-box.x)/Math.max(1,box.w)));
+                v=min+u*(max-min);
+            }
+            const focused=idx===uiFocusIdx;
+            if(focused&&inp){
+                if(inp.actionHit("right"))v+=step;
+                else if(inp.actionHit("left"))v-=step;
+            }
+            if(step>0)v=min+Math.round((v-min)/step)*step;
+            v=Math.max(min,Math.min(max,v));
+            const ratio=max>min?(v-min)/(max-min):0;
+            emit("text",`${txt}: ${Number(v.toFixed(2))}`.slice(0,64),box.x,box.y+10,13,focused?th.accent:th.text,"left",600);
+            emit("rect",box.x,trackY,box.w,trackH,th.barBg,5);
+            emit("rect",box.x,trackY,Math.max(10,box.w*ratio),trackH,th.accent,5);
+            emit("circle",box.x+box.w*ratio,trackY+trackH*0.5,7,th.text);
+            return v;
+        },
+        end:()=>{
+            uiPrevFocusCount=uiFocusList.length;
+            if(uiPrevFocusCount>0)uiFocusIdx%=uiPrevFocusCount;
+            uiStack.length=0;
+        },
+    });
+
     const gfx=Object.freeze({
         width:W, height:H, has:role=>art.has(role), ray,
-        camera,project,unprojectY,param,sweepCircle,loft,
+        camera,project,unprojectY,param,sweepCircle,loft,lod,
         sfx:(spec,opts)=>audioDispatch("sfx",spec,opts||{}),
         bgm:(spec,opts)=>audioDispatch("bgm",spec,opts||{}),
         bgmStop:(fade=0.25)=>audioDispatch("bgmStop",Number(fade),null),
@@ -358,6 +788,15 @@
         phys2d:phys2dApi,
         phys3d:phys3dApi,
         nav:navApi,
+        net:netApi,
+        shader:shaderApi,
+        xr:xrApi,
+        input:inputApi,
+        ui:uiApi,
+        prof:profApi,
+        level:levelApi,
+        material:(opts=null)=>emit("material",opts&&typeof opts==="object"?opts:null),
+        postfx:(name,opts={})=>emit("postfx",String(name||"").slice(0,24),opts||{}),
         swim:(role,x,y,z,size,yaw=0,pitch=0,roll=0,phase=0)=>emit("swim",role,x,y,z,size,yaw,pitch,roll,phase),
         ellipsoid:(x,y,z,rx,ry,rz,color,yaw=0,pitch=0,roll=0)=>emit("ellipsoid",x,y,z,rx,ry,rz,color,yaw,pitch,roll),
         ortho:(x,y,z,tx,ty,tz,height=12)=>camera(x,y,z,tx,ty,tz,60,Math.max(.01,Math.min(20000,height))),
@@ -374,6 +813,10 @@
                 : emit("model",role,x,y,z,size,yaw,pitch,roll),
         rect:native ? host.rect
                     : (x,y,w,h,color,r=0)=>emit("rect",x,y,w,h,color,r),
+        rects:native ? host.rects
+                    : (coords,color)=>{if(!coords||!coords.length)return;for(let k=0;k+4<coords.length;k+=5)emit("rect",coords[k],coords[k+1],coords[k+2],coords[k+3],color,coords[k+4]);},
+        circles:native ? host.circles
+                    : (coords,color)=>{if(!coords||!coords.length)return;for(let k=0;k+2<coords.length;k+=3)emit("circle",coords[k],coords[k+1],coords[k+2],color);},
         strokeRect:(x,y,w,h,color,r=0,width=2)=>emit("strokeRect",x,y,w,h,color,r,width),
         gradient:(x,y,w,h,a,b,angle=90,r=0)=>emit("gradient",x,y,w,h,a,b,angle,r),
         glow:(x,y,r,color)=>emit("glow",x,y,r,color),
@@ -399,8 +842,9 @@
     })();
     if (native) {
         const empty = Object.freeze({});
-        const input = { down: empty, hit: empty, mx: 0, my: 0, dx: 0, dy: 0, fire: false, click: false, touch: false };
-        return function(dt, mx, my, dx, dy, fire, click, down, hit) {
+        const defaultPose = Object.freeze({ yaw: 0, pitch: 0, roll: 0, available: false });
+        const input = attachInputHelpers({ down: empty, hit: empty, mx: 0, my: 0, dx: 0, dy: 0, fire: false, click: false, touch: false, pose: defaultPose, pads: [] });
+        return function(dt, mx, my, dx, dy, fire, click, down, hit, pads) {
             stepTweens(dt);
             input.mx = mx;
             input.my = my;
@@ -410,16 +854,22 @@
             input.click = click;
             input.down = down || empty;
             input.hit = hit || empty;
+            input.pads = Array.isArray(pads) ? pads : [];
+            input.xr = xrActiveFlag ? (xrCall("pose", {}) || defaultXr) : defaultXr;
             input.touch = false;
             step(dt, input, gfx);
         };
     }
     const tick = function(dt, keys, observe) {
         stepTweens(dt);
+        if(webProfHist.length>=120)webProfHist.shift();
+        webProfHist.push(Math.max(0.1,dt*1000));
+        for(const k in webProfTimes)delete webProfTimes[k];
         output.length=0;
         calls=0;
-        const input=decode(keys);
+        const input=attachInputHelpers(decode(keys));
         input.touch=!!input.touch;
+        if(!input.pose)input.pose={yaw:0,pitch:0,roll:0,available:false};
         step(dt,observe ? observe(input) : input,gfx);
         return encode([output,done]);
     };

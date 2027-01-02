@@ -102,7 +102,7 @@ Open **OP Nova.app**. The editor uses your previous default project and settings
 - **Generate art** shows the proposed work and providers before requests are sent. The queue supports up to five parallel jobs, including multiple jobs on one provider. Provider usage may incur charges.
 - Scripted games support local desktop builds, offline Web and game platform packages. Apply a battle script before using the cross-platform battle exporter.
 - Open **Project → Software update** for stable release checks and optional installation on quit. The updater requires system curl, a writable installation folder and the complete app. Upgrade from 0.1.x manually once.
-- Import PNG, JPEG, WebP, an editable OP 3D layer, GLB or self-contained glTF 2.0. Imported models use a static pose. The native builds approximate textures with vertex colors.
+- Import PNG, JPEG, WebP, an editable OP 3D layer, GLB/glTF 2.0 (preserving textures, PBR materials, and skeletal animations on Desktop, Web, and WeChat exports), WAV audio, or an existing Godot 4.x project (`op-nova import-godot`).
 - Choose [2D sprites](docs/screenshots/sprites.png) or [3D models](docs/screenshots/model-en.png). Adjust three skills, one to five waves, attack patterns and the turn limit. Review the draft and apply it to `battle.json`.
 - Run `review` to replay a solution and capture frames at two sizes. The legacy exporter supports applied turn-based battles and asset galleries.
 - Export native macOS and iOS simulator apps, an unsigned iOS device IPA or a debug-signed Android APK. Apple targets require Xcode and their SDKs. Android requires SDK 36, Build Tools 36.1.0 and a JDK such as Android Studio's JBR.
@@ -114,6 +114,13 @@ Open **OP Nova.app**. The editor uses your previous default project and settings
 ### Playtest on a phone
 
 **Development build.** Choose the phone icon next to F5, start a local session and scan the code on the same trusted Wi-Fi. Players can attach a screenshot or a six-second clip and mark a spot. Review it frame by frame, save an offline report and bring the note and coordinates into a draft. No media goes to AI. [Phone setup and controls](docs/phone-playtest.md#phone-playtests)
+
+### Core engine subsystems on `main` (after v0.3.2)
+
+- **Audio, saves & animation**: 48 kHz cross-platform mixer with 3D spatial sound (`g.sfx`, `g.bgm`, `g.audio`), versioned save slots (`g.save`), animation state machines, tweens & keyframe tracks (`g.anim`), and full glTF/GLB PBR + skeletal playback (`g.model(..., anim)`). See [Audio, Save & Animation](docs/audio-and-save.md).
+- **2D/3D physics, BVH trimesh, GPU shaders & fast batching**: Deterministic 2D/3D rigid-body physics with joints, CCD, heightfields, BVH-accelerated concave `trimesh` colliders and slope/stair `moveAndSlide` (`g.phys2d`, `g.phys3d`), 3D frustum culling + LOD (`g.lod`), A*/NavMesh/FlowField/ORCA crowd navigation (`g.nav`), `g.material` PBR overrides, GPU blur/glass `g.postfx`, hardware GPU fragment shaders (`g.shader.define` & multi-statement `g.shader.defineCode` via Jian Naga / WebGL2), and single-call `Float32Array` batching (`g.rects`, `g.circles`).
+- **Gamepad, declarative UI, level editor, live profiler, rollback netcode & OpenXR/WebXR**: Zero-dep XInput / Linux `/dev/input/js` / Web Gamepad + rumble and remappable actions (`g.input`, `i.pads`), declarative player UI (`g.ui`), `F2` shared visual 2D/3D level editor (`level.json` + 64-step Undo/Redo + CLI/MCP), `F3` live frame profiler (`g.prof`), room-isolated WebSocket + built-in deterministic **rollback netcode** (`g.net`, `g.net.rollback`), and dynamic OpenXR 1.0 / WebXR 6DoF + stereo XR (`g.xr`, `i.xr`, `i.pose`). See [Physics, Navigation & Extensions](docs/physics-and-nav.md).
+- **Godot 4.x importer & GDScript transpiler**: Run `op-nova import-godot <dir> [--scene res://...]` (or MCP `import`) to migrate scenes, transforms, PBR materials, models, `ConcavePolygonShape3D` BVH trimeshes, physics bodies and audio, and auto-transpile `.gd` scripts into `godot-transpiled/*.js` with a migration report. See [Godot Import Guide](docs/godot-import.md) and [Godot Parity & Benchmarks](docs/godot-coverage.md).
 
 ## Turn-based game and gallery exports
 

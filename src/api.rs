@@ -35,8 +35,8 @@ pub fn schema() -> Vec<Value> {
         ),
         (
             "game",
-            "Read a game, save a brief, generate a game, bind a project file to an art role, or tune exposed integer parameters. Set values by ID, null resets a parameter. For script games use op=draft, action=start/status. With its revision use edit (values, bindings or patch), revise (explicitly send a prompt and code to the planner), export (local Web ZIP only), accept or discard. Normal play, package and publish use the saved project.",
-            json!({"op":{"enum":["get","save","plan","tune","starter","bind","draft"]},"action":{"enum":["start","status","edit","revise","export","accept","discard"]},"revision":s,"prompt":s,"patch":{"type":"object"},"bindings":{"type":"object","additionalProperties":{"type":["string","null"]}},"role":s,"file":s,"idea":{"type":"integer","minimum":0,"maximum":3},"values":{"type":"object","additionalProperties":{"type":["integer","null"]}},"brief":s,"dimension":{"enum":["auto","2D","3D"]}}),
+            "Read a game, save a brief, generate a game, bind a project file to an art role, edit level entities (op=level), or tune exposed integer parameters. Set values by ID, null resets a parameter. For script games use op=draft, action=start/status. With its revision use edit (values, bindings or patch), revise (explicitly send a prompt and code to the planner), export (local Web ZIP only), accept or discard. Normal play, package and publish use the saved project.",
+            json!({"op":{"enum":["get","save","plan","tune","starter","bind","draft","level"]},"action":{"enum":["start","status","edit","revise","export","accept","discard","doc","list","get","add","set","update","move","duplicate","remove","undo","redo","snap","clear"]},"revision":s,"prompt":s,"patch":{"type":"object"},"bindings":{"type":"object","additionalProperties":{"type":["string","null"]}},"role":s,"file":s,"idea":{"type":"integer","minimum":0,"maximum":3},"values":{"type":"object","additionalProperties":{"type":["integer","null"]}},"brief":s,"dimension":{"enum":["auto","2D","3D"]}}),
             vec![],
         ),
         (
@@ -61,8 +61,8 @@ pub fn schema() -> Vec<Value> {
         ("inspect", "Read an OP Studio model and named parts", json!({"file":s}), vec!["file"]),
         (
             "import",
-            "Import a local PNG, JPEG, WebP, WAV audio, OP 3D, GLB or embedded glTF asset, including a Tripo result path",
-            json!({"path":s,"name":s}),
+            "Import a local PNG, JPEG, WebP, WAV audio, OP 3D, GLB, embedded glTF asset, or a Godot 4.x project directory / .tscn scene",
+            json!({"path":s,"name":s,"scene":s}),
             vec!["path"],
         ),
         (
@@ -105,6 +105,7 @@ pub fn call(lib: &Library, name: &str, args: &Value) -> Result<Value> {
         "review" => crate::review::review(lib)?,
         "battle" => crate::battle::api(lib, args)?,
         "game" if args["op"] == "draft" => crate::trial::api(lib, &settings, args)?,
+        "game" if args["op"] == "level" => crate::level_edit::api(lib, args)?,
         "game" => {
             let mut doc = crate::design::Design::load(lib)?;
             match args["op"].as_str().unwrap_or("get") {
@@ -212,7 +213,18 @@ pub fn call(lib: &Library, name: &str, args: &Value) -> Result<Value> {
             })
         }
         "inspect" => json!(lib.model(s("file")?)?),
-        "import" => json!({"file":lib.import(std::path::Path::new(s("path")?),args["name"].as_str())?}),
+        "import" => {
+            let path = std::path::Path::new(s("path")?);
+            if crate::godot_import::looks_like_godot(path) {
+                serde_json::to_value(crate::godot_import::import_godot_project(
+                    lib,
+                    path,
+                    args["scene"].as_str(),
+                )?)?
+            } else {
+                json!({"file":lib.import(path,args["name"].as_str())?})
+            }
+        }
         "create" => {
             let m = serde_json::from_value(json!({"parts":args["parts"],"softbox":true}))?;
             json!({"file":lib.add_model(s("name")?,&m)?})

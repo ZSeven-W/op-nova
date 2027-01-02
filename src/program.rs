@@ -349,6 +349,42 @@ fn bind_json_engine<'js, T: 'static>(
     )
 }
 
+fn bind_prof<'js>(
+    cx: &Ctx<'js>,
+    prof_ref: Rc<RefCell<crate::gamepad::FrameProfiler>>,
+) -> rquickjs::Result<Function<'js>> {
+    Function::new(
+        cx.clone(),
+        move |cx: Ctx<'js>, op: String, arg: Opt<JsValue<'js>>| -> rquickjs::Result<JsValue<'js>> {
+            let mut p = prof_ref.borrow_mut();
+            match op.as_str() {
+                "begin" => {
+                    if let Some(s) = arg.0.and_then(|v| v.as_string().and_then(|s| s.to_string().ok())) {
+                        p.begin_scope(&s);
+                    }
+                    Ok(JsValue::new_bool(cx, true))
+                }
+                "end" => {
+                    if let Some(s) = arg.0.and_then(|v| v.as_string().and_then(|s| s.to_string().ok())) {
+                        p.end_scope(&s);
+                    }
+                    Ok(JsValue::new_bool(cx, true))
+                }
+                "overlay" => {
+                    if let Some(b) = arg.0.and_then(|v| v.as_bool()) {
+                        p.overlay = b;
+                    } else {
+                        p.overlay = !p.overlay;
+                    }
+                    Ok(JsValue::new_bool(cx, p.overlay))
+                }
+                "stats" => json_to_js(&cx, &p.stats_json()),
+                _ => Ok(JsValue::new_null(cx)),
+            }
+        },
+    )
+}
+
 pub struct Machine {
     // Drop `sink` (and any `Persistent<String>` inside `ActiveRun`) before
     // `ctx` so QuickJS never frees the `Runtime` while persistent handles live.
@@ -360,6 +396,7 @@ pub struct Machine {
     pub packed: Rc<Vec<f32>>,
     pub motion: crate::motion::Motion,
     pub audio: Rc<RefCell<crate::audio::AudioEngine>>,
+    #[allow(dead_code)]
     pub save: Rc<RefCell<crate::save::SaveStore>>,
     #[allow(dead_code)]
     pub phys2d: Rc<RefCell<crate::physics2d::World2d>>,
@@ -367,6 +404,14 @@ pub struct Machine {
     pub phys3d: Rc<RefCell<crate::physics3d::World3d>>,
     #[allow(dead_code)]
     pub nav: Rc<RefCell<crate::nav::NavEngine>>,
+    pub shaders: Rc<RefCell<crate::shader_dsl::ShaderLibrary>>,
+    #[allow(dead_code)]
+    pub net: Rc<RefCell<crate::multiplayer::NetSession>>,
+    pub gamepad: Rc<RefCell<crate::gamepad::GamepadHub>>,
+    pub profiler: Rc<RefCell<crate::gamepad::FrameProfiler>>,
+    #[allow(dead_code)]
+    pub xr: Rc<RefCell<crate::xr::XrRuntime>>,
+    pub level: Rc<RefCell<crate::level_edit::LevelStore>>,
     pub end: Option<(bool, String)>,
     pub size: (f32, f32),
     pub input: Input,
@@ -382,7 +427,13 @@ fn js_err(err: rquickjs::CaughtError<'_>) -> anyhow::Error {
 }
 impl Machine {
     pub fn new(spec: &Program, art: &BTreeMap<String, String>) -> Result<Self> {
-        Self::create(spec, art, crate::audio::AudioEngine::headless(), crate::save::SaveStore::memory())
+        Self::create(
+            spec,
+            art,
+            crate::audio::AudioEngine::headless(),
+            crate::save::SaveStore::memory(),
+            crate::level_edit::LevelStore::memory(),
+        )
     }
     pub fn new_interactive(
         spec: &Program,
@@ -403,13 +454,15 @@ impl Machine {
             }
         }
         let save = crate::save::SaveStore::for_project(&lib.0, standalone, title);
-        Self::create(spec, art, audio, save)
+        let level = crate::level_edit::LevelStore::load(&lib.0);
+        Self::create(spec, art, audio, save, level)
     }
     fn create(
         spec: &Program,
         art: &BTreeMap<String, String>,
         audio_engine: crate::audio::AudioEngine,
         save_store: crate::save::SaveStore,
+        level_store: crate::level_edit::LevelStore,
     ) -> Result<Self> {
         spec.check()?;
         let runtime = Runtime::new().map_err(|e| anyhow::anyhow!("{e}"))?;
@@ -433,6 +486,12 @@ impl Machine {
         let phys2d = Rc::new(RefCell::new(crate::physics2d::World2d::default()));
         let phys3d = Rc::new(RefCell::new(crate::physics3d::World3d::default()));
         let nav = Rc::new(RefCell::new(crate::nav::NavEngine::default()));
+        let shaders = Rc::new(RefCell::new(crate::shader_dsl::ShaderLibrary::default()));
+        let net = Rc::new(RefCell::new(crate::multiplayer::NetSession::default()));
+        let gamepad = Rc::new(RefCell::new(crate::gamepad::GamepadHub::new()));
+        let profiler = Rc::new(RefCell::new(crate::gamepad::FrameProfiler::default()));
+        let xr = Rc::new(RefCell::new(crate::xr::XrRuntime::probe()));
+        let level = Rc::new(RefCell::new(level_store));
         let source = spec.source(art, true)?;
         ctx.with(|cx| -> Result<()> {
             let host = Object::new(cx.clone()).catch(&cx).map_err(js_err)?;
@@ -526,6 +585,159 @@ impl Machine {
             .catch(&cx)
             .map_err(js_err)?;
 
+            let circles_sink = sink.clone();
+            let circles_fn = Function::new(
+                cx.clone(),
+                move |cx: Ctx<'_>, coords: JsValue<'_>, color: JsValue<'_>| -> rquickjs::Result<()> {
+                    let mut s = circles_sink.borrow_mut();
+                    let (start, count) = if let Some(ta) = coords
+                        .as_object()
+                        .and_then(|o| rquickjs::TypedArray::<f32>::from_object(o.clone()).ok())
+                    {
+                        // SAFETY: QuickJS is single-threaded and no JS runs while `bytes` is borrowed.
+                        let bytes = unsafe { ta.as_bytes() }.unwrap_or(&[]);
+                        let n = bytes.len() / 12;
+                        if n == 0 {
+                            return Ok(());
+                        }
+                        s.calls += n;
+                        if s.calls > 4096 {
+                            return Err(Exception::throw_range(&cx, "Frame command budget exceeded"));
+                        }
+                        s.flush_run();
+                        let st = s.packed.len();
+                        s.packed.reserve(n * 5);
+                        for c in bytes[..n * 12].chunks_exact(12) {
+                            let xv = f32::from_ne_bytes([c[0], c[1], c[2], c[3]]);
+                            let yv = f32::from_ne_bytes([c[4], c[5], c[6], c[7]]);
+                            let rv = f32::from_ne_bytes([c[8], c[9], c[10], c[11]]);
+                            if !(xv.is_finite() && yv.is_finite() && rv.is_finite() && rv > 0.) {
+                                s.packed.truncate(st);
+                                return Err(Exception::throw_range(&cx, "Invalid circle coordinates"));
+                            }
+                            let d = rv * 2.;
+                            s.packed.extend_from_slice(&[xv - rv, yv - rv, d, d, rv]);
+                        }
+                        (st, n)
+                    } else if let Some(arr) = coords.as_array() {
+                        let n = arr.len() / 3;
+                        if n == 0 {
+                            return Ok(());
+                        }
+                        s.calls += n;
+                        if s.calls > 4096 {
+                            return Err(Exception::throw_range(&cx, "Frame command budget exceeded"));
+                        }
+                        s.flush_run();
+                        let st = s.packed.len();
+                        s.packed.reserve(n * 5);
+                        for idx in 0..n {
+                            let xv = js_to_f32(&arr.get::<JsValue<'_>>(idx * 3)?);
+                            let yv = js_to_f32(&arr.get::<JsValue<'_>>(idx * 3 + 1)?);
+                            let rv = js_to_f32(&arr.get::<JsValue<'_>>(idx * 3 + 2)?);
+                            if !(xv.is_finite() && yv.is_finite() && rv.is_finite() && rv > 0.) {
+                                s.packed.truncate(st);
+                                return Err(Exception::throw_range(&cx, "Invalid circle coordinates"));
+                            }
+                            let d = rv * 2.;
+                            s.packed.extend_from_slice(&[xv - rv, yv - rv, d, d, rv]);
+                        }
+                        (st, n)
+                    } else {
+                        return Ok(());
+                    };
+                    let color_str = if let Some(js_str) = color.as_string() {
+                        js_str.to_string()?
+                    } else {
+                        String::new()
+                    };
+                    s.bytes += 24 + color_str.len();
+                    s.commands.push(Value::Array(vec![
+                        Value::String("rects".into()),
+                        Value::from(start),
+                        Value::from(start + count * 5),
+                        Value::String(color_str),
+                    ]));
+                    Ok(())
+                },
+            )
+            .catch(&cx)
+            .map_err(js_err)?;
+
+            let rects_sink = sink.clone();
+            let rects_fn = Function::new(
+                cx.clone(),
+                move |cx: Ctx<'_>, coords: JsValue<'_>, color: JsValue<'_>| -> rquickjs::Result<()> {
+                    let mut s = rects_sink.borrow_mut();
+                    let (start, count) = if let Some(ta) = coords
+                        .as_object()
+                        .and_then(|o| rquickjs::TypedArray::<f32>::from_object(o.clone()).ok())
+                    {
+                        // SAFETY: QuickJS is single-threaded and no JS runs while `bytes` is borrowed.
+                        let bytes = unsafe { ta.as_bytes() }.unwrap_or(&[]);
+                        let n = bytes.len() / 20;
+                        if n == 0 {
+                            return Ok(());
+                        }
+                        s.calls += n;
+                        if s.calls > 4096 {
+                            return Err(Exception::throw_range(&cx, "Frame command budget exceeded"));
+                        }
+                        s.flush_run();
+                        let st = s.packed.len();
+                        s.packed.reserve(n * 5);
+                        for b in bytes[..n * 20].chunks_exact(4) {
+                            let f = f32::from_ne_bytes([b[0], b[1], b[2], b[3]]);
+                            if !f.is_finite() {
+                                s.packed.truncate(st);
+                                return Err(Exception::throw_range(&cx, "Non-finite rect coordinates"));
+                            }
+                            s.packed.push(f);
+                        }
+                        (st, n)
+                    } else if let Some(arr) = coords.as_array() {
+                        let n = arr.len() / 5;
+                        if n == 0 {
+                            return Ok(());
+                        }
+                        s.calls += n;
+                        if s.calls > 4096 {
+                            return Err(Exception::throw_range(&cx, "Frame command budget exceeded"));
+                        }
+                        s.flush_run();
+                        let st = s.packed.len();
+                        s.packed.reserve(n * 5);
+                        for idx in 0..n * 5 {
+                            let v: JsValue<'_> = arr.get(idx)?;
+                            let f = js_to_f32(&v);
+                            if !f.is_finite() {
+                                s.packed.truncate(st);
+                                return Err(Exception::throw_range(&cx, "Non-finite rect coordinates"));
+                            }
+                            s.packed.push(f);
+                        }
+                        (st, n)
+                    } else {
+                        return Ok(());
+                    };
+                    let color_str = if let Some(js_str) = color.as_string() {
+                        js_str.to_string()?
+                    } else {
+                        String::new()
+                    };
+                    s.bytes += 24 + color_str.len();
+                    s.commands.push(Value::Array(vec![
+                        Value::String("rects".into()),
+                        Value::from(start),
+                        Value::from(start + count * 5),
+                        Value::String(color_str),
+                    ]));
+                    Ok(())
+                },
+            )
+            .catch(&cx)
+            .map_err(js_err)?;
+
             let emit_sink = sink.clone();
             let emit_fn = Function::new(
                 cx.clone(),
@@ -583,8 +795,39 @@ impl Machine {
             let nav_fn = bind_json_engine(&cx, nav.clone(), crate::nav::NavEngine::dispatch)
                 .catch(&cx)
                 .map_err(js_err)?;
+            let net_fn = bind_json_engine(&cx, net.clone(), crate::multiplayer::NetSession::dispatch)
+                .catch(&cx)
+                .map_err(js_err)?;
+            let shader_ref = shaders.clone();
+            let shader_fn = Function::new(cx.clone(), move |name: String, expr: String| -> bool {
+                shader_ref.borrow_mut().define(&name, &expr).is_ok()
+            })
+            .catch(&cx)
+            .map_err(js_err)?;
+            let shader_code_ref = shaders.clone();
+            let shader_code_fn = Function::new(cx.clone(), move |name: String, code: String| -> bool {
+                shader_code_ref.borrow_mut().define_code(&name, &code).is_ok()
+            })
+            .catch(&cx)
+            .map_err(js_err)?;
+            let pad_ref = gamepad.clone();
+            let rumble_fn =
+                Function::new(cx.clone(), move |idx: usize, low: f32, high: f32, dur_ms: u32| -> bool {
+                    pad_ref.borrow_mut().rumble(idx, low, high, dur_ms)
+                })
+                .catch(&cx)
+                .map_err(js_err)?;
+            let prof_fn = bind_prof(&cx, profiler.clone()).catch(&cx).map_err(js_err)?;
+            let xr_fn = bind_json_engine(&cx, xr.clone(), |x, op, a| x.dispatch(op, a))
+                .catch(&cx)
+                .map_err(js_err)?;
+            let level_fn = bind_json_engine(&cx, level.clone(), |l, op, a| l.dispatch(op, a))
+                .catch(&cx)
+                .map_err(js_err)?;
 
             host.set("rect", rect_fn).catch(&cx).map_err(js_err)?;
+            host.set("rects", rects_fn).catch(&cx).map_err(js_err)?;
+            host.set("circles", circles_fn).catch(&cx).map_err(js_err)?;
             host.set("emit", emit_fn).catch(&cx).map_err(js_err)?;
             host.set("finish", finish_fn).catch(&cx).map_err(js_err)?;
             host.set("audio", audio_fn).catch(&cx).map_err(js_err)?;
@@ -592,6 +835,13 @@ impl Machine {
             host.set("phys2d", phys2d_fn).catch(&cx).map_err(js_err)?;
             host.set("phys3d", phys3d_fn).catch(&cx).map_err(js_err)?;
             host.set("nav", nav_fn).catch(&cx).map_err(js_err)?;
+            host.set("net", net_fn).catch(&cx).map_err(js_err)?;
+            host.set("shader", shader_fn).catch(&cx).map_err(js_err)?;
+            host.set("shaderCode", shader_code_fn).catch(&cx).map_err(js_err)?;
+            host.set("rumble", rumble_fn).catch(&cx).map_err(js_err)?;
+            host.set("prof", prof_fn).catch(&cx).map_err(js_err)?;
+            host.set("xr", xr_fn).catch(&cx).map_err(js_err)?;
+            host.set("level", level_fn).catch(&cx).map_err(js_err)?;
             cx.globals().set("__nova_host", host).catch(&cx).map_err(js_err)?;
             let eval_res = cx.eval::<Function, _>(source);
             sink.borrow_mut().flush_run();
@@ -613,6 +863,12 @@ impl Machine {
             phys2d,
             phys3d,
             nav,
+            shaders,
+            net,
+            gamepad,
+            profiler,
+            xr,
+            level,
             end: None,
             input: Input { mx: spec.size().0 * 0.5, my: spec.size().1 * 0.5, ..Default::default() },
             paused: false,
@@ -626,6 +882,14 @@ impl Machine {
             return Ok(());
         }
         self.sink.borrow_mut().reset();
+        self.gamepad.borrow_mut().poll();
+        let pads_snap = if self.gamepad.borrow().any_connected() {
+            Some(self.gamepad.borrow().snapshot_json())
+        } else {
+            None
+        };
+        self.profiler.borrow_mut().begin_frame();
+        let step_t0 = Instant::now();
         self.interrupts.set(0);
         self.deadline.set(Instant::now() + Duration::from_millis(100));
         self.ctx.with(|cx| -> Result<()> {
@@ -648,7 +912,11 @@ impl Machine {
                 }
                 obj.into_value()
             };
-            let mut args = Args::new(cx.clone(), 9);
+            let pads_js: JsValue<'_> = match &pads_snap {
+                Some(snap) => json_to_js(&cx, snap).catch(&cx).map_err(js_err)?,
+                None => JsValue::new_null(cx.clone()),
+            };
+            let mut args = Args::new(cx.clone(), 10);
             args.push_args([dt, self.input.mx, self.input.my, self.input.dx, self.input.dy])
                 .catch(&cx)
                 .map_err(js_err)?;
@@ -656,11 +924,13 @@ impl Machine {
             args.push_arg(self.input.click).catch(&cx).map_err(js_err)?;
             args.push_arg(down).catch(&cx).map_err(js_err)?;
             args.push_arg(hit).catch(&cx).map_err(js_err)?;
+            args.push_arg(pads_js).catch(&cx).map_err(js_err)?;
             let call_res = f.call_arg::<()>(args);
             self.sink.borrow_mut().flush_run();
             call_res.catch(&cx).map_err(js_err)?;
             Ok(())
         })?;
+        let script_ms = step_t0.elapsed().as_secs_f32() * 1000.;
         let (commands, packed, end, bytes) = {
             let mut s = self.sink.borrow_mut();
             s.flush_run();
@@ -707,11 +977,13 @@ impl Machine {
                     }
                 }
                 "camera" | "box" | "sphere" | "loft" | "ellipsoid" | "swim" | "cylinder" | "cone"
-                | "ring3d" | "model" | "light" | "actor" => true,
+                | "ring3d" | "model" | "light" | "actor" | "material" | "xr" => true,
                 "rect" | "strokeRect" | "line" | "sprite" => {
                     c[1].is_number() || kind == "sprite" && c[1].is_string()
                 }
-                "circle" | "ring" | "arc" | "poly" | "text" | "gradient" | "glow" => true,
+                "circle" | "ring" | "arc" | "poly" | "text" | "gradient" | "glow" | "postfx" | "shader" => {
+                    true
+                }
                 _ => false,
             };
             if !valid {
@@ -730,6 +1002,7 @@ impl Machine {
             restore_buffers(&self.sink, commands, packed);
             return Err(err);
         }
+        self.profiler.borrow_mut().record_frame(dt, script_ms, draws);
         if let Some(cam) = commands.iter().find(|c| c[0] == "camera") {
             let f = |i: usize| cam.get(i).and_then(Value::as_f64).unwrap_or(0.) as f32;
             self.audio.borrow().set_listener([f(1), f(2), f(3)], [f(4), f(5), f(6)]);
@@ -990,6 +1263,261 @@ mod tests {
         assert_eq!(parts[1], 1, "3D hero should be on floor: {label}");
         assert!(parts[2] >= 2, "A* path should exist: {label}");
         assert!(parts[3] > 20, "crowd agent should move along flow field: {label}");
+        Ok(())
+    }
+
+    #[test]
+    fn pbr_materials_shaders_postfx_stereo_xr_and_multiplayer_bridge() -> Result<()> {
+        let spec = Program {
+            parameters: vec![],
+            portrait: false,
+            goal: "Materials Shaders XR Net".into(),
+            controls: "Space".into(),
+            systems: vec!["PBR Shaders PostFX XR Net".into()],
+            code: r##"
+            let ready = false;
+            let shOk = false, badSh = true, hostOk = false;
+            function frame(dt, i, g) {
+                if (!ready) {
+                    ready = true;
+                    shOk = g.shader.define("plasma", "hsv(0.5 + 0.25*sin(u*8 + t), 0.85, 0.9)");
+                    badSh = g.shader.define("evil", "eval(1)");
+                    const h = g.net.host({ localOnly: true });
+                    hostOk = !!h.ok;
+                    if (hostOk) g.net.sync({ turn: 1 });
+                }
+                g.camera(0, 3, 6, 0, 0, 0, 50);
+                g.xr.stereo(0.064);
+                g.light(0.5, 1, 0.5, 0.4, "#102030", 50);
+                g.material({ metallic: 0.9, roughness: 0.2, clearcoat: 0.8, optics: "patent" });
+                g.sphere(0, 1, 0, 0.8, "#d4e8ff");
+                g.material(null);
+                g.box(0, -0.5, 0, 6, 0.2, 6, "#223344");
+                g.shader.draw("plasma", 10, 10, 120, 120, { t: 1.0, res: 32 });
+                g.postfx("vignette", { strength: 0.4 });
+                g.postfx("bloom", { intensity: 0.35 });
+                g.text((shOk ? "1" : "0") + (badSh ? "1" : "0") + (hostOk ? "1" : "0") + ":" + (i.pose ? "pose" : "none"), 20, 20, 16, "#ffffff");
+            }"##
+            .into(),
+        };
+        let m = Machine::new(&spec, &Default::default())?;
+        assert_eq!(m.commands.last().unwrap()[1], "101:pose");
+        let left = crate::space::build_eye(&m.commands, &BTreeMap::new(), 8. / 9., &[], -0.032)?;
+        let right = crate::space::build_eye(&m.commands, &BTreeMap::new(), 8. / 9., &[], 0.032)?;
+        assert!((right.camera.eye.x - left.camera.eye.x - 0.064).abs() < 1e-4);
+        assert_eq!(left.objects.len(), 2);
+        let sphere_finish = left.objects[0].mesh.finish().expect("PBR override applied");
+        assert!((sphere_finish.metallic - 0.9).abs() < 1e-4);
+        assert!((left.objects[0].mesh.reflectance().clearcoat - 0.8).abs() < 1e-4);
+        assert_eq!(left.objects[0].mesh.optics(), jian_ui::scene3d::SurfaceOptics::Patent);
+        assert!(left.objects[1].mesh.finish().is_none(), "material(null) reset override");
+        Ok(())
+    }
+
+    #[test]
+    fn gamepad_actions_ui_layout_and_profiler_bridge() -> Result<()> {
+        let p = Program {
+            parameters: vec![],
+            portrait: false,
+            goal: "Test".into(),
+            controls: "A".into(),
+            systems: vec!["Gamepad".into()],
+            code: r##"
+                let bound = false, clicked = false, vol = 50;
+                function frame(dt, i, g) {
+                    g.prof.begin("logic");
+                    if (!bound) {
+                        g.input.bind("boost", ["shift", "pad:a"]);
+                        bound = true;
+                    }
+                    const boosted = i.action("boost");
+                    const hit = i.actionHit("boost");
+                    const moveX = i.axis("left", "right");
+                    g.ui.begin({ x: 20, y: 20, w: 300, h: 200, theme: "glass" });
+                    g.ui.label("HUD");
+                    g.ui.bar(vol, 100, { label: "HP" });
+                    if (g.ui.button("go", "Start")) clicked = true;
+                    vol = g.ui.slider("vol", "Volume", vol, 0, 100, 10);
+                    g.ui.end();
+                    g.prof.end("logic");
+                    const st = g.prof.stats();
+                    g.text(`g:${boosted}:${hit}:${moveX.toFixed(1)}:${clicked}:${vol}:${st.fps > 0}`, 20, 300, 16, "#fff");
+                }
+            "##
+            .into(),
+        };
+        let mut m = Machine::new(&p, &BTreeMap::new())?;
+        let mut btns = [false; 14];
+        btns[0] = true; // A -> triggers "boost" AND "confirm" on focused UI button "go"
+        m.gamepad.borrow_mut().inject_virtual(0, [0.85, 0., 0., 0., 0., 0.], btns);
+        m.step(1. / 60.)?;
+        assert!(
+            m.commands.iter().any(|c| c[0] == "text"
+                && c[1]
+                    .as_str()
+                    .is_some_and(|s| s.starts_with("g:true:true:") && s.contains(":true:50:true"))),
+            "unexpected bridge output: {:?}",
+            m.commands.iter().filter(|c| c[0] == "text").collect::<Vec<_>>()
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn rollback_netcode_misprediction_recovery_and_xr_bridge() -> Result<()> {
+        let p = Program {
+            parameters: vec![],
+            portrait: false,
+            goal: "Test".into(),
+            controls: "A".into(),
+            systems: vec!["Rollback".into()],
+            code: r##"
+                let init = false, x0 = 0, x1 = 0, ticks = 0;
+                const cbs = {
+                    save: () => ({ x0, x1 }),
+                    load: (s) => { x0 = s.x0; x1 = s.x1; },
+                    advance: (inps) => {
+                        x0 += (inps[0] && inps[0].dx) || 0;
+                        x1 += (inps[1] && inps[1].dx) || 0;
+                    },
+                };
+                function frame(dt, i, g) {
+                    if (!init) {
+                        g.net.rollback.init({ maxRollback: 8, inputDelay: 0, localSlot: 0, players: 2 });
+                        g.xr.enter(0.066);
+                        init = true;
+                    }
+                    if (ticks === 3) {
+                        g.net.rollback.feedRemote(1, 1, { dx: 5 });
+                        g.net.rollback.feedRemote(1, 2, { dx: 5 });
+                    }
+                    const st = g.net.rollback.step({ dx: 2 }, cbs);
+                    ticks++;
+                    const xrInfo = g.xr.info();
+                    g.text(`rb:${x0}:${x1}:${st.rollbacks}:${xrInfo.active}:${i.xr.hands.length}`, 20, 40, 16, "#fff");
+                }
+            "##
+            .into(),
+        };
+        let mut m = Machine::new(&p, &BTreeMap::new())?;
+        for _ in 0..4 {
+            m.step(1. / 60.)?;
+        }
+        assert!(
+            m.commands.iter().any(|c| c[0] == "text"
+                && c[1].as_str().is_some_and(|s| s.starts_with("rb:10:20:") && s.ends_with(":true:2"))),
+            "unexpected rollback/xr output: {:?}",
+            m.commands.iter().filter(|c| c[0] == "text").collect::<Vec<_>>()
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn batched_rects_and_circles_fast_path() -> Result<()> {
+        let p = Program {
+            parameters: vec![],
+            portrait: false,
+            goal: "Batch".into(),
+            controls: "A".into(),
+            systems: vec!["Batch".into()],
+            code: r##"
+                const rb = new Float32Array([10, 20, 30, 40, 4, 60, 70, 80, 90, 0]);
+                const cb = new Float32Array([100, 120, 15, 200, 220, 25]);
+                function frame(dt, i, g) {
+                    g.rects(rb, "#ff5533");
+                    g.circles(cb, "#33aaff");
+                }
+            "##
+            .into(),
+        };
+        let m = Machine::new(&p, &BTreeMap::new())?;
+        assert_eq!(m.commands.len(), 2);
+        assert_eq!(m.commands[0], serde_json::json!(["rects", 0, 10, "#ff5533"]));
+        assert_eq!(m.commands[1], serde_json::json!(["rects", 10, 20, "#33aaff"]));
+        assert_eq!(m.packed.len(), 20);
+        assert_eq!(&m.packed[0..5], &[10., 20., 30., 40., 4.]);
+        assert_eq!(&m.packed[10..15], &[85., 105., 30., 30., 15.]);
+        assert_eq!(&m.packed[15..20], &[175., 195., 50., 50., 25.]);
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "explicit release QuickJS 1,024-rect draw-prep benchmark"]
+    fn bench_script_draw_1024() -> Result<()> {
+        let frames = 1200usize;
+        let p_loop = Program {
+            parameters: vec![],
+            portrait: false,
+            goal: "BenchLoop".into(),
+            controls: "A".into(),
+            systems: vec!["Bench".into()],
+            code: r##"
+                let t = 0;
+                function frame(dt, i, g) {
+                    t += dt;
+                    const dx = Math.sin(t) * 4;
+                    for (let k = 0; k < 1024; k++) {
+                        g.rect((k & 31) * 38 + dx, (k >> 5) * 20, 30, 14, "#4aa8ff", 3);
+                    }
+                }
+            "##
+            .into(),
+        };
+        let p_batch = Program {
+            parameters: vec![],
+            portrait: false,
+            goal: "BenchBatch".into(),
+            controls: "A".into(),
+            systems: vec!["Bench".into()],
+            code: r##"
+                let t = 0;
+                const buf = new Float32Array(1024 * 5);
+                for (let k = 0; k < 1024; k++) {
+                    const o = k * 5;
+                    buf[o] = (k & 31) * 38;
+                    buf[o + 1] = (k >> 5) * 20;
+                    buf[o + 2] = 30;
+                    buf[o + 3] = 14;
+                    buf[o + 4] = 3;
+                }
+                function frame(dt, i, g) {
+                    t += dt;
+                    const dx = Math.sin(t) * 4;
+                    for (let k = 0; k < 1024; k++) {
+                        buf[k * 5] = (k & 31) * 38 + dx;
+                    }
+                    g.rects(buf, "#4aa8ff");
+                }
+            "##
+            .into(),
+        };
+        let mut ml = Machine::new(&p_loop, &BTreeMap::new())?;
+        let mut mb = Machine::new(&p_batch, &BTreeMap::new())?;
+        for _ in 0..30 {
+            ml.step(1. / 60.)?;
+            mb.step(1. / 60.)?;
+        }
+        let t0 = Instant::now();
+        for _ in 0..frames {
+            ml.step(1. / 60.)?;
+        }
+        let loop_ms = t0.elapsed().as_secs_f64() * 1000.0;
+        let t1 = Instant::now();
+        for _ in 0..frames {
+            mb.step(1. / 60.)?;
+        }
+        let batch_ms = t1.elapsed().as_secs_f64() * 1000.0;
+        println!(
+            "BENCH_DRAW_JSON {}",
+            serde_json::json!({
+                "frames": frames,
+                "rects_per_frame": 1024,
+                "loop_total_ms": loop_ms,
+                "loop_ms_per_frame": loop_ms / frames as f64,
+                "batch_total_ms": batch_ms,
+                "batch_ms_per_frame": batch_ms / frames as f64,
+                "packed_len": mb.packed.len()
+            })
+        );
         Ok(())
     }
 

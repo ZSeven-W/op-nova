@@ -1,11 +1,345 @@
 //! Deterministic 3D rigid-body physics engine with sphere/box/capsule/plane/heightfield
-//! collision, CCD anti-tunneling, distance joints, raycast/sweepSphere, and a full
-//! 3D character controller (moveAndSlide with maxSlopeDeg + stair stepHeight).
+//! and BVH-accelerated trimesh collision, CCD anti-tunneling, distance joints, raycast/sweepSphere,
+//! and a full 3D character controller (moveAndSlide with maxSlopeDeg + stair stepHeight).
 use jian_ui::scene3d::{Quat, Vec3};
 use serde_json::{Value, json};
-use std::collections::{BTreeMap, HashMap};
+use std::{
+    collections::{BTreeMap, HashMap},
+    sync::Arc,
+};
 
 pub const MAX_BODIES_3D: usize = 2048;
+pub const MAX_TRIMESH_TRIS: usize = 65_536;
+
+#[derive(Clone, Copy, Debug)]
+struct Tri3d {
+    a: Vec3,
+    b: Vec3,
+    c: Vec3,
+    normal: Vec3,
+    min: Vec3,
+    max: Vec3,
+    centroid: Vec3,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct BvhNode3d {
+    min: Vec3,
+    max: Vec3,
+    /// When `count > 0`, leaf starting at `left` in `tris`. When `count == 0`, internal node with children `left` and `left + 1`.
+    left: u32,
+    count: u32,
+}
+
+#[derive(Clone, Debug)]
+pub struct TrimeshData {
+    tris: Vec<Tri3d>,
+    nodes: Vec<BvhNode3d>,
+    min: Vec3,
+    max: Vec3,
+    radius: f32,
+}
+
+impl TrimeshData {
+    pub fn build(verts: &[Vec3], indices: &[u32]) -> Option<Self> {
+        let tri_count = (indices.len() / 3).min(MAX_TRIMESH_TRIS);
+        let mut tris = Vec::with_capacity(tri_count);
+        for chunk in indices.chunks_exact(3).take(MAX_TRIMESH_TRIS) {
+            let (Some(&a), Some(&b), Some(&c)) =
+                (verts.get(chunk[0] as usize), verts.get(chunk[1] as usize), verts.get(chunk[2] as usize))
+            else {
+                continue;
+            };
+            let n = (b - a).cross(c - a);
+            let len_sq = n.length_squared();
+            if len_sq < 1e-10 {
+                continue;
+            }
+            let min = a.min(b).min(c);
+            let max = a.max(b).max(c);
+            tris.push(Tri3d {
+                a,
+                b,
+                c,
+                normal: n / len_sq.sqrt(),
+                min,
+                max,
+                centroid: (a + b + c) * (1.0 / 3.0),
+            });
+        }
+        if tris.is_empty() {
+            return None;
+        }
+        let len = tris.len();
+        let mut nodes = Vec::with_capacity(len * 2);
+        let root_idx = build_bvh_node(&mut tris, 0, len, &mut nodes);
+        let (min, max) = (nodes[root_idx].min, nodes[root_idx].max);
+        let radius = min.length().max(max.length());
+        Some(Self { tris, nodes, min, max, radius })
+    }
+
+    fn query_aabb(&self, qmin: Vec3, qmax: Vec3, out: &mut Vec<usize>) {
+        if self.nodes.is_empty() {
+            return;
+        }
+        let mut stack = [0usize; 64];
+        let mut sp = 1usize;
+        stack[0] = 0;
+        while sp > 0 {
+            sp -= 1;
+            let node = &self.nodes[stack[sp]];
+            if qmax.x < node.min.x
+                || qmin.x > node.max.x
+                || qmax.y < node.min.y
+                || qmin.y > node.max.y
+                || qmax.z < node.min.z
+                || qmin.z > node.max.z
+            {
+                continue;
+            }
+            if node.count > 0 {
+                let start = node.left as usize;
+                let end = start + node.count as usize;
+                for i in start..end {
+                    out.push(i);
+                }
+            } else if sp + 2 <= stack.len() {
+                stack[sp] = node.left as usize;
+                stack[sp + 1] = node.left as usize + 1;
+                sp += 2;
+            }
+        }
+    }
+
+    fn raycast_local(&self, orig: Vec3, dir: Vec3, max_t: f32, inflate: f32) -> Option<(f32, Vec3)> {
+        if self.nodes.is_empty() {
+            return None;
+        }
+        let inv = Vec3::new(
+            if dir.x.abs() > 1e-8 { 1. / dir.x } else { 1e30 },
+            if dir.y.abs() > 1e-8 { 1. / dir.y } else { 1e30 },
+            if dir.z.abs() > 1e-8 { 1. / dir.z } else { 1e30 },
+        );
+        let pad = Vec3::splat(inflate);
+        let mut best_t = max_t;
+        let mut best_n = Vec3::Y;
+        let mut hit = false;
+        let mut stack = [0usize; 64];
+        let mut sp = 1usize;
+        stack[0] = 0;
+        while sp > 0 {
+            sp -= 1;
+            let node = &self.nodes[stack[sp]];
+            let bmin = node.min - pad;
+            let bmax = node.max + pad;
+            let t1 = (bmin - orig) * inv;
+            let t2 = (bmax - orig) * inv;
+            let tmin = t1.min(t2).max_element().max(0.0);
+            let tmax = t1.max(t2).min_element().min(best_t);
+            if tmin > tmax {
+                continue;
+            }
+            if node.count > 0 {
+                let start = node.left as usize;
+                let end = start + node.count as usize;
+                for tri in &self.tris[start..end] {
+                    if inflate <= 1e-4 {
+                        if let Some((t, n)) = ray_triangle_mt(orig, dir, best_t, tri) {
+                            best_t = t;
+                            best_n = n;
+                            hit = true;
+                        }
+                    } else if let Some((t, n)) = sweep_sphere_triangle(orig, dir, best_t, inflate, tri) {
+                        best_t = t;
+                        best_n = n;
+                        hit = true;
+                    }
+                }
+            } else if sp + 2 <= stack.len() {
+                stack[sp] = node.left as usize;
+                stack[sp + 1] = node.left as usize + 1;
+                sp += 2;
+            }
+        }
+        hit.then_some((best_t, best_n))
+    }
+}
+
+fn build_bvh_node(tris: &mut [Tri3d], start: usize, end: usize, nodes: &mut Vec<BvhNode3d>) -> usize {
+    let idx = nodes.len();
+    nodes.push(BvhNode3d { min: Vec3::ZERO, max: Vec3::ZERO, left: 0, count: 0 });
+    fill_bvh_slot(tris, start, end, idx, nodes);
+    idx
+}
+
+fn fill_bvh_slot(tris: &mut [Tri3d], start: usize, end: usize, slot: usize, nodes: &mut Vec<BvhNode3d>) {
+    let mut min = Vec3::splat(f32::INFINITY);
+    let mut max = Vec3::splat(f32::NEG_INFINITY);
+    let mut cmin = Vec3::splat(f32::INFINITY);
+    let mut cmax = Vec3::splat(f32::NEG_INFINITY);
+    for t in &tris[start..end] {
+        min = min.min(t.min);
+        max = max.max(t.max);
+        cmin = cmin.min(t.centroid);
+        cmax = cmax.max(t.centroid);
+    }
+    let count = end - start;
+    if count <= 4 {
+        nodes[slot] = BvhNode3d { min, max, left: start as u32, count: count as u32 };
+        return;
+    }
+    let ext = cmax - cmin;
+    let axis = if ext.x >= ext.y && ext.x >= ext.z {
+        0
+    } else if ext.y >= ext.z {
+        1
+    } else {
+        2
+    };
+    let mid = start + count / 2;
+    tris[start..end]
+        .select_nth_unstable_by(mid - start, |a, b| a.centroid[axis].total_cmp(&b.centroid[axis]));
+    let first_child = nodes.len();
+    nodes.push(BvhNode3d { min, max, left: 0, count: 0 });
+    nodes.push(BvhNode3d { min, max, left: 0, count: 0 });
+    nodes[slot] = BvhNode3d { min, max, left: first_child as u32, count: 0 };
+    fill_bvh_slot(tris, start, mid, first_child, nodes);
+    fill_bvh_slot(tris, mid, end, first_child + 1, nodes);
+}
+
+/// Christer Ericson's exact closest point on triangle ABC to point P.
+fn closest_point_on_tri(p: Vec3, a: Vec3, b: Vec3, c: Vec3) -> Vec3 {
+    let ab = b - a;
+    let ac = c - a;
+    let ap = p - a;
+    let d1 = ab.dot(ap);
+    let d2 = ac.dot(ap);
+    if d1 <= 0. && d2 <= 0. {
+        return a;
+    }
+    let bp = p - b;
+    let d3 = ab.dot(bp);
+    let d4 = ac.dot(bp);
+    if d3 >= 0. && d4 <= d3 {
+        return b;
+    }
+    let vc = d1 * d4 - d3 * d2;
+    if vc <= 0. && d1 >= 0. && d3 <= 0. {
+        let v = d1 / (d1 - d3);
+        return a + ab * v;
+    }
+    let cp = p - c;
+    let d5 = ab.dot(cp);
+    let d6 = ac.dot(cp);
+    if d6 >= 0. && d5 <= d6 {
+        return c;
+    }
+    let vb = d5 * d2 - d1 * d6;
+    if vb <= 0. && d2 >= 0. && d6 <= 0. {
+        let w = d2 / (d2 - d6);
+        return a + ac * w;
+    }
+    let va = d3 * d6 - d5 * d4;
+    if va <= 0. && (d4 - d3) >= 0. && (d5 - d6) >= 0. {
+        let w = (d4 - d3) / ((d4 - d3) + (d5 - d6));
+        return b + (c - b) * w;
+    }
+    let denom = 1.0 / (va + vb + vc);
+    let v = vb * denom;
+    let w = vc * denom;
+    a + ab * v + ac * w
+}
+
+fn ray_triangle_mt(orig: Vec3, dir: Vec3, max_t: f32, tri: &Tri3d) -> Option<(f32, Vec3)> {
+    let e1 = tri.b - tri.a;
+    let e2 = tri.c - tri.a;
+    let pvec = dir.cross(e2);
+    let det = e1.dot(pvec);
+    if det.abs() < 1e-7 {
+        return None;
+    }
+    let inv_det = 1.0 / det;
+    let tvec = orig - tri.a;
+    let u = tvec.dot(pvec) * inv_det;
+    if !(0.0..=1.0).contains(&u) {
+        return None;
+    }
+    let qvec = tvec.cross(e1);
+    let v = dir.dot(qvec) * inv_det;
+    if v < 0.0 || u + v > 1.0 {
+        return None;
+    }
+    let t = e2.dot(qvec) * inv_det;
+    if t >= 0.0 && t <= max_t { Some((t, if det > 0.0 { tri.normal } else { -tri.normal })) } else { None }
+}
+
+fn sweep_sphere_triangle(orig: Vec3, dir: Vec3, max_t: f32, r: f32, tri: &Tri3d) -> Option<(f32, Vec3)> {
+    let n = if dir.dot(tri.normal) <= 0. { tri.normal } else { -tri.normal };
+    let denom = dir.dot(n);
+    let dist0 = (orig - tri.a).dot(n);
+    if dist0.abs() <= r {
+        let cp = closest_point_on_tri(orig, tri.a, tri.b, tri.c);
+        let d = orig - cp;
+        if d.length_squared() <= r * r {
+            let nl = d.length();
+            return Some((0., if nl > 1e-6 { d / nl } else { n }));
+        }
+    }
+    if denom.abs() > 1e-7 {
+        let t = (r - dist0) / denom;
+        if t >= 0. && t <= max_t {
+            let p = orig + dir * t;
+            let cp = closest_point_on_tri(p, tri.a, tri.b, tri.c);
+            let d = p - cp;
+            if d.length_squared() <= (r + 1e-3).powi(2) {
+                let nl = d.length();
+                return Some((t, if nl > 1e-6 { d / nl } else { n }));
+            }
+        }
+    }
+    None
+}
+
+fn collide_sphere_trimesh(
+    center: Vec3,
+    r: f32,
+    bpos: Vec3,
+    brot: Quat,
+    mesh: &TrimeshData,
+) -> Option<(Vec3, f32)> {
+    let inv_rot = brot.inverse();
+    let lc = inv_rot * (center - bpos);
+    let pad = Vec3::splat(r);
+    if lc.x + r < mesh.min.x
+        || lc.x - r > mesh.max.x
+        || lc.y + r < mesh.min.y
+        || lc.y - r > mesh.max.y
+        || lc.z + r < mesh.min.z
+        || lc.z - r > mesh.max.z
+    {
+        return None;
+    }
+    let mut cands = Vec::with_capacity(16);
+    mesh.query_aabb(lc - pad, lc + pad, &mut cands);
+    let mut best: Option<(Vec3, f32)> = None;
+    for ti in cands {
+        let tri = &mesh.tris[ti];
+        let cp = closest_point_on_tri(lc, tri.a, tri.b, tri.c);
+        let delta = lc - cp;
+        let dsq = delta.length_squared();
+        if dsq >= r * r {
+            continue;
+        }
+        let d = dsq.sqrt();
+        let depth = r - d;
+        // Normal from sphere A toward trimesh B is `-delta / d` (or `-tri.normal` when centered on face).
+        let ln = if d > 1e-6 { -delta / d } else { -tri.normal };
+        if best.is_none_or(|prev| depth > prev.1) {
+            best = Some(((brot * ln).normalize_or_zero(), depth));
+        }
+    }
+    best
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BodyKind3d {
@@ -38,6 +372,7 @@ pub enum Shape3d {
     Capsule { r: f32, hh: f32 },
     Plane { normal: Vec3, d: f32 },
     Heightfield { cols: usize, rows: usize, cell: f32, heights: Vec<f32> },
+    Trimesh(Arc<TrimeshData>),
 }
 
 impl Shape3d {
@@ -46,6 +381,7 @@ impl Shape3d {
             Self::Sphere { r } => *r,
             Self::Box { hx, hy, hz } => Vec3::new(*hx, *hy, *hz).length(),
             Self::Capsule { r, hh } => r + hh,
+            Self::Trimesh(m) => m.radius,
             Self::Plane { .. } | Self::Heightfield { .. } => 1e6,
         }
     }
@@ -54,7 +390,7 @@ impl Shape3d {
             Self::Sphere { r } => *r,
             Self::Box { hx, hy, hz } => hx.min(*hy).min(*hz),
             Self::Capsule { r, .. } => *r,
-            Self::Plane { .. } | Self::Heightfield { .. } => 0.1,
+            Self::Plane { .. } | Self::Heightfield { .. } | Self::Trimesh(_) => 0.1,
         }
     }
     fn half_height(&self) -> f32 {
@@ -372,6 +708,48 @@ fn collide_3d(a: &Body3d, b: &Body3d) -> Option<(Vec3, f32)> {
             let (n, d) = collide_3d(b, a)?;
             Some((-n, d))
         }
+        (Shape3d::Sphere { r }, Shape3d::Trimesh(mesh)) => {
+            collide_sphere_trimesh(a.pos, *r, b.pos, b.rot, mesh)
+        }
+        (Shape3d::Capsule { r, hh }, Shape3d::Trimesh(mesh)) => {
+            let up = a.rot * Vec3::Y;
+            let mut best: Option<(Vec3, f32)> = None;
+            for s in [-1.0_f32, -0.5, 0.0, 0.5, 1.0] {
+                if let Some(hit) = collide_sphere_trimesh(a.pos + up * (s * *hh), *r, b.pos, b.rot, mesh)
+                    && best.is_none_or(|prev| hit.1 > prev.1)
+                {
+                    best = Some(hit);
+                }
+            }
+            best
+        }
+        (Shape3d::Box { hx, hy, hz }, Shape3d::Trimesh(mesh)) => {
+            let r = hx.min(*hy).min(*hz);
+            let axes = box_axes(a.rot);
+            let mut best =
+                collide_sphere_trimesh(a.pos, Vec3::new(*hx, *hy, *hz).length() * 0.62, b.pos, b.rot, mesh);
+            for sx in [-1.0_f32, 1.0] {
+                for sy in [-1.0_f32, 1.0] {
+                    for sz in [-1.0_f32, 1.0] {
+                        let corner = a.pos
+                            + axes[0] * (sx * (*hx - r * 0.5).max(0.))
+                            + axes[1] * (sy * (*hy - r * 0.5).max(0.))
+                            + axes[2] * (sz * (*hz - r * 0.5).max(0.));
+                        if let Some(hit) = collide_sphere_trimesh(corner, r * 0.55, b.pos, b.rot, mesh)
+                            && best.is_none_or(|prev| hit.1 > prev.1)
+                        {
+                            best = Some(hit);
+                        }
+                    }
+                }
+            }
+            best
+        }
+        (Shape3d::Trimesh(_), Shape3d::Trimesh(_)) => None,
+        (Shape3d::Trimesh(_), _) => {
+            let (n, d) = collide_3d(b, a)?;
+            Some((-n, d))
+        }
     }
 }
 
@@ -461,6 +839,13 @@ fn ray_vs_body_3d(origin: Vec3, dir: Vec3, max_t: f32, inflate: f32, b: &Body3d)
             }
             None
         }
+        Shape3d::Trimesh(mesh) => {
+            let inv_rot = b.rot.inverse();
+            let lo = inv_rot * (origin - b.pos);
+            let ld = inv_rot * dir;
+            let (t, ln) = mesh.raycast_local(lo, ld, max_t, inflate)?;
+            Some((t, (b.rot * ln).normalize_or_zero()))
+        }
     }
 }
 
@@ -512,6 +897,38 @@ impl World3d {
                     .unwrap_or_default();
                 heights.resize(cols * rows, 0.);
                 Shape3d::Heightfield { cols, rows, cell, heights }
+            }
+            "trimesh" => {
+                let verts: Vec<Vec3> = cfg
+                    .get("verts")
+                    .and_then(Value::as_array)
+                    .map(|a| {
+                        a.iter()
+                            .filter_map(|v| {
+                                let arr = v.as_array()?;
+                                if arr.len() >= 3 {
+                                    Some(Vec3::new(
+                                        arr[0].as_f64()? as f32,
+                                        arr[1].as_f64()? as f32,
+                                        arr[2].as_f64()? as f32,
+                                    ))
+                                } else {
+                                    None
+                                }
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let indices: Vec<u32> = cfg
+                    .get("indices")
+                    .and_then(Value::as_array)
+                    .map(|a| a.iter().filter_map(|v| v.as_u64().map(|n| n as u32)).collect())
+                    .unwrap_or_else(|| (0..verts.len() as u32).collect());
+                if let Some(mesh) = TrimeshData::build(&verts, &indices) {
+                    Shape3d::Trimesh(Arc::new(mesh))
+                } else {
+                    Shape3d::Box { hx: 0.5, hy: 0.5, hz: 0.5 }
+                }
             }
             _ => Shape3d::Box {
                 hx: (num(cfg, "w", num(cfg, "sx", 1.)) * 0.5).max(0.05),
@@ -650,44 +1067,73 @@ impl World3d {
                 }
             }
 
-            // Detect contacts (spatial hash for dynamic/small bodies + global list for planes/large).
-            let cell = 4.0_f32;
-            let mut grid: HashMap<(i32, i32, i32), Vec<usize>> = HashMap::new();
-            let mut large = Vec::new();
+            // Zero-alloc reusable flat spatial hash broadphase (open-addressed buckets + sorted unique pairs).
+            const BUCKETS: usize = 4096;
+            const BUCKET_MASK: usize = BUCKETS - 1;
+            let cell = 2.5_f32;
+            let inv_cell = 1.0 / cell;
+            let mut heads = [u32::MAX; BUCKETS];
+            let mut nodes_next = Vec::with_capacity(self.bodies.len() * 2);
+            let mut nodes_body = Vec::with_capacity(self.bodies.len() * 2);
+            let mut large = Vec::with_capacity(16);
+            let mut touched = Vec::with_capacity(self.bodies.len() * 2);
+
+            let hash_cell = |gx: i32, gy: i32, gz: i32| -> usize {
+                ((gx.wrapping_mul(73856093) ^ gy.wrapping_mul(19349663) ^ gz.wrapping_mul(83492791))
+                    as usize)
+                    & BUCKET_MASK
+            };
+
             for (i, b) in self.bodies.iter().enumerate() {
                 let r = b.shape.bounding_radius();
-                if r > 24. {
+                if r > 18. {
                     large.push(i);
                     continue;
                 }
-                let x0 = ((b.pos.x - r) / cell).floor() as i32;
-                let y0 = ((b.pos.y - r) / cell).floor() as i32;
-                let z0 = ((b.pos.z - r) / cell).floor() as i32;
-                let x1 = ((b.pos.x + r) / cell).floor() as i32;
-                let y1 = ((b.pos.y + r) / cell).floor() as i32;
-                let z1 = ((b.pos.z + r) / cell).floor() as i32;
-                if (x1 - x0 + 1) * (y1 - y0 + 1) * (z1 - z0 + 1) > 64 {
+                let x0 = ((b.pos.x - r) * inv_cell).floor() as i32;
+                let y0 = ((b.pos.y - r) * inv_cell).floor() as i32;
+                let z0 = ((b.pos.z - r) * inv_cell).floor() as i32;
+                let x1 = ((b.pos.x + r) * inv_cell).floor() as i32;
+                let y1 = ((b.pos.y + r) * inv_cell).floor() as i32;
+                let z1 = ((b.pos.z + r) * inv_cell).floor() as i32;
+                if (x1 - x0 + 1) * (y1 - y0 + 1) * (z1 - z0 + 1) > 27 {
                     large.push(i);
                 } else {
                     for gx in x0..=x1 {
                         for gy in y0..=y1 {
                             for gz in z0..=z1 {
-                                grid.entry((gx, gy, gz)).or_default().push(i);
+                                let h = hash_cell(gx, gy, gz);
+                                if heads[h] == u32::MAX {
+                                    touched.push(h);
+                                }
+                                let nid = nodes_body.len() as u32;
+                                nodes_body.push(i as u32);
+                                nodes_next.push(heads[h]);
+                                heads[h] = nid;
                             }
                         }
                     }
                 }
             }
 
-            let mut pairs = Vec::new();
-            let mut seen = HashMap::<(usize, usize), ()>::new();
-            for bucket in grid.values() {
-                for a_pos in 0..bucket.len() {
-                    let i = bucket[a_pos];
-                    for &j in &bucket[a_pos + 1..] {
-                        let key = (i.min(j), i.max(j));
-                        if seen.insert(key, ()).is_none() {
-                            pairs.push(key);
+            let mut pairs = Vec::with_capacity(self.bodies.len() * 4);
+            let mut bucket_items = Vec::with_capacity(32);
+            for &h in &touched {
+                bucket_items.clear();
+                let mut cur = heads[h];
+                while cur != u32::MAX {
+                    bucket_items.push(nodes_body[cur as usize] as usize);
+                    cur = nodes_next[cur as usize];
+                }
+                for a_pos in 0..bucket_items.len() {
+                    let i = bucket_items[a_pos];
+                    let ri = self.bodies[i].shape.bounding_radius();
+                    let pi = self.bodies[i].pos;
+                    for &j in &bucket_items[a_pos + 1..] {
+                        let sum = ri + self.bodies[j].shape.bounding_radius();
+                        if (self.bodies[j].pos - pi).length_squared() <= sum * sum {
+                            let (lo, hi) = if i < j { (i, j) } else { (j, i) };
+                            pairs.push(((lo as u64) << 32) | hi as u64);
                         }
                     }
                 }
@@ -697,15 +1143,17 @@ impl World3d {
                     if li == j {
                         continue;
                     }
-                    let key = (li.min(j), li.max(j));
-                    if seen.insert(key, ()).is_none() {
-                        pairs.push(key);
-                    }
+                    let (lo, hi) = if li < j { (li, j) } else { (j, li) };
+                    pairs.push(((lo as u64) << 32) | hi as u64);
                 }
             }
+            pairs.sort_unstable();
+            pairs.dedup();
 
             let mut active = Vec::<(usize, usize, Vec3, f32)>::new();
-            for (i, j) in pairs {
+            for packed in pairs {
+                let i = (packed >> 32) as usize;
+                let j = (packed & 0xFFFF_FFFF) as usize;
                 let (ba, bb) = (&self.bodies[i], &self.bodies[j]);
                 if ba.inv_mass == 0. && bb.inv_mass == 0. {
                     continue;
@@ -1154,5 +1602,144 @@ mod tests {
         }
         let s = &w.bodies[*w.index.get("shot").unwrap()];
         assert!(s.pos.x < 10.0, "3D CCD bullet tunneled! x={}", s.pos.x);
+    }
+
+    #[test]
+    fn trimesh_bvh_supports_character_walk_dynamic_bounce_and_raycast() {
+        let mut w = World3d::default();
+        w.reset(&json!({"gy": -18}));
+        // Build a 10x10 subdivided sloped ramp (200 triangles) rising from y=0 at z=0 to y=3 at z=10.
+        let n = 10usize;
+        let mut verts = Vec::new();
+        for iz in 0..=n {
+            for ix in 0..=n {
+                let x = ix as f32 - 5.0;
+                let z = iz as f32;
+                let y = z * 0.30; // ~16.7 deg slope (< 45 deg maxSlopeDeg)
+                verts.push(json!([x, y, z]));
+            }
+        }
+        let mut indices = Vec::new();
+        for iz in 0..n {
+            for ix in 0..n {
+                let a = (iz * (n + 1) + ix) as u32;
+                let b = a + 1;
+                let c = a + (n + 1) as u32;
+                let d = c + 1;
+                indices.extend([a, c, b, b, c, d]);
+            }
+        }
+        w.add_body(&json!({
+            "id": "ramp", "kind": "static", "shape": "trimesh",
+            "verts": verts, "indices": indices
+        }));
+        // Dynamic sphere drops onto ramp at z=5 (height=1.5)
+        w.add_body(&json!({"id": "ball", "kind": "dynamic", "shape": "sphere", "x": 0, "y": 5.0, "z": 5.0, "r": 0.4, "restitution": 0.2}));
+        // Kinematic capsule walks up the trimesh ramp
+        w.add_body(&json!({"id": "hero", "kind": "kinematic", "shape": "capsule", "x": 2.0, "y": 1.2, "z": 1.0, "r": 0.35, "h": 1.8, "maxSlopeDeg": 45}));
+
+        for _ in 0..90 {
+            w.step(1. / 60.);
+            w.move_and_slide("hero", Vec3::new(0., -6.0, 3.0), 1. / 60.);
+        }
+        let ball = &w.bodies[*w.index.get("ball").unwrap()];
+        assert!(ball.pos.y > 0.5 && ball.pos.y < 3.5, "sphere fell through trimesh: y={}", ball.pos.y);
+
+        let hero = &w.bodies[*w.index.get("hero").unwrap()];
+        assert!(hero.pos.z > 4.5, "character did not walk up trimesh ramp: z={}", hero.pos.z);
+        assert!(hero.pos.y > 1.8, "character did not climb trimesh elevation: y={}", hero.pos.y);
+        assert!(hero.on_floor, "character should stay grounded on trimesh slope");
+
+        // BVH raycast straight down at (0, 10, 6) should hit ramp at y = 1.8 (t = 8.2)
+        let hit = w.raycast(Vec3::new(0., 10., 6.), Vec3::new(0., -1., 0.), 20., 0., 0xFFFF_FFFF);
+        let hit = hit.expect("trimesh BVH raycast missed");
+        assert_eq!(hit["id"], "ramp");
+        assert!((hit["y"].as_f64().unwrap() - 1.8).abs() < 0.05, "unexpected raycast y={}", hit["y"]);
+    }
+
+    #[test]
+    #[ignore = "explicit release 3D physics + BVH trimesh raycast benchmark"]
+    fn bench_physics3d_and_trimesh() {
+        use std::time::Instant;
+        let ticks = 180usize;
+
+        // Workload A: 500 dynamic 3D spheres dropping into a walled 3D box arena (180 ticks @ 60 Hz).
+        let mut w = World3d::default();
+        w.reset(&json!({"gx": 0, "gy": -18, "gz": 0, "iterations": 4, "substeps": 2}));
+        w.add_body(&json!({"id": "floor", "kind": "static", "shape": "plane", "ny": 1, "d": 0}));
+        w.add_body(&json!({"id": "w_l", "kind": "static", "shape": "box", "x": -12, "y": 8, "z": 0, "w": 1, "h": 16, "d": 24}));
+        w.add_body(&json!({"id": "w_r", "kind": "static", "shape": "box", "x": 12, "y": 8, "z": 0, "w": 1, "h": 16, "d": 24}));
+        w.add_body(&json!({"id": "w_f", "kind": "static", "shape": "box", "x": 0, "y": 8, "z": -12, "w": 24, "h": 16, "d": 1}));
+        w.add_body(&json!({"id": "w_b", "kind": "static", "shape": "box", "x": 0, "y": 8, "z": 12, "w": 24, "h": 16, "d": 1}));
+        for i in 0..500 {
+            let ix = i % 10;
+            let iz = (i / 10) % 10;
+            let iy = i / 100;
+            w.add_body(&json!({
+                "id": format!("s{i}"), "kind": "dynamic", "shape": "sphere",
+                "x": -9.0 + ix as f32 * 2.0, "y": 2.0 + iy as f32 * 2.2, "z": -9.0 + iz as f32 * 2.0,
+                "r": 0.45, "vx": ((i % 5) as f32 - 2.0) * 1.8, "vz": ((i % 7) as f32 - 3.0) * 1.2,
+                "restitution": 0.35, "friction": 0.4
+            }));
+        }
+        let t0 = Instant::now();
+        for _ in 0..ticks {
+            w.step(1. / 60.);
+        }
+        let phys3d_ms = t0.elapsed().as_secs_f64() * 1000.0;
+
+        // Workload B: 10,000-triangle terrain trimesh BVH build + 5,000 raycasts.
+        let n = 71usize; // 71*71*2 = 10,082 triangles
+        let mut verts = Vec::with_capacity((n + 1) * (n + 1));
+        for iz in 0..=n {
+            for ix in 0..=n {
+                let x = ix as f32 - n as f32 * 0.5;
+                let z = iz as f32 - n as f32 * 0.5;
+                let y = (x * 0.15).sin() * (z * 0.15).cos() * 2.0;
+                verts.push(Vec3::new(x, y, z));
+            }
+        }
+        let mut indices = Vec::with_capacity(n * n * 6);
+        for iz in 0..n {
+            for ix in 0..n {
+                let a = (iz * (n + 1) + ix) as u32;
+                let b = a + 1;
+                let c = a + (n + 1) as u32;
+                let d = c + 1;
+                indices.extend([a, c, b, b, c, d]);
+            }
+        }
+        let t_bvh0 = Instant::now();
+        let mesh = TrimeshData::build(&verts, &indices).unwrap();
+        let bvh_build_ms = t_bvh0.elapsed().as_secs_f64() * 1000.0;
+        let mut hit_sum = 0.0_f64;
+        let mut hits = 0usize;
+        let t_ray0 = Instant::now();
+        for r in 0..5000usize {
+            let rx = ((r % 100) as f32 - 50.0) * 0.65;
+            let rz = ((r / 100) as f32 - 25.0) * 1.25;
+            if let Some((t, _)) = mesh.raycast_local(Vec3::new(rx, 15.0, rz), Vec3::NEG_Y, 40.0, 0.0) {
+                hit_sum += t as f64;
+                hits += 1;
+            }
+        }
+        let ray_5k_ms = t_ray0.elapsed().as_secs_f64() * 1000.0;
+
+        println!(
+            "BENCH3D_JSON {}",
+            json!({
+                "ticks": ticks,
+                "phys3d_500_total_ms": phys3d_ms,
+                "phys3d_500_ms_per_tick": phys3d_ms / ticks as f64,
+                "phys3d_500_tps": ticks as f64 / (phys3d_ms / 1000.0),
+                "phys3d_checksum": w.bodies.last().map(|b| b.pos.y).unwrap_or(0.),
+                "trimesh_tris": indices.len() / 3,
+                "bvh_build_ms": bvh_build_ms,
+                "ray_5000_total_ms": ray_5k_ms,
+                "ray_5000_us_per_ray": ray_5k_ms * 1000.0 / 5000.0,
+                "ray_hits": hits,
+                "ray_checksum": hit_sum
+            })
+        );
     }
 }

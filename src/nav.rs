@@ -933,4 +933,69 @@ mod tests {
         assert!(end_avg_x > start_avg_x + 40.0, "crowd did not advance: {start_avg_x} -> {end_avg_x}");
         assert!(crowd.agents.iter().all(|a| a.x.is_finite() && a.y.is_finite()));
     }
+
+    #[test]
+    #[ignore = "explicit release physics + crowd benchmark"]
+    fn bench_physics_and_crowd() {
+        use std::time::Instant;
+        let ticks = 180usize;
+
+        // Workload A: 500 dynamic 2D rigid bodies inside a walled 1280x720 arena.
+        let mut w = crate::physics2d::World2d::default();
+        w.reset(&json!({"gx": 0, "gy": 500, "iterations": 6, "substeps": 2}));
+        w.add_body(&json!({"id": "floor", "kind": "static", "shape": "box", "x": 640, "y": 700, "w": 1280, "h": 40}));
+        w.add_body(
+            &json!({"id": "left", "kind": "static", "shape": "box", "x": 20, "y": 360, "w": 40, "h": 720}),
+        );
+        w.add_body(&json!({"id": "right", "kind": "static", "shape": "box", "x": 1260, "y": 360, "w": 40, "h": 720}));
+        for i in 0..500 {
+            let col = i % 25;
+            let row = i / 25;
+            w.add_body(&json!({
+                "id": format!("b{i}"), "kind": "dynamic", "shape": "circle",
+                "x": 90.0 + col as f32 * 44.0, "y": 60.0 + row as f32 * 26.0,
+                "r": 10.0, "vx": ((i % 7) as f32 - 3.0) * 35.0, "vy": 0.0,
+                "restitution": 0.4, "friction": 0.3
+            }));
+        }
+        let t0 = Instant::now();
+        for _ in 0..ticks {
+            w.step(1. / 60.);
+        }
+        let phys_ms = t0.elapsed().as_secs_f64() * 1000.0;
+
+        // Workload B: 1,000 agents navigating a walled 32x32 arena via Flow Field + ORCA crowd.
+        let mut g = NavGrid2d::new(32, 32, 24., 0., 0.);
+        for r in 4..28 {
+            if r != 15 && r != 16 {
+                g.set_blocked(16, r, true);
+            }
+        }
+        let t1 = Instant::now();
+        let ff = g.build_flow_field(700., 384.);
+        let mut crowd = Crowd::new(28.);
+        for i in 0..1000 {
+            let x = 36. + (i % 25) as f32 * 12.0;
+            let y = 36. + (i / 25) as f32 * 16.0;
+            crowd.add_agent(format!("a{i}"), x, y, 5.0, 140.0);
+        }
+        for _ in 0..ticks {
+            crowd.step(1. / 60., Some(&ff), Some(&g));
+        }
+        let nav_ms = t1.elapsed().as_secs_f64() * 1000.0;
+
+        println!(
+            "BENCH_JSON {}",
+            json!({
+                "ticks": ticks,
+                "phys_500_total_ms": phys_ms,
+                "phys_500_ms_per_tick": phys_ms / ticks as f64,
+                "phys_500_tps": ticks as f64 / (phys_ms / 1000.0),
+                "nav_1000_total_ms": nav_ms,
+                "nav_1000_ms_per_tick": nav_ms / ticks as f64,
+                "nav_1000_tps": ticks as f64 / (nav_ms / 1000.0),
+                "checksum": w.bodies.last().map(|b| b.y).unwrap_or(0.) + crowd.agents.last().map(|a| a.x).unwrap_or(0.)
+            })
+        );
+    }
 }

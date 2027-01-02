@@ -18,10 +18,14 @@ mod dispatch_panel;
 mod export_i18n;
 mod feedback;
 mod feedback_report;
+mod gamepad;
+mod godot_import;
 mod imported;
+mod level_edit;
 mod library;
 mod mini;
 mod motion;
+mod multiplayer;
 mod native_export;
 mod nav;
 mod package;
@@ -49,6 +53,7 @@ mod sculpt;
 mod setup;
 #[cfg(test)]
 mod setup_tests;
+mod shader_dsl;
 mod space;
 mod star_pack;
 mod starter;
@@ -65,6 +70,7 @@ mod trial_tests;
 mod tuning;
 mod ui;
 mod update;
+mod xr;
 use anyhow::Result;
 use library::{Library, default_dir};
 fn main() -> Result<()> {
@@ -102,7 +108,7 @@ fn main() -> Result<()> {
     i18n::init_commands();
     if matches!(command, "-h" | "--help" | "help") {
         println!(
-            "OP Nova {}\nUsage: op-nova [--project DIR] [gui [--setup-ai] | play [--draft] | playtest [--draft] [--bind IP] [--save-feedback] | init | mcp | survival [--auto] | survival-export | demo [2D|3D] | capture FILE [small] [8] [--draft] | COMMAND '[JSON object]']\n{}",
+            "OP Nova {}\nUsage: op-nova [--project DIR] [gui [--setup-ai] | play [--draft] | playtest [--draft] [--bind IP] [--save-feedback] | import-godot DIR [--scene RES] | init | mcp | survival [--auto] | survival-export | demo [2D|3D] | capture FILE [small] [8] [--draft] | COMMAND '[JSON object]']\n{}",
             env!("CARGO_PKG_VERSION"),
             serde_json::to_string_pretty(&api::schema())?
         );
@@ -129,6 +135,21 @@ fn main() -> Result<()> {
             Ok(())
         }
         "mcp" => api::serve(&lib),
+        "import-godot" => {
+            let src = args.get(1).ok_or_else(|| anyhow::anyhow!("Missing Godot project directory"))?;
+            let scene = args.windows(2).find(|w| w[0] == "--scene").map(|w| w[1].as_str());
+            let report = godot_import::import_godot_project(&lib, std::path::Path::new(src), scene)?;
+            println!("{}", serde_json::to_string_pretty(&report)?);
+            Ok(())
+        }
+        "level" => {
+            let payload: serde_json::Value = match args.get(1) {
+                Some(raw) => serde_json::from_str(raw)?,
+                None => serde_json::json!({"action": "doc"}),
+            };
+            println!("{}", serde_json::to_string_pretty(&level_edit::api(&lib, &payload)?)?);
+            Ok(())
+        }
         "playtest" => phone::cli(&lib, &args[1..]),
         "play" => desktop::play(
             lib,

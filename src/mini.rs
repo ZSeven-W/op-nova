@@ -315,6 +315,10 @@ fn build_game(
         }
     };
     data["portrait"] = json!(portrait);
+    let level_doc = crate::level_edit::LevelStore::load(&lib.0).level;
+    if !level_doc.entities.is_empty() {
+        data["level"] = serde_json::to_value(&level_doc)?;
+    }
     let mib = 1024 * 1024;
     let limit = match target {
         "wxgame" => 4 * mib,
@@ -360,12 +364,14 @@ fn build_game(
     let payload =
         serde_json::to_string(&data)?.replace('\u{2028}', "\\u2028").replace('\u{2029}', "\\u2029");
     let js = format!(
-        "(function(host, runtime, data, create){{\n'use strict';\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n}})({env},{payload},function(__nova_web_host){{return ({program});}});",
+        "(function(host, runtime, data, create){{\n'use strict';\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n}})({env},{payload},function(__nova_web_host){{return ({program});}});",
         crate::export_i18n::template(include_str!("../native/mini/scene.js")),
         crate::export_i18n::template(include_str!("../native/mini/levels.js")),
         include_str!("../native/mini/audio.js"),
         include_str!("../native/mini/physics.js"),
         include_str!("../native/mini/nav.js"),
+        include_str!("../native/mini/shader.js"),
+        include_str!("../native/mini/net.js"),
         if matches!(game, Game::Script { .. }) { include_str!("../native/mini/touch.js") } else { "" },
         crate::export_i18n::template(include_str!("../native/mini/player.js"))
     );

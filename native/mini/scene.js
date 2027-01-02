@@ -588,6 +588,7 @@ function scene3D(canvas, decode, textures = []) {
       }
     }
   }
+  let matOverride = null;
   function draw(shape, part, tone, extra = null) {
     bindShape(shape, extra && extra.uv != null ? extra.uv : null);
     if (depthPass) {
@@ -595,7 +596,7 @@ function scene3D(canvas, decode, textures = []) {
     } else {
       gl.uniformMatrix4fv(loc.part, false, part);
       gl.uniform3fv(loc.base, rgb(tone));
-      const pbr = extra && extra.pbr ? extra.pbr : [0, 1, 0, 1];
+      const pbr = matOverride || (extra && extra.pbr ? extra.pbr : [0, 1, 0, 1]);
       if (loc.pbr) gl.uniform4f(loc.pbr, pbr[0], pbr[1], pbr[2], pbr[3]);
       const tex = extra && extra.tex != null ? textureObj(extra.tex) : null;
       if (tex && loc.albedoTex) {
@@ -658,9 +659,15 @@ function scene3D(canvas, decode, textures = []) {
     const wave = depthPass ? shLoc.swim : loc.swim;
     gl.uniform2f(wave, 0, 0);
     setRoot(identity);
+    matOverride = null;
     for (const c of commands) {
       const k = c[0];
-      if (k === "box") draw(cube, matrix(...c.slice(1, 7), ...c.slice(8)), c[7]);
+      if (k === "material") {
+        const m = c[1];
+        matOverride = m && typeof m === "object"
+          ? [Number(m.metallic ?? 0), Number(m.roughness ?? 0.55), Number(m.emission ?? 0), Number(m.opacity ?? 1)]
+          : null;
+      } else if (k === "box") draw(cube, matrix(...c.slice(1, 7), ...c.slice(8)), c[7]);
       else if (k === "loft") draw(loft(c[4]), matrix(c[1], c[2], c[3], 1, 1, 1, c[6], c[7], c[8]), c[5]);
       else if (k === "ellipsoid") draw(ball, matrix(...c.slice(1, 7), ...c.slice(8)), c[7]);
       else if (k === "sphere" && c[4] > 0) draw(ball, matrix(c[1], c[2], c[3], c[4], c[4], c[4]), c[5]);
@@ -748,16 +755,13 @@ function scene3D(canvas, decode, textures = []) {
 
     active = null;
     activeUv = null;
-    gl.viewport(0, 0, canvas.width, canvas.height);
     gl.clearColor(0, 0, 0, 0);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     gl.useProgram(program);
-    gl.uniform3f(loc.eye, x, y, z);
     gl.uniform3fv(loc.forward, forward);
     gl.uniform3fv(loc.side, side);
     gl.uniform3fv(loc.up, cross(side, forward));
     gl.uniform1i(loc.ortho, ortho ? 1 : 0);
-    gl.uniform2f(loc.lens, (lens * canvas.height) / canvas.width, lens);
     gl.uniform3fv(loc.sun, sunDir);
     gl.uniform1f(loc.ambient, light[4]);
     gl.uniform3fv(loc.haze, rgb(light[5]));
@@ -772,6 +776,21 @@ function scene3D(canvas, decode, textures = []) {
       gl.bindTexture(gl.TEXTURE_2D, shadowTex);
       gl.uniform1i(loc.shadowMap, 0);
     }
-    emitGeometry(commands, dt, !useShadow);
+    const xrCmd = commands.findLast ? commands.findLast((c) => c[0] === "xr") : commands.filter((c) => c[0] === "xr").pop();
+    const ipd = xrCmd ? Math.max(0, Math.min(0.3, Number(xrCmd[1]) || 0)) : 0;
+    if (ipd > 0.001) {
+      const hw = Math.max(1, (canvas.width / 2) | 0);
+      gl.uniform2f(loc.lens, (lens * canvas.height) / hw, lens);
+      for (const [vx, off, adv] of [[0, -ipd * 0.5, !useShadow], [hw, ipd * 0.5, false]]) {
+        gl.viewport(vx, 0, hw, canvas.height);
+        gl.uniform3f(loc.eye, x + side[0] * off, y + side[1] * off, z + side[2] * off);
+        emitGeometry(commands, dt, adv);
+      }
+    } else {
+      gl.viewport(0, 0, canvas.width, canvas.height);
+      gl.uniform3f(loc.eye, x, y, z);
+      gl.uniform2f(loc.lens, (lens * canvas.height) / canvas.width, lens);
+      emitGeometry(commands, dt, !useShadow);
+    }
   };
 }

@@ -29,6 +29,8 @@ struct Canvas {
     data: Rc<Vec<Value>>,
     packed: Rc<Vec<f32>>,
     art: BTreeMap<String, Media>,
+    shaders: Rc<std::cell::RefCell<crate::shader_dsl::ShaderLibrary>>,
+    profiler: Rc<std::cell::RefCell<crate::gamepad::FrameProfiler>>,
 }
 impl IntoElement for Canvas {
     type Element = Self;
@@ -64,7 +66,19 @@ impl Element for Canvas {
         p: &mut dyn Painter,
     ) {
         let z = r.size.x / self.logical_width;
-        let pt = |x: &Value, y: &Value| r.origin + P::new(number(x), number(y)) * z;
+        let shake = self.data.iter().rev().find(|v| v[0] == "postfx" && v[1] == "shake");
+        let shake_off = shake.map_or(P::ZERO, |s| {
+            P::new(s[2].get("x").map(number).unwrap_or(0.) * z, s[2].get("y").map(number).unwrap_or(0.) * z)
+        });
+        let origin = r.origin + shake_off;
+        let pt = |x: &Value, y: &Value| origin + P::new(number(x), number(y)) * z;
+        let stereo_ipd = self
+            .data
+            .iter()
+            .rev()
+            .find(|v| v[0] == "xr")
+            .map(|v| number(&v[1]).clamp(0., 0.3))
+            .unwrap_or(0.);
         let mut models = 0;
         let mut drawn = false;
         let mut shapes = Vec::new();
@@ -77,10 +91,266 @@ impl Element for Canvas {
             match v[0].as_str().unwrap_or("") {
                 "camera" if !drawn => {
                     drawn = true;
-                    if let Ok(world) =
+                    if stereo_ipd > 0.001 {
+                        let hw = r.size.x * 0.5;
+                        let aspect = hw / r.size.y.max(1.);
+                        let left_r = Rect { origin: r.origin, size: P::new(hw, r.size.y) };
+                        let right_r =
+                            Rect { origin: r.origin + P::new(hw, 0.), size: P::new(hw, r.size.y) };
+                        if let Ok(wl) = crate::space::build_eye(
+                            &self.data,
+                            &self.art,
+                            aspect,
+                            &self.actors,
+                            -stereo_ipd * 0.5,
+                        ) {
+                            p.draw_scene_3d(left_r, std::sync::Arc::new(wl));
+                        }
+                        if let Ok(wr) = crate::space::build_eye(
+                            &self.data,
+                            &self.art,
+                            aspect,
+                            &self.actors,
+                            stereo_ipd * 0.5,
+                        ) {
+                            p.draw_scene_3d(right_r, std::sync::Arc::new(wr));
+                        }
+                        p.stroke_line(
+                            P::new(r.origin.x + hw, r.origin.y),
+                            P::new(r.origin.x + hw, r.origin.y + r.size.y),
+                            Color::rgba_u8(0, 0, 0, 0.7),
+                            2.,
+                        );
+                    } else if let Ok(world) =
                         crate::space::build(&self.data, &self.art, r.size.x / r.size.y, &self.actors)
                     {
                         p.draw_scene_3d(r, std::sync::Arc::new(world));
+                    }
+                }
+                "shader" if n(4) > 0. && n(5) > 0. => {
+                    let name = v[1].as_str().unwrap_or("");
+                    if let Some(compiled) = self.shaders.borrow().shaders.get(name) {
+                        let opts = &v[6];
+                        let dest = Rect { origin: pos(2), size: P::new(n(4), n(5)) };
+                        let radius = opts
+                            .get("radius")
+                            .map(number)
+                            .unwrap_or(0.)
+                            .clamp(0., dest.size.x.min(dest.size.y) * 0.5)
+                            * z;
+                        let opacity = opts
+                            .get("opacity")
+                            .and_then(Value::as_f64)
+                            .map(|x| x as f32)
+                            .unwrap_or(1.)
+                            .clamp(0., 1.);
+                        let t = opts.get("t").or_else(|| opts.get("u_time")).map(number).unwrap_or(0.);
+                        let res_arr = [dest.size.x.max(1.), dest.size.y.max(1.)];
+                        let mut owned_vals: Vec<(String, Vec<f32>)> = Vec::with_capacity(16);
+                        owned_vals.push(("u_res".into(), res_arr.to_vec()));
+                        owned_vals.push(("u_time".into(), vec![t]));
+                        for k in 0..8 {
+                            let key = format!("u{k}");
+                            let val = opts.get(&key).map(number).unwrap_or(0.);
+                            owned_vals.push((key, vec![val]));
+                        }
+                        if let Some(obj) = opts.as_object() {
+                            for (k, val) in obj {
+                                if matches!(
+                                    k.as_str(),
+                                    "t" | "u_time"
+                                        | "u_res"
+                                        | "res"
+                                        | "radius"
+                                        | "opacity"
+                                        | "u0"
+                                        | "u1"
+                                        | "u2"
+                                        | "u3"
+                                        | "u4"
+                                        | "u5"
+                                        | "u6"
+                                        | "u7"
+                                ) || owned_vals.len() >= 16
+                                {
+                                    continue;
+                                }
+                                if let Some(f) = val.as_f64() {
+                                    owned_vals.push((k.clone(), vec![f as f32]));
+                                } else if let Some(arr) = val.as_array() {
+                                    let floats: Vec<f32> = arr
+                                        .iter()
+                                        .take(4)
+                                        .map(|x| x.as_f64().unwrap_or(0.) as f32)
+                                        .collect();
+                                    if !floats.is_empty() {
+                                        owned_vals.push((k.clone(), floats));
+                                    }
+                                }
+                            }
+                        }
+                        let uniform_refs: Vec<(&str, &[f32])> =
+                            owned_vals.iter().map(|(k, v)| (k.as_str(), v.as_slice())).collect();
+                        p.fill_round_rect_shader(
+                            dest,
+                            radius,
+                            compiled.to_sksl(),
+                            &uniform_refs,
+                            opacity,
+                            Color::rgba_u8(48, 72, 118, 0.85),
+                        );
+                    }
+                }
+                "postfx" => {
+                    let kind = v[1].as_str().unwrap_or("");
+                    let opts = &v[2];
+                    let opt_f = |k: &str, d: f32| {
+                        opts.get(k).and_then(Value::as_f64).map(|x| x as f32).unwrap_or(d)
+                    };
+                    match kind {
+                        "vignette" => {
+                            let strength = opt_f("strength", 0.45).clamp(0., 1.);
+                            let col = opts.get("color").map(color).unwrap_or(Color::rgba_u8(0, 0, 0, 1.));
+                            p.fill_round_rect_radial_gradient(
+                                r,
+                                0.,
+                                &[
+                                    (0., Color { a: 0., ..col }),
+                                    (0.55, Color { a: strength * 0.25, ..col }),
+                                    (1., Color { a: strength, ..col }),
+                                ],
+                                0.5,
+                                0.5,
+                                0.72,
+                                1.,
+                            );
+                        }
+                        "bloom" => {
+                            let intensity = opt_f("intensity", 0.25).clamp(0., 0.85);
+                            let col =
+                                opts.get("color").map(color).unwrap_or(Color::rgba_u8(255, 240, 210, 1.));
+                            p.fill_round_rect_radial_gradient(
+                                r,
+                                0.,
+                                &[
+                                    (0., Color { a: intensity * 0.45, ..col }),
+                                    (0.6, Color { a: intensity * 0.14, ..col }),
+                                    (1., Color { a: 0., ..col }),
+                                ],
+                                0.5,
+                                0.5,
+                                0.65,
+                                1.,
+                            );
+                        }
+                        "crt" => {
+                            let strength = opt_f("strength", 0.22).clamp(0., 0.8);
+                            let step = (opt_f("scanlines", 4.) * z).max(2.5);
+                            let line_col = Color::rgba_u8(0, 0, 0, strength);
+                            let mut y = r.origin.y;
+                            let end_y = r.origin.y + r.size.y;
+                            while y < end_y {
+                                p.fill_round_rect(
+                                    Rect { origin: P::new(r.origin.x, y), size: P::new(r.size.x, 1.) },
+                                    0.,
+                                    line_col,
+                                );
+                                y += step;
+                            }
+                        }
+                        "chromatic" => {
+                            let strength = opt_f("strength", 0.18).clamp(0., 0.6);
+                            let strip = (opt_f("offset", 6.) * z).clamp(2., 24.);
+                            p.fill_round_rect(
+                                Rect { origin: r.origin, size: P::new(strip, r.size.y) },
+                                0.,
+                                Color::rgba_u8(255, 30, 80, strength),
+                            );
+                            p.fill_round_rect(
+                                Rect {
+                                    origin: P::new(r.origin.x + r.size.x - strip, r.origin.y),
+                                    size: P::new(strip, r.size.y),
+                                },
+                                0.,
+                                Color::rgba_u8(30, 220, 255, strength),
+                            );
+                        }
+                        "grade" => {
+                            let col =
+                                opts.get("tint").map(color).unwrap_or(Color::rgba_u8(255, 220, 180, 0.15));
+                            let alpha = opt_f("strength", col.a.min(0.45)).clamp(0., 0.8);
+                            p.fill_round_rect(r, 0., Color { a: alpha, ..col });
+                        }
+                        "shockwave" => {
+                            let cx = r.origin.x + opt_f("x", self.logical_width * 0.5) * z;
+                            let cy = r.origin.y + opt_f("y", r.size.y * 0.5 / z.max(1e-4)) * z;
+                            let rad = opt_f("radius", 120.) * z;
+                            let w = (opt_f("width", 14.) * z).clamp(1., 64.);
+                            let col =
+                                opts.get("color").map(color).unwrap_or(Color::rgba_u8(160, 235, 255, 0.65));
+                            if rad > 0. {
+                                let sq =
+                                    Rect { origin: P::new(cx - rad, cy - rad), size: P::splat(rad * 2.) };
+                                p.stroke_round_rect(sq, rad, col, w);
+                            }
+                        }
+                        "blur" | "backdropBlur" => {
+                            let sigma = opt_f("sigma", 8.).clamp(0.5, 48.) * z;
+                            let box_r = if opts.get("w").is_some() && opts.get("h").is_some() {
+                                Rect {
+                                    origin: origin + P::new(opt_f("x", 0.), opt_f("y", 0.)) * z,
+                                    size: P::new(opt_f("w", 0.), opt_f("h", 0.)) * z,
+                                }
+                            } else {
+                                r
+                            };
+                            if box_r.size.x > 0. && box_r.size.y > 0. {
+                                let rad = (opt_f("radius", 0.) * z)
+                                    .clamp(0., box_r.size.x.min(box_r.size.y) * 0.5);
+                                let tint =
+                                    opts.get("tint").map(color).unwrap_or(Color::rgba_u8(14, 18, 28, 0.18));
+                                p.save();
+                                p.clip_rect(box_r);
+                                p.push_backdrop_blur_layer(sigma);
+                                p.fill_round_rect(box_r, rad, tint);
+                                p.restore();
+                                p.restore();
+                            }
+                        }
+                        "glass" => {
+                            let sigma = opt_f("sigma", 10.).clamp(0.5, 48.) * z;
+                            let box_r = if opts.get("w").is_some() && opts.get("h").is_some() {
+                                Rect {
+                                    origin: origin + P::new(opt_f("x", 0.), opt_f("y", 0.)) * z,
+                                    size: P::new(opt_f("w", 0.), opt_f("h", 0.)) * z,
+                                }
+                            } else {
+                                r
+                            };
+                            if box_r.size.x > 0. && box_r.size.y > 0. {
+                                let rad = (opt_f("radius", 14.) * z)
+                                    .clamp(0., box_r.size.x.min(box_r.size.y) * 0.5);
+                                let tint = opts
+                                    .get("tint")
+                                    .map(color)
+                                    .unwrap_or(Color::rgba_u8(210, 232, 255, 0.14));
+                                let glass = jian_widgets::GlassRefraction {
+                                    rect: box_r,
+                                    radii: [rad; 4],
+                                    strength: opt_f("strength", 0.35).clamp(0., 2.),
+                                    width: (opt_f("rim", 16.) * z).clamp(2., 64.),
+                                    dispersion: opt_f("dispersion", 0.2).clamp(0., 1.),
+                                    merge: None,
+                                };
+                                p.save();
+                                p.clip_rect(box_r);
+                                p.push_glass_layer(sigma, glass);
+                                p.fill_round_rect(box_r, rad, tint);
+                                p.restore();
+                                p.restore();
+                            }
+                        }
+                        _ => {}
                     }
                 }
                 "gradient" if n(3) > 0. && n(4) > 0. => {
@@ -220,6 +490,49 @@ impl Element for Canvas {
                 _ => (),
             }
         }
+        {
+            let prof = self.profiler.borrow();
+            if prof.overlay {
+                let pad_x = r.origin.x + 12. * z;
+                let pad_y = r.origin.y + 12. * z;
+                let cw = 264. * z;
+                let ch = (96. + (prof.scopes().len().min(4) as f32) * 14.) * z;
+                let box_r = Rect { origin: P::new(pad_x, pad_y), size: P::new(cw, ch) };
+                p.fill_round_rect(box_r, 8. * z, Color::rgba_u8(8, 12, 22, 0.84));
+                p.stroke_round_rect(box_r, 8. * z, Color::rgba_u8(120, 210, 255, 0.35), 1.);
+                let hist = prof.history();
+                if !hist.is_empty() {
+                    let gx = pad_x + 10. * z;
+                    let gy = pad_y + 44. * z;
+                    let gw = cw - 20. * z;
+                    let gh = 38. * z;
+                    p.fill_round_rect(
+                        Rect { origin: P::new(gx, gy), size: P::new(gw, gh) },
+                        4. * z,
+                        Color::rgba_u8(20, 28, 46, 0.9),
+                    );
+                    let bw = (gw / hist.len().max(1) as f32).max(1.);
+                    for (idx, &ms) in hist.iter().enumerate() {
+                        let bh = ((ms / 33.33).clamp(0.05, 1.) * gh).max(1.);
+                        let bar_col = if ms > 22. {
+                            Color::rgba_u8(255, 92, 108, 0.9)
+                        } else if ms > 17. {
+                            Color::rgba_u8(255, 200, 88, 0.9)
+                        } else {
+                            Color::rgba_u8(88, 240, 180, 0.9)
+                        };
+                        p.fill_round_rect(
+                            Rect {
+                                origin: P::new(gx + idx as f32 * bw, gy + gh - bh),
+                                size: P::new((bw - 0.5).max(1.), bh),
+                            },
+                            0.,
+                            bar_col,
+                        );
+                    }
+                }
+            }
+        }
         p.restore()
     }
 }
@@ -232,7 +545,32 @@ pub(super) fn game_frame(m: &crate::program::Machine, media: BTreeMap<String, Me
             data: m.commands.clone(),
             packed: m.packed.clone(),
             art: media,
+            shaders: m.shaders.clone(),
+            profiler: m.profiler.clone(),
         });
+    {
+        let prof = m.profiler.borrow();
+        if prof.overlay {
+            let (fps, ms, p95, low1, draws, script_ms) = prof.summary();
+            let line1 = format!("FPS {fps:.0} · {ms:.1}ms · P95 {p95:.1}ms");
+            let line2 = format!("1%L {low1:.0} · JS {script_ms:.2}ms · Draws {draws}");
+            scene =
+                scene
+                    .child(pos(22. * z, 18. * z, 250. * z, 16. * z).child(
+                        text(line1).size((11.5 * z).max(8.)).weight(650).color(c(0x8ff5d4)).measured(),
+                    ))
+                    .child(pos(22. * z, 34. * z, 250. * z, 15. * z).child(
+                        text(line2).size((10.5 * z).max(7.5)).weight(500).color(c(0xd5e2ff)).measured(),
+                    ));
+            for (idx, (name, sms)) in prof.scopes().iter().take(4).enumerate() {
+                let sl = format!("{name}: {sms:.2}ms");
+                scene = scene.child(
+                    pos(22. * z, (98. + idx as f32 * 14.) * z, 240. * z, 14. * z)
+                        .child(text(sl).size((10. * z).max(7.)).weight(500).color(c(0xaab8d8)).measured()),
+                );
+            }
+        }
+    }
     for t in m.commands.iter().filter(|v| v[0] == "text").take(96) {
         let Some(label) = t[1].as_str() else { continue };
         // The small starter view should keep the HUD in proportion to the

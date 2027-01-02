@@ -2,7 +2,9 @@
 use crate::art::{self, Media};
 use crate::ui::program_ui::{color, number};
 use anyhow::{Result, ensure};
-use jian_ui::scene3d::{Camera3d, EulerRot, Mat4, Mesh3d, Object3d, Quat, Scene3d, Vec3};
+use jian_ui::scene3d::{
+    Camera3d, EulerRot, Finish3d, Mat4, Mesh3d, Object3d, Quat, Reflectance3d, Scene3d, SurfaceOptics, Vec3,
+};
 use serde_json::Value;
 use std::{collections::BTreeMap, sync::OnceLock};
 fn vec3(v: &Value, start: usize) -> Vec3 {
@@ -201,27 +203,172 @@ fn loft(profile: &Value) -> Result<Mesh3d> {
     })
 }
 
+#[derive(Clone)]
+struct MaterialOverride {
+    finish: Finish3d,
+    reflectance: Reflectance3d,
+    optics: SurfaceOptics,
+}
+
+fn parse_material_override(v: &Value) -> Option<MaterialOverride> {
+    let obj = v.as_object()?;
+    let f = |k: &str, d: f32| {
+        obj.get(k).and_then(Value::as_f64).map(|x| x as f32).filter(|x| x.is_finite()).unwrap_or(d)
+    };
+    let finish = Finish3d {
+        metallic: f("metallic", 0.).clamp(0., 1.),
+        roughness: f("roughness", 0.55).clamp(0., 1.),
+        emission: f("emission", 0.).clamp(0., 1.),
+        opacity: f("opacity", 1.).clamp(0., 1.),
+        normal_scale: f("normalScale", 1.).clamp(0., 4.),
+        normal_map: None,
+    };
+    let reflectance = Reflectance3d {
+        specular: f("specular", 1.).clamp(0., 1.),
+        clearcoat: f("clearcoat", 0.).clamp(0., 1.),
+        coat_roughness: f("coatRoughness", 0.15).clamp(0., 1.),
+        sheen: f("sheen", 0.).clamp(0., 1.),
+        sheen_roughness: f("sheenRoughness", 0.45).clamp(0., 1.),
+        anisotropy: f("anisotropy", 0.).clamp(0., 1.),
+    };
+    let optics = match obj.get("optics").and_then(Value::as_str).unwrap_or("").to_ascii_lowercase().as_str()
+    {
+        "patent" => SurfaceOptics::Patent,
+        "sheer" => SurfaceOptics::Sheer,
+        "hair" => SurfaceOptics::Hair,
+        "nacre" => SurfaceOptics::Nacre,
+        _ => SurfaceOptics::Standard,
+    };
+    Some(MaterialOverride { finish, reflectance, optics })
+}
+
+fn apply_override(mut mesh: Mesh3d, ov: Option<&MaterialOverride>) -> Result<Mesh3d> {
+    let Some(m) = ov else { return Ok(mesh) };
+    let mut finish = m.finish.clone();
+    if let Some(existing) = mesh.finish()
+        && existing.normal_map.is_some()
+    {
+        finish.normal_map = existing.normal_map.clone();
+    }
+    mesh = mesh
+        .with_finish(finish)
+        .map_err(anyhow::Error::msg)?
+        .with_reflectance(m.reflectance)
+        .map_err(anyhow::Error::msg)?
+        .with_optics(m.optics);
+    Ok(mesh)
+}
+
 pub fn build(
     commands: &[Value],
     assets: &BTreeMap<String, Media>,
     aspect: f32,
     actors: &[Object3d],
 ) -> Result<Scene3d> {
+    build_eye(commands, assets, aspect, actors, 0.)
+}
+
+fn sphere_lod_low() -> Mesh3d {
+    static LOW: OnceLock<Mesh3d> = OnceLock::new();
+    LOW.get_or_init(|| {
+        let mut positions = vec![];
+        let mut indices = vec![];
+        const N: u32 = 10;
+        for y in 0..=N / 2 {
+            let (s, c) = (std::f32::consts::PI * y as f32 / (N / 2) as f32).sin_cos();
+            for x in 0..=N {
+                let (u, v) = (std::f32::consts::TAU * x as f32 / N as f32).sin_cos();
+                positions.push([s * v, c, s * u]);
+                let a = y * (N + 1) + x;
+                let b = a + N + 1;
+                if y < N / 2 && x < N {
+                    indices.extend([a, a + 1, b, b, a + 1, b + 1]);
+                }
+            }
+        }
+        Mesh3d::new(positions.clone(), indices).unwrap().with_normals(positions).unwrap()
+    })
+    .clone()
+}
+
+struct Frustum3d {
+    planes: [[f32; 4]; 6],
+    eye: Vec3,
+}
+
+impl Frustum3d {
+    fn from_camera(cam: &Camera3d, aspect: f32) -> Option<Self> {
+        let vp = cam.view_projection(aspect)?;
+        let cols = vp.to_cols_array_2d();
+        let row = |r: usize| [cols[0][r], cols[1][r], cols[2][r], cols[3][r]];
+        let (r0, r1, r2, r3) = (row(0), row(1), row(2), row(3));
+        let norm = |p: [f32; 4]| -> [f32; 4] {
+            let l = (p[0] * p[0] + p[1] * p[1] + p[2] * p[2]).sqrt().max(1e-6);
+            [p[0] / l, p[1] / l, p[2] / l, p[3] / l]
+        };
+        let add = |a: [f32; 4], b: [f32; 4]| [a[0] + b[0], a[1] + b[1], a[2] + b[2], a[3] + b[3]];
+        let sub = |a: [f32; 4], b: [f32; 4]| [a[0] - b[0], a[1] - b[1], a[2] - b[2], a[3] - b[3]];
+        Some(Self {
+            planes: [
+                norm(add(r3, r0)), // left
+                norm(sub(r3, r0)), // right
+                norm(add(r3, r1)), // bottom
+                norm(sub(r3, r1)), // top
+                norm(r2),          // near (wgpu 0..1 depth)
+                norm(sub(r3, r2)), // far
+            ],
+            eye: cam.eye,
+        })
+    }
+
+    fn sphere_visible(&self, center: Vec3, radius: f32) -> bool {
+        // Keep close objects (within shadow caster radius) so off-screen casters behind camera don't pop shadows.
+        if (center - self.eye).length_squared() <= (radius + 14.0).powi(2) {
+            return true;
+        }
+        let r = radius * 1.15 + 0.25;
+        for p in &self.planes {
+            let dist = p[0] * center.x + p[1] * center.y + p[2] * center.z + p[3];
+            if dist < -r {
+                return false;
+            }
+        }
+        true
+    }
+}
+
+pub fn build_eye(
+    commands: &[Value],
+    assets: &BTreeMap<String, Media>,
+    aspect: f32,
+    actors: &[Object3d],
+    eye_offset: f32,
+) -> Result<Scene3d> {
     let mut scene =
         Scene3d { objects: actors.to_vec(), ambient: 0.44, softbox: true, ..Default::default() };
     let mut instances = BTreeMap::<String, Vec<Object3d>>::new();
+    let mut mat_override: Option<MaterialOverride> = None;
+    let mut frustum: Option<Frustum3d> = None;
     let mut triangles = 0;
     for v in commands {
         match v[0].as_str() {
+            Some("material") => {
+                mat_override = parse_material_override(&v[1]);
+            }
             Some("camera") => {
-                let eye = vec3(v, 1);
-                let target = vec3(v, 4);
+                let mut eye = vec3(v, 1);
+                let mut target = vec3(v, 4);
                 let dir = (target - eye).normalize_or_zero();
                 ensure!(
                     dir != Vec3::ZERO,
                     crate::i18n::tr("相机位置和目标点不能相同", "Camera position and target must differ")
                 );
                 let up = if dir.y.abs() > 0.999 { Vec3::NEG_Z } else { Vec3::Y };
+                if eye_offset.abs() > 1e-5 {
+                    let right = dir.cross(up).normalize_or_zero();
+                    eye += right * eye_offset;
+                    target += right * eye_offset;
+                }
                 scene.camera = Camera3d {
                     eye,
                     target,
@@ -231,6 +378,7 @@ pub fn build(
                     near: 0.035,
                     far: 1500.,
                 };
+                frustum = Frustum3d::from_camera(&scene.camera, aspect);
             }
             Some("light") => {
                 if let Some(direction) = vec3(v, 1).try_normalize() {
@@ -242,7 +390,7 @@ pub fn build(
                 }
             }
             Some("loft") => {
-                let mesh = loft(&v[4])?;
+                let mesh = apply_override(loft(&v[4])?, mat_override.as_ref())?;
                 triangles += mesh.indices().len() / 3;
                 let rot = Quat::from_euler(EulerRot::YXZ, number(&v[6]), number(&v[7]), number(&v[8]));
                 scene.objects.push(Object3d::new(
@@ -258,9 +406,22 @@ pub fn build(
                 if scale.min_element() <= 0. {
                     continue;
                 }
+                let center = vec3(v, 1);
+                let bound_r = if ball { scale.x } else { scale.length() * 0.55 };
+                if let Some(fr) = &frustum
+                    && !fr.sphere_visible(center, bound_r)
+                {
+                    continue;
+                }
                 let rot = Quat::from_euler(EulerRot::YXZ, number(&v[8]), number(&v[9]), number(&v[10]));
-                let transform = Mat4::from_scale_rotation_translation(scale, rot, vec3(v, 1));
-                let mesh = primitive(ball || v[0] == "ellipsoid");
+                let transform = Mat4::from_scale_rotation_translation(scale, rot, center);
+                let use_low_lod = (ball || v[0] == "ellipsoid")
+                    && frustum
+                        .as_ref()
+                        .is_some_and(|fr| (center - fr.eye).length() > (bound_r * 38.0).max(45.0));
+                let base_mesh =
+                    if use_low_lod { sphere_lod_low() } else { primitive(ball || v[0] == "ellipsoid") };
+                let mesh = apply_override(base_mesh, mat_override.as_ref())?;
                 triangles += mesh.indices().len() / 3;
                 scene.objects.push(Object3d::new(
                     scene.objects.len() as u64,
@@ -277,13 +438,23 @@ pub fn build(
                 if scale.min_element() <= 0. {
                     continue;
                 }
+                let center = vec3(v, 1);
+                let bound_r = (r.max(h * 0.5)) * 1.45;
+                if let Some(fr) = &frustum
+                    && !fr.sphere_visible(center, bound_r)
+                {
+                    continue;
+                }
                 let rot = Quat::from_euler(EulerRot::YXZ, number(&v[7]), number(&v[8]), number(&v[9]));
-                let transform = Mat4::from_scale_rotation_translation(scale, rot, vec3(v, 1));
-                let mesh = match v[0].as_str() {
-                    Some("cylinder") => cylinder_mesh(),
-                    Some("cone") => cone_mesh(),
-                    _ => ring3d_mesh(),
-                };
+                let transform = Mat4::from_scale_rotation_translation(scale, rot, center);
+                let mesh = apply_override(
+                    match v[0].as_str() {
+                        Some("cylinder") => cylinder_mesh(),
+                        Some("cone") => cone_mesh(),
+                        _ => ring3d_mesh(),
+                    },
+                    mat_override.as_ref(),
+                )?;
                 triangles += mesh.indices().len() / 3;
                 scene.objects.push(Object3d::new(
                     scene.objects.len() as u64,
@@ -328,6 +499,9 @@ pub fn build(
                     let mut object = model.clone();
                     if swimming {
                         crate::swim::pose(&mut object, number(&v[9]))?;
+                    }
+                    if mat_override.is_some() {
+                        object.mesh = apply_override(object.mesh, mat_override.as_ref())?;
                     }
                     object.transform = root * object.transform;
                     object.id = scene.objects.len() as u64;
@@ -385,5 +559,23 @@ mod tests {
                 assert_eq!(walls, [56, 56]);
             }
         }
+    }
+
+    #[test]
+    fn frustum_culling_drops_distant_offscreen_primitives_and_uses_distance_lod() -> Result<()> {
+        let cmds = vec![
+            serde_json::json!(["camera", 0, 2, 10, 0, 2, 0, 60]),
+            serde_json::json!(["sphere", 0, 2, 0, 1.0, "#ffffff"]), // visible near -> high poly
+            serde_json::json!(["sphere", 0, 2, -120, 1.0, "#ffffff"]), // visible far -> low poly LOD
+            serde_json::json!(["sphere", 200, 2, 0, 1.0, "#ff0000"]), // far off-right -> culled
+            serde_json::json!(["box", 0, 2, 200, 1, 1, 1, "#00ff00", 0, 0, 0]), // far behind -> culled
+        ];
+        let scene = build(&cmds, &BTreeMap::new(), 16. / 9., &[])?;
+        assert_eq!(scene.objects.len(), 2, "expected 2 visible objects, got {}", scene.objects.len());
+        assert!(
+            scene.objects[1].mesh.indices().len() < scene.objects[0].mesh.indices().len(),
+            "far sphere should use lower-poly LOD"
+        );
+        Ok(())
     }
 }

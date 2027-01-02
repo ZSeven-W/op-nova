@@ -11,6 +11,7 @@
 | [v0.3.2](https://github.com/ZSeven-W/op-nova/releases/tag/v0.3.2) | 免配置试玩四个示例，切换 2D / 3D，改参数、换素材，按任务分配 AI 工具 | [第一款游戏](docs/first-game.md) · [模型调度](docs/scheduling.md) · [各平台交付方式](docs/game-platforms.md) |
 | v0.3.2 之后的 `main` 源码 | 在原版和草稿之间切换，手动或用 AI 局部试改，单独导出草稿 | [试改](docs/try-changes.md)支持脚本项目，每个项目一份草稿 |
 | v0.3.2 之后的 `main` 源码 | 手机扫码试玩、双指操作、截图和最近 6 秒画面标记、本地保存反馈 | [手机试玩](docs/phone-playtest.md)通过局域网分享。回放记录了画面，尚不能重演输入 |
+| v0.3.2 之后的 `main` 源码 | 跨平台 48 kHz 音频、版本化存档、动画状态机、完整 glTF PBR/骨骼导出、2D/3D 刚体物理与 BVH Trimesh/爬梯、3D 视锥剔除与 LOD、A\*/NavMesh/流场/ORCA 群体避障、硬件 GPU 着色器与模糊/玻璃后处理、单次批量绘制、原生手柄/可重映射输入、声明式 UI、F2 可视化关卡编辑器、F3 实时 Profiler、房间隔离与内置回滚联机、动态 OpenXR/WebXR 与 Godot 4.x 导入 + GDScript 自动转译 | 桌面、离线 Web 与微信小游戏共用脚本接口；详见[音频与存档](docs/audio-and-save.md)、[物理与导航](docs/physics-and-nav.md)、[Godot 导入](docs/godot-import.md)和[能力对照与实测](docs/godot-coverage.md) |
 
 ## 接下来做什么
 
