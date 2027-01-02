@@ -2271,6 +2271,7 @@ dependencies = [
  "jian-gpu",
  "jian-kit",
  "jian-ui",
+ "jian-widgets",
  "op-editor-core",
  "op-editor-ui",
  "qrcode",

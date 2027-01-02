@@ -49,9 +49,9 @@ impl Element for Sky {
         p: &mut dyn jian_ui::Painter,
     ) {
         if let Some((data, id)) = &self.0 {
-            p.draw_image(r, *id, data)
+            crate::art::draw_cached_image(p, r, *id, data);
         } else {
-            p.draw_image(r, 0xfe7722, ARENA);
+            crate::art::draw_cached_image(p, r, 0xfe7722, ARENA);
         }
     }
 }
