@@ -360,6 +360,7 @@ pub struct Machine {
     pub packed: Rc<Vec<f32>>,
     pub motion: crate::motion::Motion,
     pub audio: Rc<RefCell<crate::audio::AudioEngine>>,
+    #[allow(dead_code)]
     pub save: Rc<RefCell<crate::save::SaveStore>>,
     #[allow(dead_code)]
     pub phys2d: Rc<RefCell<crate::physics2d::World2d>>,
@@ -367,6 +368,9 @@ pub struct Machine {
     pub phys3d: Rc<RefCell<crate::physics3d::World3d>>,
     #[allow(dead_code)]
     pub nav: Rc<RefCell<crate::nav::NavEngine>>,
+    pub shaders: Rc<RefCell<crate::shader_dsl::ShaderLibrary>>,
+    #[allow(dead_code)]
+    pub net: Rc<RefCell<crate::multiplayer::NetSession>>,
     pub end: Option<(bool, String)>,
     pub size: (f32, f32),
     pub input: Input,
@@ -433,6 +437,8 @@ impl Machine {
         let phys2d = Rc::new(RefCell::new(crate::physics2d::World2d::default()));
         let phys3d = Rc::new(RefCell::new(crate::physics3d::World3d::default()));
         let nav = Rc::new(RefCell::new(crate::nav::NavEngine::default()));
+        let shaders = Rc::new(RefCell::new(crate::shader_dsl::ShaderLibrary::default()));
+        let net = Rc::new(RefCell::new(crate::multiplayer::NetSession::default()));
         let source = spec.source(art, true)?;
         ctx.with(|cx| -> Result<()> {
             let host = Object::new(cx.clone()).catch(&cx).map_err(js_err)?;
@@ -583,6 +589,15 @@ impl Machine {
             let nav_fn = bind_json_engine(&cx, nav.clone(), crate::nav::NavEngine::dispatch)
                 .catch(&cx)
                 .map_err(js_err)?;
+            let net_fn = bind_json_engine(&cx, net.clone(), crate::multiplayer::NetSession::dispatch)
+                .catch(&cx)
+                .map_err(js_err)?;
+            let shader_ref = shaders.clone();
+            let shader_fn = Function::new(cx.clone(), move |name: String, expr: String| -> bool {
+                shader_ref.borrow_mut().define(&name, &expr).is_ok()
+            })
+            .catch(&cx)
+            .map_err(js_err)?;
 
             host.set("rect", rect_fn).catch(&cx).map_err(js_err)?;
             host.set("emit", emit_fn).catch(&cx).map_err(js_err)?;
@@ -592,6 +607,8 @@ impl Machine {
             host.set("phys2d", phys2d_fn).catch(&cx).map_err(js_err)?;
             host.set("phys3d", phys3d_fn).catch(&cx).map_err(js_err)?;
             host.set("nav", nav_fn).catch(&cx).map_err(js_err)?;
+            host.set("net", net_fn).catch(&cx).map_err(js_err)?;
+            host.set("shader", shader_fn).catch(&cx).map_err(js_err)?;
             cx.globals().set("__nova_host", host).catch(&cx).map_err(js_err)?;
             let eval_res = cx.eval::<Function, _>(source);
             sink.borrow_mut().flush_run();
@@ -613,6 +630,8 @@ impl Machine {
             phys2d,
             phys3d,
             nav,
+            shaders,
+            net,
             end: None,
             input: Input { mx: spec.size().0 * 0.5, my: spec.size().1 * 0.5, ..Default::default() },
             paused: false,
@@ -707,11 +726,13 @@ impl Machine {
                     }
                 }
                 "camera" | "box" | "sphere" | "loft" | "ellipsoid" | "swim" | "cylinder" | "cone"
-                | "ring3d" | "model" | "light" | "actor" => true,
+                | "ring3d" | "model" | "light" | "actor" | "material" | "xr" => true,
                 "rect" | "strokeRect" | "line" | "sprite" => {
                     c[1].is_number() || kind == "sprite" && c[1].is_string()
                 }
-                "circle" | "ring" | "arc" | "poly" | "text" | "gradient" | "glow" => true,
+                "circle" | "ring" | "arc" | "poly" | "text" | "gradient" | "glow" | "postfx" | "shader" => {
+                    true
+                }
                 _ => false,
             };
             if !valid {
@@ -990,6 +1011,54 @@ mod tests {
         assert_eq!(parts[1], 1, "3D hero should be on floor: {label}");
         assert!(parts[2] >= 2, "A* path should exist: {label}");
         assert!(parts[3] > 20, "crowd agent should move along flow field: {label}");
+        Ok(())
+    }
+
+    #[test]
+    fn pbr_materials_shaders_postfx_stereo_xr_and_multiplayer_bridge() -> Result<()> {
+        let spec = Program {
+            parameters: vec![],
+            portrait: false,
+            goal: "Materials Shaders XR Net".into(),
+            controls: "Space".into(),
+            systems: vec!["PBR Shaders PostFX XR Net".into()],
+            code: r##"
+            let ready = false;
+            let shOk = false, badSh = true, hostOk = false;
+            function frame(dt, i, g) {
+                if (!ready) {
+                    ready = true;
+                    shOk = g.shader.define("plasma", "hsv(0.5 + 0.25*sin(u*8 + t), 0.85, 0.9)");
+                    badSh = g.shader.define("evil", "eval(1)");
+                    const h = g.net.host({ localOnly: true });
+                    hostOk = !!h.ok;
+                    if (hostOk) g.net.sync({ turn: 1 });
+                }
+                g.camera(0, 3, 6, 0, 0, 0, 50);
+                g.xr.stereo(0.064);
+                g.light(0.5, 1, 0.5, 0.4, "#102030", 50);
+                g.material({ metallic: 0.9, roughness: 0.2, clearcoat: 0.8, optics: "patent" });
+                g.sphere(0, 1, 0, 0.8, "#d4e8ff");
+                g.material(null);
+                g.box(0, -0.5, 0, 6, 0.2, 6, "#223344");
+                g.shader.draw("plasma", 10, 10, 120, 120, { t: 1.0, res: 32 });
+                g.postfx("vignette", { strength: 0.4 });
+                g.postfx("bloom", { intensity: 0.35 });
+                g.text((shOk ? "1" : "0") + (badSh ? "1" : "0") + (hostOk ? "1" : "0") + ":" + (i.pose ? "pose" : "none"), 20, 20, 16, "#ffffff");
+            }"##
+            .into(),
+        };
+        let m = Machine::new(&spec, &Default::default())?;
+        assert_eq!(m.commands.last().unwrap()[1], "101:pose");
+        let left = crate::space::build_eye(&m.commands, &BTreeMap::new(), 8. / 9., &[], -0.032)?;
+        let right = crate::space::build_eye(&m.commands, &BTreeMap::new(), 8. / 9., &[], 0.032)?;
+        assert!((right.camera.eye.x - left.camera.eye.x - 0.064).abs() < 1e-4);
+        assert_eq!(left.objects.len(), 2);
+        let sphere_finish = left.objects[0].mesh.finish().expect("PBR override applied");
+        assert!((sphere_finish.metallic - 0.9).abs() < 1e-4);
+        assert!((left.objects[0].mesh.reflectance().clearcoat - 0.8).abs() < 1e-4);
+        assert_eq!(left.objects[0].mesh.optics(), jian_ui::scene3d::SurfaceOptics::Patent);
+        assert!(left.objects[1].mesh.finish().is_none(), "material(null) reset override");
         Ok(())
     }
 

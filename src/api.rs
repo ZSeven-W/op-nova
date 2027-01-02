@@ -61,8 +61,8 @@ pub fn schema() -> Vec<Value> {
         ("inspect", "Read an OP Studio model and named parts", json!({"file":s}), vec!["file"]),
         (
             "import",
-            "Import a local PNG, JPEG, WebP, WAV audio, OP 3D, GLB or embedded glTF asset, including a Tripo result path",
-            json!({"path":s,"name":s}),
+            "Import a local PNG, JPEG, WebP, WAV audio, OP 3D, GLB, embedded glTF asset, or a Godot 4.x project directory / .tscn scene",
+            json!({"path":s,"name":s,"scene":s}),
             vec!["path"],
         ),
         (
@@ -212,7 +212,18 @@ pub fn call(lib: &Library, name: &str, args: &Value) -> Result<Value> {
             })
         }
         "inspect" => json!(lib.model(s("file")?)?),
-        "import" => json!({"file":lib.import(std::path::Path::new(s("path")?),args["name"].as_str())?}),
+        "import" => {
+            let path = std::path::Path::new(s("path")?);
+            if crate::godot_import::looks_like_godot(path) {
+                serde_json::to_value(crate::godot_import::import_godot_project(
+                    lib,
+                    path,
+                    args["scene"].as_str(),
+                )?)?
+            } else {
+                json!({"file":lib.import(path,args["name"].as_str())?})
+            }
+        }
         "create" => {
             let m = serde_json::from_value(json!({"parts":args["parts"],"softbox":true}))?;
             json!({"file":lib.add_model(s("name")?,&m)?})
