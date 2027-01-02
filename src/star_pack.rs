@@ -28,12 +28,17 @@ pub struct Project {
     pub game: crate::play::Game,
     pub art: std::collections::BTreeMap<String, String>,
 }
-pub fn prototype(lib: &Library, plan: crate::design::Plan) -> Result<PathBuf> {
+pub fn prototype(lib: &Library, plan: crate::design::Plan, name: Option<&str>) -> Result<PathBuf> {
     let game = plan.game.context(crate::i18n::tr("请先生成游戏", "Generate a game first"))?;
     game.validate(lib)?;
-    let title = plan.title;
+    let title = if let Some(name) = name {
+        ensure!(crate::play::valid(name, 120), tr("游戏名称无效", "Invalid game name"));
+        name.to_owned()
+    } else {
+        plan.title
+    };
     let filename = title.chars().filter(|c| c.is_alphanumeric() || *c == '-').take(32).collect::<String>();
-    let name = if filename.is_empty() { "Nova Game" } else { &filename };
+    let app_name = if filename.is_empty() { "Nova Game" } else { &filename };
     let mut data = Project { title, game, art: crate::project::art(lib)? };
     // Only ship artwork referenced by the runtime. Never copy prompts or the workspace.
     let entries = lib.list()?;
@@ -44,7 +49,7 @@ pub fn prototype(lib: &Library, plan: crate::design::Plan) -> Result<PathBuf> {
             && (matches!(data.game, crate::play::Game::Script { .. })
                 || plan.tasks.iter().any(|t| crate::project::role(t) == k))
     });
-    bundle(lib, "NovaGame", name, |resources| {
+    bundle(lib, "NovaGame", app_name, |resources| {
         for (k, v) in &mut data.art {
             ensure!(
                 entries.iter().any(|e| e.file == *v),
@@ -95,25 +100,20 @@ fn bundle(
     }
     fs::copy(&exe, &game)?;
     if cfg!(target_os = "macos") {
+        let id = if stem == "NovaGame" { "studio.opnova.project" } else { "studio.opnova.starsurge" };
         fs::write(
             app.join("Contents/Info.plist"),
             format!(
                 r#"<?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>
-<key>CFBundleIdentifier</key><string>studio.opnova.starsurge</string>
-<key>CFBundleExecutable</key><string>NovaSurvivor</string>
+<key>CFBundleIdentifier</key><string>{id}</string>
+<key>CFBundleExecutable</key><string>{stem}</string>
 <key>CFBundleIconFile</key><string>Nova.icns</string>
-<key>CFBundleName</key><string>{}</string>
+<key>CFBundleName</key><string>{title}</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>NSHighResolutionCapable</key><true/>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
-</dict></plist>"#,
-                title
-            )
-            .replace("NovaSurvivor", stem)
-            .replace(
-                "studio.opnova.starsurge",
-                if stem == "NovaGame" { "studio.opnova.project" } else { "studio.opnova.starsurge" },
+</dict></plist>"#
             ),
         )?;
         let result = std::process::Command::new("/usr/bin/codesign")

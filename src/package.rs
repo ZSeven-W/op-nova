@@ -154,7 +154,7 @@ pub fn build_with_appid(
                 target == std::env::consts::OS,
                 crate::i18n::tr("该原型目前支持本机桌面打包", "Choose local desktop or Web for this game")
             );
-            let path = crate::star_pack::prototype(lib, plan)?;
+            let path = crate::star_pack::prototype(lib, plan, name)?;
             return Ok(json!({"path":path,"target":target,"prototype":true}));
         }
         ensure!(
