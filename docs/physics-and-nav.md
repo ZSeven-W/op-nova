@@ -20,23 +20,36 @@
 
 ---
 
-## 3D 刚体与角色控制器 (`g.phys3d`)
+## 3D 刚体、角动力学、休眠岛、多关节与角色控制器 (`g.phys3d`)
 
-支持 `sphere`、`box`（OBB）、`capsule`、`plane`、地形 `heightfield`（高度场网格）以及 **BVH 加速的任意凹面三角网格 `trimesh`**（`shape: "trimesh"`，中位数划分 AABB BVH + 精确最近点 + Möller–Trumbore 射线/球扫掠 + 扁平开放寻址宽相），内置扫掠 CCD 与 Godot 风格的斜坡限制及自动爬台阶 `moveAndSlide`。
+支持完整 3D 刚体转动惯量张量（box/sphere/capsule/cylinder）、角速度/力矩（`setAngVel` / `applyTorque`）、杠杆臂接触冲量、自动休眠岛（`sleep: true`、`wake`、`sleepStats`）与宽相休眠跳过，3 轴有效质量 **`ball`（球窝/布娃娃）/ `hinge`（铰链+马达）/ `spring`（悬架弹簧）/ `distance`** 关节，以及 `sphere`、`box`（OBB）、`capsule`、`plane`、`heightfield` 与 **BVH 加速任意凹面三角网格 `trimesh`** 碰撞器、扫掠 CCD 和自动爬台阶 `moveAndSlide`。
 
 ```js
-g.phys3d.world({ gx: 0, gy: -18, gz: 0, iterations: 6, substeps: 2 });
+g.phys3d.world({ gx: 0, gy: -18, gz: 0, iterations: 6, substeps: 2, sleep: true });
 g.phys3d.body({ id: "ground", kind: "static", shape: "plane", y: 0 });
+g.phys3d.body({ id: "crate", kind: "dynamic", shape: "box", x: 0, y: 2, z: 0, w: 1, h: 1, d: 1, pitch: 0.4 });
+g.phys3d.joint({ id: "door", kind: "hinge", a: "ground", b: "crate", axis: [0, 1, 0], motor: 2.0 });
 g.phys3d.body({ id: "ramp", kind: "static", shape: "trimesh", verts, indices });
-g.phys3d.body({ id: "stair1", kind: "static", shape: "box", x: 0, y: 0.15, z: -4, w: 3, h: 0.3, d: 1 });
 g.phys3d.body({ id: "player", kind: "kinematic", shape: "capsule", x: 0, y: 1, z: 0, r: 0.35, h: 1.8, maxSlopeDeg: 45, stepHeight: 0.4 });
 
-// 每帧驱动角色（自动沿斜坡/trimesh 滑行并在 stepHeight 内平滑上台阶）
 const res = g.phys3d.moveAndSlide("player", vx, vy, vz, dt);
-// res: { x, y, z, vx, vy, vz, onFloor, onWall, onCeiling }
 const hit = g.phys3d.raycast(camX, camY, camZ, dirX, dirY, dirZ, 120);
-// 距离 LOD 辅助（配合 3D 6-平面视锥剔除）
 const lodIdx = g.lod(x, y, z, [15, 40, 80]);
+```
+
+## 原生 2D/3D 粒子引擎与 2D 瓦片地图 (`g.particles` / `g.tilemap`)
+
+```js
+// 原生 Rust 2D/3D 粒子引擎（最高 32 发射器 / 16,384 活粒子；2D 零 JS 分配直出 GPU 4 桶批量 rects）
+g.particles.create("sparks", { mode: "2d", x: 640, y: 360, speed: 220, life: 0.8, burst: 200, color: "#ffcc44", colorEnd: "#ff330000" });
+g.particles.step(dt);
+g.particles.draw("sparks");
+
+// 内置 2D 瓦片地图（视锥裁剪分色 GPU 批量绘制 + 自动横向合并烘焙静态 g.phys2d 碰撞盒）
+g.tilemap.create("lvl", 32, 18, 32, 32, { 1: "#334155", 2: "#22c55e" });
+g.tilemap.load("lvl", "######\n#....#\n#GGGG#");
+const colliders = g.tilemap.bakePhysics("lvl", [1, 2]);
+g.tilemap.draw("lvl", camX, camY);
 ```
 
 ---
@@ -52,12 +65,18 @@ const lodIdx = g.lod(x, y, z, [15, 40, 80]);
 
 ---
 
-## 材质、GPU 后处理、硬件着色器与极速批量绘制 (`g.material` / `g.postfx` / `g.shader` / `g.rects`)
+## 3D 多光源、天空盒 IBL、HDR 色调映射、材质特效、GPU 后处理、着色器与极速批量绘制
 
 ```js
-// 3D PBR 材质覆写（作用于后续 3D 绘制，传 null 复位）
-g.material({ metallic: 0.85, roughness: 0.22, emission: "#1a6cff", clearcoat: 0.6, optics: "patent" });
-g.sphere(0, 1.2, 0, 0.9, "#a8c7ff");
+// 动态多光源（最多 8 盏点光/聚光）、程序化天空盒 + PBR 金属/清漆 IBL + ACES Filmic HDR
+g.sky({ top: "#10224a", horizon: "#7ea8cc", ground: "#1f1d1a", iblIntensity: 0.85, tonemap: "aces", exposure: 1.1 });
+g.pointLight(-3, 2.5, 1, "#ff9944", 3.2, 16);
+g.spotLight(3, 5, 2, -1, -1.5, 0, "#44ddff", 4.0, 20, 30, 16);
+g.tonemap("aces", 1.15);
+
+// 3D PBR 材质覆写与动态表面预设（effect: "water" | "foliage" | "dissolve" | "toon" | "hologram"）
+g.material({ metallic: 0.85, roughness: 0.12, clearcoat: 0.9, effect: "water", effectParam: 0.8, time: clock });
+g.box(0, 0, 0, 20, 0.2, 20, "#2277aa");
 g.material(null);
 
 // 2D/3D 画面与 GPU 图层后处理（vignette / bloom / crt / chromatic / grade / shockwave / shake / blur / backdropBlur / glass）
@@ -76,18 +95,21 @@ g.shader.defineCode("rings", `
 `);
 g.shader.draw("rings", 40, 40, 240, 160, { t: clock });
 
-// 极速单次 FFI 批量绘制（单次传入 Float32Array 直入 GPU 批量圆角矩形缓冲区）
-g.rects(rectBufFloat32, "#4aa8ff");    // 每 5 个 float 为 [x, y, w, h, r]
-g.circles(circleBufFloat32, "#ff8844"); // 每 3 个 float 为 [x, y, r]
+// 极速单次 FFI 批量绘制（单次传入 Float32Array 直入引擎缓冲）
+g.rects(rectBufFloat32, "#4aa8ff");      // 每 5 个 float: [x, y, w, h, r]
+g.circles(circleBufFloat32, "#ff8844");   // 每 3 个 float: [x, y, r]
+g.sprites("hero", spriteBufFloat32);      // 每 5 个 float: [x, y, w, h, angle]
+g.boxes(boxBufFloat32, "#38bdf8");        // 每 6 个 float: [x, y, z, w, h, d]
+g.spheres(sphereBufFloat32, "#f59e0b");   // 每 4 个 float: [x, y, z, r]
 ```
 
 ---
 
 ## 手柄、可重映射输入、声明式 UI、关卡编辑器与实时 Profiler (`g.input` / `g.ui` / `g.level` / `g.prof`)
 
-- **原生手柄、震动与可重映射动作**：桌面端内置零依赖 Windows XInput（`xinput1_4.dll` / `xinput9_1_0.dll` + 双马达震动）与 Linux `/dev/input/js0..3`，Web 端接入标准 Gamepad API；脚本通过 `i.pads`、`g.input.{bind,unbind,bindings,rumble}` 与 `i.action` / `i.actionHit` / `i.actionValue` / `i.axis` 统一读取键鼠与手柄。
+- **全平台原生手柄、震动与可重映射动作**：桌面端内置零依赖 **macOS 原生 `IOKit` HID**、Windows XInput（`xinput1_4.dll` / `xinput9_1_0.dll` + 双马达震动）与 Linux `/dev/input/js0..3`，Web 端接入标准 Gamepad API；脚本通过 `i.pads`、`g.input.{bind,unbind,bindings,rumble}` 与 `i.action` / `i.actionHit` / `i.actionValue` / `i.axis` 统一读取键鼠与手柄。
 - **声明式玩家 UI 布局 (`g.ui`)**：`g.ui.{begin,row,col,label,bar,button,slider,end}`，内置 `dark` / `glass`（GPU 背景模糊）/ `light` / `retro` 主题与键盘（`Tab`/方向键/`Enter`）+ 手柄（十字键/`A`）焦点导航，桌面/Web/微信三端一致。
-- **共享可视化 2D/3D 关卡编辑器 (`F2` / `g.level` / CLI / MCP)**：游戏运行时按 `F2` 开关场景点选、拖动、复制、网格吸附与 64 步 Undo/Redo，统一落盘 `level.json` 并自动随 Web / 微信小游戏导出；亦支持 `op-nova level` 与 MCP `game` (`op: "level"`)。
+- **共享可视化 2D/3D 关卡编辑器 (`F2` / `g.level` / CLI / MCP)**：游戏运行时按 `F2` 开关画布编辑，内置交互式 **`W` 移动 / `E` 旋转 / `R` 缩放操纵杆**、右上角属性检视器、父子层级（`parent` / `worldPos`）、可复用预制体（`prefabSave` / `prefabSpawn`）、网格吸附（`G`）、复制（`D`）与 64 步 Undo/Redo（`Z`/`Y`），统一落盘 `level.json` 并自动随 Web / 微信小游戏导出；亦支持 `op-nova level` 与 MCP `game` (`op: "level"`)。
 - **内置实时帧率 Profiler (`F3` / `g.prof`)**：按 `F3` 开关实时折线 HUD（FPS、ms、P95、1% Low、Draw Calls、脚本耗时），脚本可用 `g.prof.begin(tag)` / `g.prof.end(tag)` / `g.prof.stats()` 统计自定义区段。
 
 ---
