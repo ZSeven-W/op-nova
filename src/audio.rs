@@ -57,6 +57,7 @@ pub struct DecodedClip {
     /// Interleaved stereo samples resampled to `SAMPLE_RATE`.
     pub stereo: Arc<[f32]>,
     pub frames: usize,
+    #[allow(dead_code)]
     pub duration: f32,
 }
 
@@ -166,6 +167,7 @@ impl MixerState {
         self.clips.keys().cloned().collect()
     }
 
+    #[allow(dead_code)]
     pub fn active_voices(&self) -> usize {
         self.voices.len()
     }
@@ -1007,6 +1009,7 @@ impl AudioEngine {
         engine
     }
 
+    #[allow(dead_code)]
     pub fn state(&self) -> &Arc<Mutex<MixerState>> {
         &self.state
     }
