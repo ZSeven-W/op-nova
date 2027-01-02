@@ -364,8 +364,21 @@
             if(webHost&&webHost.shaders)return !!webHost.shaders.define(String(name),String(expr));
             return false;
         },
+        defineCode:(name,code)=>{
+            if(native&&host&&host.shaderCode)return !!host.shaderCode(String(name),String(code));
+            if(webHost&&webHost.shaders&&webHost.shaders.defineCode)return !!webHost.shaders.defineCode(String(name),String(code));
+            return false;
+        },
         draw:(name,x,y,w,h,opts={})=>emit("shader",String(name).slice(0,32),x,y,w,h,opts||{}),
     });
+    function lod(x,y,z,levels){
+        if(!Array.isArray(levels)||!levels.length)return null;
+        const d=cam?Math.hypot(x-cam.x,y-cam.y,z-cam.z):0;
+        for(const lv of levels){
+            if(lv&&(lv.maxDist==null||d<=lv.maxDist))return lv;
+        }
+        return levels[levels.length-1];
+    }
     const xrApi=Object.freeze({
         stereo:(ipd=0.064)=>emit("xr",Math.max(0.01,Math.min(0.3,Number(ipd)||0.064))),
         off:()=>emit("xr",0),
@@ -373,7 +386,7 @@
 
     const gfx=Object.freeze({
         width:W, height:H, has:role=>art.has(role), ray,
-        camera,project,unprojectY,param,sweepCircle,loft,
+        camera,project,unprojectY,param,sweepCircle,loft,lod,
         sfx:(spec,opts)=>audioDispatch("sfx",spec,opts||{}),
         bgm:(spec,opts)=>audioDispatch("bgm",spec,opts||{}),
         bgmStop:(fade=0.25)=>audioDispatch("bgmStop",Number(fade),null),

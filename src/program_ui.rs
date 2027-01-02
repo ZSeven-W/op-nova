@@ -130,41 +130,74 @@ impl Element for Canvas {
                     let name = v[1].as_str().unwrap_or("");
                     if let Some(compiled) = self.shaders.borrow().shaders.get(name) {
                         let opts = &v[6];
-                        let res =
-                            opts.get("res").and_then(Value::as_u64).unwrap_or(64).clamp(16, 160) as u32;
-                        let t = opts.get("t").map(number).unwrap_or(0.);
-                        let mut u = [0.0_f32; 8];
-                        for (k, slot) in u.iter_mut().enumerate() {
-                            *slot = opts.get(format!("u{k}")).map(number).unwrap_or(0.);
-                        }
-                        let rgba = compiled.render_rgba(res, res, t, u);
-                        use std::hash::{DefaultHasher, Hash, Hasher};
-                        let mut h = DefaultHasher::new();
-                        name.hash(&mut h);
-                        res.hash(&mut h);
-                        t.to_bits().hash(&mut h);
-                        for v in u {
-                            v.to_bits().hash(&mut h);
-                        }
-                        let id = h.finish() ^ 0x5A0D_E700;
-                        let frame = jian_widgets::VideoFrame {
-                            width: res,
-                            height: res,
-                            id,
-                            rgba: std::sync::Arc::from(rgba),
-                        };
                         let dest = Rect { origin: pos(2), size: P::new(n(4), n(5)) };
-                        let placement = jian_widgets::VideoFramePlacement {
-                            rect: dest,
-                            mode: jian_widgets::ImageDrawMode::Fill,
-                            adjustments: jian_widgets::ImageAdjustments::default(),
-                            opacity: 1.,
-                            corner_radius: 0.,
-                            transform: None,
-                            blend_mode: jian_widgets::ImageBlendMode::Normal,
-                            tile_scale: 1.,
-                        };
-                        p.draw_video_frame(id, &frame, placement);
+                        let radius = opts
+                            .get("radius")
+                            .map(number)
+                            .unwrap_or(0.)
+                            .clamp(0., dest.size.x.min(dest.size.y) * 0.5)
+                            * z;
+                        let opacity = opts
+                            .get("opacity")
+                            .and_then(Value::as_f64)
+                            .map(|x| x as f32)
+                            .unwrap_or(1.)
+                            .clamp(0., 1.);
+                        let t = opts.get("t").or_else(|| opts.get("u_time")).map(number).unwrap_or(0.);
+                        let res_arr = [dest.size.x.max(1.), dest.size.y.max(1.)];
+                        let mut owned_vals: Vec<(String, Vec<f32>)> = Vec::with_capacity(16);
+                        owned_vals.push(("u_res".into(), res_arr.to_vec()));
+                        owned_vals.push(("u_time".into(), vec![t]));
+                        for k in 0..8 {
+                            let key = format!("u{k}");
+                            let val = opts.get(&key).map(number).unwrap_or(0.);
+                            owned_vals.push((key, vec![val]));
+                        }
+                        if let Some(obj) = opts.as_object() {
+                            for (k, val) in obj {
+                                if matches!(
+                                    k.as_str(),
+                                    "t" | "u_time"
+                                        | "u_res"
+                                        | "res"
+                                        | "radius"
+                                        | "opacity"
+                                        | "u0"
+                                        | "u1"
+                                        | "u2"
+                                        | "u3"
+                                        | "u4"
+                                        | "u5"
+                                        | "u6"
+                                        | "u7"
+                                ) || owned_vals.len() >= 16
+                                {
+                                    continue;
+                                }
+                                if let Some(f) = val.as_f64() {
+                                    owned_vals.push((k.clone(), vec![f as f32]));
+                                } else if let Some(arr) = val.as_array() {
+                                    let floats: Vec<f32> = arr
+                                        .iter()
+                                        .take(4)
+                                        .map(|x| x.as_f64().unwrap_or(0.) as f32)
+                                        .collect();
+                                    if !floats.is_empty() {
+                                        owned_vals.push((k.clone(), floats));
+                                    }
+                                }
+                            }
+                        }
+                        let uniform_refs: Vec<(&str, &[f32])> =
+                            owned_vals.iter().map(|(k, v)| (k.as_str(), v.as_slice())).collect();
+                        p.fill_round_rect_shader(
+                            dest,
+                            radius,
+                            compiled.to_sksl(),
+                            &uniform_refs,
+                            opacity,
+                            Color::rgba_u8(48, 72, 118, 0.85),
+                        );
                     }
                 }
                 "postfx" => {
@@ -258,6 +291,62 @@ impl Element for Canvas {
                                 let sq =
                                     Rect { origin: P::new(cx - rad, cy - rad), size: P::splat(rad * 2.) };
                                 p.stroke_round_rect(sq, rad, col, w);
+                            }
+                        }
+                        "blur" | "backdropBlur" => {
+                            let sigma = opt_f("sigma", 8.).clamp(0.5, 48.) * z;
+                            let box_r = if opts.get("w").is_some() && opts.get("h").is_some() {
+                                Rect {
+                                    origin: origin + P::new(opt_f("x", 0.), opt_f("y", 0.)) * z,
+                                    size: P::new(opt_f("w", 0.), opt_f("h", 0.)) * z,
+                                }
+                            } else {
+                                r
+                            };
+                            if box_r.size.x > 0. && box_r.size.y > 0. {
+                                let rad = (opt_f("radius", 0.) * z)
+                                    .clamp(0., box_r.size.x.min(box_r.size.y) * 0.5);
+                                let tint =
+                                    opts.get("tint").map(color).unwrap_or(Color::rgba_u8(14, 18, 28, 0.18));
+                                p.save();
+                                p.clip_rect(box_r);
+                                p.push_backdrop_blur_layer(sigma);
+                                p.fill_round_rect(box_r, rad, tint);
+                                p.restore();
+                                p.restore();
+                            }
+                        }
+                        "glass" => {
+                            let sigma = opt_f("sigma", 10.).clamp(0.5, 48.) * z;
+                            let box_r = if opts.get("w").is_some() && opts.get("h").is_some() {
+                                Rect {
+                                    origin: origin + P::new(opt_f("x", 0.), opt_f("y", 0.)) * z,
+                                    size: P::new(opt_f("w", 0.), opt_f("h", 0.)) * z,
+                                }
+                            } else {
+                                r
+                            };
+                            if box_r.size.x > 0. && box_r.size.y > 0. {
+                                let rad = (opt_f("radius", 14.) * z)
+                                    .clamp(0., box_r.size.x.min(box_r.size.y) * 0.5);
+                                let tint = opts
+                                    .get("tint")
+                                    .map(color)
+                                    .unwrap_or(Color::rgba_u8(210, 232, 255, 0.14));
+                                let glass = jian_widgets::GlassRefraction {
+                                    rect: box_r,
+                                    radii: [rad; 4],
+                                    strength: opt_f("strength", 0.35).clamp(0., 2.),
+                                    width: (opt_f("rim", 16.) * z).clamp(2., 64.),
+                                    dispersion: opt_f("dispersion", 0.2).clamp(0., 1.),
+                                    merge: None,
+                                };
+                                p.save();
+                                p.clip_rect(box_r);
+                                p.push_glass_layer(sigma, glass);
+                                p.fill_round_rect(box_r, rad, tint);
+                                p.restore();
+                                p.restore();
                             }
                         }
                         _ => {}

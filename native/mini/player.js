@@ -462,6 +462,16 @@ function paint(commands, dt) {
             ctx.lineWidth = Math.max(1, Number(opts.width ?? 12));
             ctx.stroke();
           }
+        } else if (x === "blur" || x === "backdropBlur" || x === "glass") {
+          const bx = opts.w != null ? Number(opts.x || 0) : 0;
+          const by = opts.h != null ? Number(opts.y || 0) : 0;
+          const bw = opts.w != null ? Number(opts.w) : W;
+          const bh = opts.h != null ? Number(opts.h) : H;
+          const rad = Math.max(0, Number(opts.radius ?? (x === "glass" ? 14 : 0)));
+          if (bw > 0 && bh > 0) {
+            rect(bx, by, bw, bh, opts.tint || (x === "glass" ? "rgba(210,232,255,0.16)" : "rgba(14,18,28,0.22)"), rad);
+            if (x === "glass") strokeRect(bx, by, bw, bh, "rgba(255,255,255,0.28)", rad, 1.5);
+          }
         }
         break;
       }

@@ -598,6 +598,12 @@ impl Machine {
             })
             .catch(&cx)
             .map_err(js_err)?;
+            let shader_code_ref = shaders.clone();
+            let shader_code_fn = Function::new(cx.clone(), move |name: String, code: String| -> bool {
+                shader_code_ref.borrow_mut().define_code(&name, &code).is_ok()
+            })
+            .catch(&cx)
+            .map_err(js_err)?;
 
             host.set("rect", rect_fn).catch(&cx).map_err(js_err)?;
             host.set("emit", emit_fn).catch(&cx).map_err(js_err)?;
@@ -609,6 +615,7 @@ impl Machine {
             host.set("nav", nav_fn).catch(&cx).map_err(js_err)?;
             host.set("net", net_fn).catch(&cx).map_err(js_err)?;
             host.set("shader", shader_fn).catch(&cx).map_err(js_err)?;
+            host.set("shaderCode", shader_code_fn).catch(&cx).map_err(js_err)?;
             cx.globals().set("__nova_host", host).catch(&cx).map_err(js_err)?;
             let eval_res = cx.eval::<Function, _>(source);
             sink.borrow_mut().flush_run();
