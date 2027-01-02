@@ -29,6 +29,7 @@ mod multiplayer;
 mod native_export;
 mod nav;
 mod package;
+mod particles;
 mod phone;
 mod phone_http;
 #[cfg(test)]

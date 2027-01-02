@@ -320,8 +320,12 @@
         list:()=>p3Call("list",{})||[],
         setPos:(id,x,y,z)=>p3Call("setPos",{id,x,y,z}),
         setVel:(id,vx,vy,vz)=>p3Call("setVel",{id,vx,vy,vz}),
+        setAngVel:(id,ax,ay,az)=>p3Call("setAngVel",{id,ax,ay,az}),
         applyImpulse:(id,ix,iy,iz)=>p3Call("applyImpulse",{id,ix,iy,iz}),
         applyForce:(id,fx,fy,fz)=>p3Call("applyForce",{id,fx,fy,fz}),
+        applyTorque:(id,tx,ty,tz)=>p3Call("applyTorque",{id,tx,ty,tz}),
+        wake:(id)=>p3Call("wake",id?{id}:{}),
+        sleepStats:()=>p3Call("sleepStats",{})||{awake:0,sleeping:0,total:0},
         moveAndSlide:(id,vx,vy,vz,dt=1/60)=>p3Call("moveAndSlide",{id,vx,vy,vz,dt}),
         raycast:(x,y,z,dx,dy,dz,maxDist=200,mask=0xffffffff)=>p3Call("raycast",{x,y,z,dx,dy,dz,maxDist,mask}),
         sweepSphere:(x,y,z,dx,dy,dz,r=0.5,maxDist=200,mask=0xffffffff)=>p3Call("sweepSphere",{x,y,z,dx,dy,dz,r,maxDist,mask}),
@@ -776,6 +780,79 @@
         },
     });
 
+    const webParticles=new Map();
+    const pCall=(op,args={})=>native&&host&&host.particles?host.particles(op,args):null;
+    const particlesApi=Object.freeze({
+        create:(id,cfg={})=>{
+            const key=String(id||"p0");
+            if(native&&host&&host.particles)return pCall("create",{...cfg,id:key});
+            const is3d=String(cfg.mode||"").toLowerCase()==="3d"||!!cfg.is3d;
+            const em={is3d,max:Math.max(1,Math.min(4096,Number(cfg.max)||(is3d?256:1024))),x:+cfg.x||0,y:+cfg.y||0,z:+cfg.z||0,gx:+cfg.gx||0,gy:cfg.gy==null?(is3d?-9.8:240):+cfg.gy,gz:+cfg.gz||0,drag:Math.max(0,+cfg.drag||0.05),speed:Math.max(0,cfg.speed==null?(is3d?6:180):+cfg.speed),speedVar:Math.max(0,cfg.speedVar==null?(is3d?2:60):+cfg.speedVar),angle:cfg.angle==null?-Math.PI/2:+cfg.angle,spread:cfg.spread==null?Math.PI*2:+cfg.spread,life:Math.max(0.05,+cfg.life||0.9),lifeVar:Math.max(0,+cfg.lifeVar||0.25),size:Math.max(0.02,cfg.size==null?(is3d?0.25:8):+cfg.size),sizeEnd:Math.max(0,cfg.sizeEnd==null?(is3d?0.05:2):+cfg.sizeEnd),color:String(cfg.color||"#ffcc55"),shape:String(cfg.shape||"circle").toLowerCase(),rate:Math.max(0,+cfg.rate||0),acc:0,list:[]};
+            webParticles.set(key,em);
+            if(cfg.burst>0)particlesApi.emit(key,cfg.burst);
+            return key;
+        },
+        emit:(id,count=16,opts={})=>{
+            const key=String(id||"p0");
+            if(native&&host&&host.particles)return pCall("emit",{...opts,id:key,count});
+            const em=webParticles.get(key);if(!em)return 0;
+            const n=Math.min(Math.max(0,count|0),em.max-em.list.length);
+            const ox=opts.x!=null?+opts.x:em.x,oy=opts.y!=null?+opts.y:em.y,oz=opts.z!=null?+opts.z:em.z;
+            for(let k=0;k<n;k++){
+                const spd=Math.max(0,(opts.speed!=null?+opts.speed:em.speed)+(Math.random()*2-1)*em.speedVar);
+                const lf=Math.max(0.05,em.life+(Math.random()*2-1)*em.lifeVar);
+                let vx=0,vy=0,vz=0;
+                if(em.is3d){const th=Math.random()*Math.PI*2,cp=1-Math.random()*(1-Math.cos(em.spread*0.5)||0.01),sp=Math.sqrt(Math.max(0,1-cp*cp));vx=sp*Math.cos(th)*spd;vy=cp*spd;vz=sp*Math.sin(th)*spd;}
+                else{const a=(opts.angle!=null?+opts.angle:em.angle)+(Math.random()-0.5)*em.spread;vx=Math.cos(a)*spd;vy=Math.sin(a)*spd;}
+                em.list.push({x:ox,y:oy,z:oz,vx,vy,vz,age:0,life:lf,s0:opts.size!=null?+opts.size:em.size,s1:em.sizeEnd});
+            }
+            return n;
+        },
+        setPos:(id,x,y,z=0)=>{
+            const key=String(id||"p0");
+            if(native&&host&&host.particles)return pCall("setPos",{id:key,x,y,z});
+            const em=webParticles.get(key);if(!em)return false;em.x=+x||0;em.y=+y||0;em.z=+z||0;return true;
+        },
+        step:(dt=1/60,id="")=>{
+            if(native&&host&&host.particles)return pCall("step",{dt,id:String(id||"")});
+            const h=Math.max(1e-4,Math.min(0.05,+dt||1/60));let total=0;
+            for(const [k,em] of webParticles){
+                if(id&&k!==id)continue;
+                const dm=Math.max(0,1-em.drag*h);
+                for(let j=em.list.length-1;j>=0;j--){
+                    const p=em.list[j];p.age+=h;if(p.age>=p.life){em.list.splice(j,1);continue;}
+                    p.vx=(p.vx+em.gx*h)*dm;p.vy=(p.vy+em.gy*h)*dm;p.vz=(p.vz+em.gz*h)*dm;
+                    p.x+=p.vx*h;p.y+=p.vy*h;p.z+=p.vz*h;
+                }
+                if(em.rate>0){em.acc+=em.rate*h;const c=Math.floor(em.acc);em.acc-=c;if(c>0)particlesApi.emit(k,c);}
+                total+=em.list.length;
+            }
+            return total;
+        },
+        draw:(id)=>{
+            const key=String(id||"p0");
+            if(native&&host&&host.particlesDraw)return host.particlesDraw(key);
+            const em=webParticles.get(key);if(!em)return 0;
+            const lim=Math.min(em.list.length,em.is3d?256:1024);
+            for(let j=0;j<lim;j++){
+                const p=em.list[j],t=Math.min(1,p.age/p.life),sz=Math.max(0.02,p.s0+(p.s1-p.s0)*t);
+                if(em.is3d){if(em.shape==="box")emit("box",p.x,p.y,p.z,sz,sz,sz,em.color,0,0,0);else emit("sphere",p.x,p.y,p.z,sz*0.5,em.color);}
+                else{if(em.shape==="rect")emit("rect",p.x-sz*0.5,p.y-sz*0.5,sz,sz,em.color,0);else emit("circle",p.x,p.y,sz*0.5,em.color);}
+            }
+            return lim;
+        },
+        clear:(id="")=>{
+            if(native&&host&&host.particles)return pCall("clear",{id:String(id||"")});
+            if(!id)webParticles.clear();else{const em=webParticles.get(String(id));if(em)em.list.length=0;}
+            return true;
+        },
+        stats:(id="")=>{
+            if(native&&host&&host.particles)return pCall("stats",{id:String(id||"")})||{alive:0,emitters:0};
+            let alive=0;if(id){const em=webParticles.get(String(id));alive=em?em.list.length:0;}else for(const em of webParticles.values())alive+=em.list.length;
+            return {alive,emitters:webParticles.size};
+        },
+    });
+
     const gfx=Object.freeze({
         width:W, height:H, has:role=>art.has(role), ray,
         camera,project,unprojectY,param,sweepCircle,loft,lod,
@@ -795,6 +872,7 @@
         ui:uiApi,
         prof:profApi,
         level:levelApi,
+        particles:particlesApi,
         material:(opts=null)=>emit("material",opts&&typeof opts==="object"?opts:null),
         postfx:(name,opts={})=>emit("postfx",String(name||"").slice(0,24),opts||{}),
         swim:(role,x,y,z,size,yaw=0,pitch=0,roll=0,phase=0)=>emit("swim",role,x,y,z,size,yaw,pitch,roll,phase),
