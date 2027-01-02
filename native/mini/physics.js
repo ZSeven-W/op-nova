@@ -177,8 +177,11 @@ function novaPhysics2d() {
       const kind = String(a.kind || "dynamic").toLowerCase();
       const shape = String(a.shape || "box").toLowerCase();
       const r = Math.max(0.5, Number(a.r ?? a.radius ?? 16));
+      const trimesh = shape === "trimesh" && Array.isArray(a.verts)
+        ? buildTrimesh(a.verts, Array.isArray(a.indices) ? a.indices : a.verts.map((_, i) => i))
+        : null;
       const b = {
-        id, kind, shape, r,
+        id, kind, shape, r, trimesh,
         hw: Math.max(0.5, Number(a.w ?? a.width ?? 32) * 0.5),
         hh: shape === "capsule" ? Math.max(0.5, Number(a.h ?? 48) * 0.5 - r) : Math.max(0.5, Number(a.h ?? a.height ?? 32) * 0.5),
         x: Number(a.x) || 0, y: Number(a.y) || 0, angle: Number(a.angle) || 0,
@@ -264,7 +267,83 @@ function novaPhysics3d() {
   let contacts = [];
   const halfH = (b) => b.shape === "sphere" ? b.r : b.shape === "capsule" ? b.r + b.hh : b.hy;
 
+  function closestPtTri(px, py, pz, a, b, c) {
+    const abx = b[0] - a[0], aby = b[1] - a[1], abz = b[2] - a[2];
+    const acx = c[0] - a[0], acy = c[1] - a[1], acz = c[2] - a[2];
+    const apx = px - a[0], apy = py - a[1], apz = pz - a[2];
+    const d1 = abx * apx + aby * apy + abz * apz, d2 = acx * apx + acy * apy + acz * apz;
+    if (d1 <= 0 && d2 <= 0) return a;
+    const bpx = px - b[0], bpy = py - b[1], bpz = pz - b[2];
+    const d3 = abx * bpx + aby * bpy + abz * bpz, d4 = acx * bpx + acy * bpy + acz * bpz;
+    if (d3 >= 0 && d4 <= d3) return b;
+    const vc = d1 * d4 - d3 * d2;
+    if (vc <= 0 && d1 >= 0 && d3 <= 0) { const v = d1 / (d1 - d3); return [a[0] + abx * v, a[1] + aby * v, a[2] + abz * v]; }
+    const cpx = px - c[0], cpy = py - c[1], cpz = pz - c[2];
+    const d5 = abx * cpx + aby * cpy + abz * cpz, d6 = acx * cpx + acy * cpy + acz * cpz;
+    if (d6 >= 0 && d5 <= d6) return c;
+    const vb = d5 * d2 - d1 * d6;
+    if (vb <= 0 && d2 >= 0 && d6 <= 0) { const w = d2 / (d2 - d6); return [a[0] + acx * w, a[1] + acy * w, a[2] + acz * w]; }
+    const va = d3 * d6 - d5 * d4;
+    if (va <= 0 && (d4 - d3) >= 0 && (d5 - d6) >= 0) { const w = (d4 - d3) / ((d4 - d3) + (d5 - d6)); return [b[0] + (c[0] - b[0]) * w, b[1] + (c[1] - b[1]) * w, b[2] + (c[2] - b[2]) * w]; }
+    const denom = 1 / (va + vb + vc), v = vb * denom, w = vc * denom;
+    return [a[0] + abx * v + acx * w, a[1] + aby * v + acy * w, a[2] + abz * v + acz * w];
+  }
+
+  function buildTrimesh(verts, indices) {
+    const tris = [];
+    const n = Math.min(Math.floor(indices.length / 3), 16384);
+    let minX = 1e9, minY = 1e9, minZ = 1e9, maxX = -1e9, maxY = -1e9, maxZ = -1e9;
+    for (let i = 0; i < n; i++) {
+      const a = verts[indices[i * 3]], b = verts[indices[i * 3 + 1]], c = verts[indices[i * 3 + 2]];
+      if (!a || !b || !c) continue;
+      const e1x = b[0] - a[0], e1y = b[1] - a[1], e1z = b[2] - a[2];
+      const e2x = c[0] - a[0], e2y = c[1] - a[1], e2z = c[2] - a[2];
+      const nx = e1y * e2z - e1z * e2y, ny = e1z * e2x - e1x * e2z, nz = e1x * e2y - e1y * e2x;
+      const nl = Math.hypot(nx, ny, nz);
+      if (nl < 1e-5) continue;
+      const tminX = Math.min(a[0], b[0], c[0]), tminY = Math.min(a[1], b[1], c[1]), tminZ = Math.min(a[2], b[2], c[2]);
+      const tmaxX = Math.max(a[0], b[0], c[0]), tmaxY = Math.max(a[1], b[1], c[1]), tmaxZ = Math.max(a[2], b[2], c[2]);
+      minX = Math.min(minX, tminX); minY = Math.min(minY, tminY); minZ = Math.min(minZ, tminZ);
+      maxX = Math.max(maxX, tmaxX); maxY = Math.max(maxY, tmaxY); maxZ = Math.max(maxZ, tmaxZ);
+      tris.push({ a, b, c, n: [nx / nl, ny / nl, nz / nl], min: [tminX, tminY, tminZ], max: [tmaxX, tmaxY, tmaxZ] });
+    }
+    return { tris, min: [minX, minY, minZ], max: [maxX, maxY, maxZ] };
+  }
+
+  function collideSphereTrimesh(cx, cy, cz, r, tm, bx, by, bz) {
+    const lx = cx - bx, ly = cy - by, lz = cz - bz;
+    if (lx + r < tm.min[0] || lx - r > tm.max[0] || ly + r < tm.min[1] || ly - r > tm.max[1] || lz + r < tm.min[2] || lz - r > tm.max[2]) return null;
+    let best = null;
+    const r2 = r * r;
+    for (const t of tm.tris) {
+      if (lx + r < t.min[0] || lx - r > t.max[0] || ly + r < t.min[1] || ly - r > t.max[1] || lz + r < t.min[2] || lz - r > t.max[2]) continue;
+      const cp = closestPtTri(lx, ly, lz, t.a, t.b, t.c);
+      const dx = lx - cp[0], dy = ly - cp[1], dz = lz - cp[2], dsq = dx * dx + dy * dy + dz * dz;
+      if (dsq >= r2) continue;
+      const d = Math.sqrt(dsq), depth = r - d;
+      if (!best || depth > best[3]) {
+        best = d > 1e-6 ? [-dx / d, -dy / d, -dz / d, depth] : [-t.n[0], -t.n[1], -t.n[2], depth];
+      }
+    }
+    return best;
+  }
+
   function collide3(a, b) {
+    if (a.shape === "trimesh" || b.shape === "trimesh") {
+      if (a.shape === "trimesh" && b.shape === "trimesh") return null;
+      if (a.shape === "trimesh") { const h = collide3(b, a); return h ? [-h[0], -h[1], -h[2], h[3]] : null; }
+      if (!b.trimesh) return null;
+      if (a.shape === "capsule") {
+        let best = null;
+        for (const s of [-1, -0.5, 0, 0.5, 1]) {
+          const h = collideSphereTrimesh(a.x, a.y + s * a.hh, a.z, a.r, b.trimesh, b.x, b.y, b.z);
+          if (h && (!best || h[3] > best[3])) best = h;
+        }
+        return best;
+      }
+      const rad = a.shape === "sphere" ? a.r : Math.min(a.hx, a.hy, a.hz);
+      return collideSphereTrimesh(a.x, a.y, a.z, rad, b.trimesh, b.x, b.y, b.z);
+    }
     if (a.shape === "plane" || b.shape === "plane") {
       if (a.shape === "plane" && b.shape === "plane") return null;
       if (a.shape === "plane") { const h = collide3(b, a); return h ? [-h[0], -h[1], -h[2], h[3]] : null; }
@@ -319,8 +398,11 @@ function novaPhysics3d() {
       const kind = String(a.kind || "dynamic").toLowerCase();
       const shape = String(a.shape || "box").toLowerCase();
       const r = Math.max(0.05, Number(a.r ?? a.radius ?? 0.5));
+      const trimesh = shape === "trimesh" && Array.isArray(a.verts)
+        ? buildTrimesh(a.verts, Array.isArray(a.indices) ? a.indices : a.verts.map((_, i) => i))
+        : null;
       const b = {
-        id, kind, shape, r,
+        id, kind, shape, r, trimesh,
         hx: Math.max(0.05, Number(a.w ?? 1) * 0.5),
         hy: Math.max(0.05, Number(a.h ?? 1) * 0.5),
         hz: Math.max(0.05, Number(a.d ?? 1) * 0.5),
