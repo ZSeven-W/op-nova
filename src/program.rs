@@ -409,6 +409,8 @@ pub struct Machine {
     pub net: Rc<RefCell<crate::multiplayer::NetSession>>,
     pub gamepad: Rc<RefCell<crate::gamepad::GamepadHub>>,
     pub profiler: Rc<RefCell<crate::gamepad::FrameProfiler>>,
+    #[allow(dead_code)]
+    pub xr: Rc<RefCell<crate::xr::XrRuntime>>,
     pub end: Option<(bool, String)>,
     pub size: (f32, f32),
     pub input: Input,
@@ -479,6 +481,7 @@ impl Machine {
         let net = Rc::new(RefCell::new(crate::multiplayer::NetSession::default()));
         let gamepad = Rc::new(RefCell::new(crate::gamepad::GamepadHub::new()));
         let profiler = Rc::new(RefCell::new(crate::gamepad::FrameProfiler::default()));
+        let xr = Rc::new(RefCell::new(crate::xr::XrRuntime::probe()));
         let source = spec.source(art, true)?;
         ctx.with(|cx| -> Result<()> {
             let host = Object::new(cx.clone()).catch(&cx).map_err(js_err)?;
@@ -652,6 +655,9 @@ impl Machine {
                 .catch(&cx)
                 .map_err(js_err)?;
             let prof_fn = bind_prof(&cx, profiler.clone()).catch(&cx).map_err(js_err)?;
+            let xr_fn = bind_json_engine(&cx, xr.clone(), |x, op, a| x.dispatch(op, a))
+                .catch(&cx)
+                .map_err(js_err)?;
 
             host.set("rect", rect_fn).catch(&cx).map_err(js_err)?;
             host.set("emit", emit_fn).catch(&cx).map_err(js_err)?;
@@ -666,6 +672,7 @@ impl Machine {
             host.set("shaderCode", shader_code_fn).catch(&cx).map_err(js_err)?;
             host.set("rumble", rumble_fn).catch(&cx).map_err(js_err)?;
             host.set("prof", prof_fn).catch(&cx).map_err(js_err)?;
+            host.set("xr", xr_fn).catch(&cx).map_err(js_err)?;
             cx.globals().set("__nova_host", host).catch(&cx).map_err(js_err)?;
             let eval_res = cx.eval::<Function, _>(source);
             sink.borrow_mut().flush_run();
@@ -691,6 +698,7 @@ impl Machine {
             net,
             gamepad,
             profiler,
+            xr,
             end: None,
             input: Input { mx: spec.size().0 * 0.5, my: spec.size().1 * 0.5, ..Default::default() },
             paused: false,
@@ -1176,6 +1184,55 @@ mod tests {
                     .as_str()
                     .is_some_and(|s| s.starts_with("g:true:true:") && s.contains(":true:50:true"))),
             "unexpected bridge output: {:?}",
+            m.commands.iter().filter(|c| c[0] == "text").collect::<Vec<_>>()
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn rollback_netcode_misprediction_recovery_and_xr_bridge() -> Result<()> {
+        let p = Program {
+            parameters: vec![],
+            portrait: false,
+            goal: "Test".into(),
+            controls: "A".into(),
+            systems: vec!["Rollback".into()],
+            code: r##"
+                let init = false, x0 = 0, x1 = 0, ticks = 0;
+                const cbs = {
+                    save: () => ({ x0, x1 }),
+                    load: (s) => { x0 = s.x0; x1 = s.x1; },
+                    advance: (inps) => {
+                        x0 += (inps[0] && inps[0].dx) || 0;
+                        x1 += (inps[1] && inps[1].dx) || 0;
+                    },
+                };
+                function frame(dt, i, g) {
+                    if (!init) {
+                        g.net.rollback.init({ maxRollback: 8, inputDelay: 0, localSlot: 0, players: 2 });
+                        g.xr.enter(0.066);
+                        init = true;
+                    }
+                    if (ticks === 3) {
+                        g.net.rollback.feedRemote(1, 1, { dx: 5 });
+                        g.net.rollback.feedRemote(1, 2, { dx: 5 });
+                    }
+                    const st = g.net.rollback.step({ dx: 2 }, cbs);
+                    ticks++;
+                    const xrInfo = g.xr.info();
+                    g.text(`rb:${x0}:${x1}:${st.rollbacks}:${xrInfo.active}:${i.xr.hands.length}`, 20, 40, 16, "#fff");
+                }
+            "##
+            .into(),
+        };
+        let mut m = Machine::new(&p, &BTreeMap::new())?;
+        for _ in 0..4 {
+            m.step(1. / 60.)?;
+        }
+        assert!(
+            m.commands.iter().any(|c| c[0] == "text"
+                && c[1].as_str().is_some_and(|s| s.starts_with("rb:10:20:") && s.ends_with(":true:2"))),
+            "unexpected rollback/xr output: {:?}",
             m.commands.iter().filter(|c| c[0] == "text").collect::<Vec<_>>()
         );
         Ok(())

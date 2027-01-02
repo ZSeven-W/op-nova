@@ -147,7 +147,40 @@ const profWeb = {
     return { fps: 1000 / Math.max(0.1, avg), ms: avg, p95, low1: 1000 / Math.max(0.1, tail), drawCalls: 0, scriptMs: 0, overlay: profOverlayWeb, scopes: scopes || {} };
   },
 };
-const webHost = { audio, save, phys2d, phys3d, nav, shaders, net, rumble: rumbleWebPad, prof: profWeb };
+let webxrSupported = false, webxrSession = null, webxrIpd = 0.064, webxrActive = false;
+const webxrPose = { active: false, mode: "off", head: { x: 0, y: 1.65, z: 0, yaw: 0, pitch: 0, roll: 0 }, hands: [] };
+if (!host && typeof navigator !== "undefined" && navigator.xr && navigator.xr.isSessionSupported) {
+  navigator.xr.isSessionSupported("immersive-vr").then((ok) => { webxrSupported = !!ok; }).catch(() => {});
+}
+function xrWeb(op, a = {}) {
+  if (op === "info") return { openxrAvailable: false, webxrAvailable: webxrSupported, runtime: webxrSupported ? "WebXR" : "stereo-fallback", active: webxrActive, mode: !webxrActive ? "off" : webxrSession ? "webxr" : "stereo", ipd: webxrIpd };
+  if (op === "enter") {
+    webxrIpd = Math.max(0.01, Math.min(0.3, Number(a.ipd) || 0.064));
+    webxrActive = true;
+    webxrPose.active = true;
+    webxrPose.mode = webxrSupported ? "webxr" : "stereo";
+    if (!host && webxrSupported && !webxrSession && typeof navigator !== "undefined" && navigator.xr && navigator.xr.requestSession) {
+      navigator.xr.requestSession("immersive-vr", { optionalFeatures: ["local-floor"] }).then((s) => {
+        webxrSession = s;
+        s.addEventListener("end", () => { webxrSession = null; webxrActive = false; webxrPose.active = false; webxrPose.mode = "off"; });
+      }).catch(() => {});
+    }
+    return xrWeb("info");
+  }
+  if (op === "exit") {
+    webxrActive = false; webxrPose.active = false; webxrPose.mode = "off";
+    if (webxrSession) { try { webxrSession.end(); } catch {} webxrSession = null; }
+    return xrWeb("info");
+  }
+  if (op === "pose") {
+    if (input.pose && input.pose.available) {
+      webxrPose.head.yaw = input.pose.yaw; webxrPose.head.pitch = input.pose.pitch; webxrPose.head.roll = input.pose.roll;
+    }
+    return webxrPose;
+  }
+  return null;
+}
+const webHost = { audio, save, phys2d, phys3d, nav, shaders, net, rumble: rumbleWebPad, prof: profWeb, xr: xrWeb };
 let surface,
   world,
   portraitRenderer,
