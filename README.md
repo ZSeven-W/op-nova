@@ -105,6 +105,15 @@ python3 scripts/record-demo.py --binary "out/OP Nova.app/Contents/MacOS/op-nova"
 
 **开发版功能。** 点 F5 旁的手机图标，同一 Wi-Fi 下扫码即可试玩。朋友可以发截图或 6 秒游戏回放，直接标出问题。你可以在 Nova 里逐帧看、保存离线记录，再把文字和坐标带入试改。画面不会发给 AI。[手机试玩与触控设置](docs/phone-playtest.md)
 
+### 开发版核心引擎能力（v0.3.2 之后的 `main`）
+
+除上述试改与手机试玩外，`main` 分支已补齐以下跨平台（桌面 Rust + 离线 Web + 微信小游戏）引擎子系统，零新增外部 Cargo 依赖：
+
+- **音频、存档、动画与完整 3D 模型**：内置 48 kHz 立体声混音器与 3D 空间音效（`g.sfx` / `g.bgm` / `g.audio`）、16 槽位版本化存档（`g.save`）、动画状态机/缓动/关键帧轨道（`g.anim`），以及完整保留贴图、PBR 与骨骼蒙皮动画的 GLB/glTF 渲染。见[音频、存档与动画指南](docs/audio-and-save.md)。
+- **2D/3D 刚体物理与运行时导航**：确定性 2D/3D 刚体物理（`g.phys2d` / `g.phys3d`，含关节、CCD、高度场与斜坡/自动爬台阶角色控制器），以及 2D A*、3D NavMesh、流场与 ORCA 群体避障（`g.nav`）。
+- **材质、后处理、安全着色器、局域网多人与 XR**：`g.material` PBR 光学覆写、`g.postfx` 画面后处理、`g.shader` 有界安全便携着色器、`g.net` 局域网 WebSocket 多人同步，以及 `g.xr.stereo` 双目立体视口与陀螺仪 `i.pose`。见[物理、导航与扩展能力指南](docs/physics-and-nav.md)。
+- **Godot 4.x 工程导入**：支持通过 `op-nova import-godot <目录>` 或 MCP `import` 自动迁移 Godot 4.x 场景树、PBR 材质、模型、物理体与音频，并输出迁移报告。见[Godot 工程导入指南](docs/godot-import.md)与[能力对照与双平台实测](docs/godot-coverage.md)。
+
 ### 用参考画面开始
 
 在创意框中用 **Cmd+V** 或 **Ctrl+V** 粘贴图片、复制的视频文件，也可以直接拖入。支持 PNG、JPEG、WebP、MP4、MOV、M4V、WebM、MKV 和 AVI。最多添加 4 项，单张图片最多 64 MiB，单个视频最多 1 GiB。点击缩略图可预览，点 × 仅移除项目里的参考副本。
@@ -137,7 +146,7 @@ python3 scripts/record-demo.py --binary "out/OP Nova.app/Contents/MacOS/op-nova"
 
 拖入 PNG、JPEG、WebP、带有原生 3D 图层的 .op、GLB 或自包含 glTF 2.0。单个文件最多 64 MiB，外部模型最多 150 万个三角面。使用 Tripo 等工具时，先把结果保存到本地，再拖入工坊或通过 MCP 的 `import` 工具导入。
 
-工坊从 .op 提取第一个 3D 图层。外部模型保留原文件，按静态姿态预览，暂不转换为可编辑 OP 部件。请使用内嵌资源和未压缩网格。原生包使用网格、法线和顶点色，贴图细节、PBR 和骨骼动画不会完整保留。
+工坊从 .op 提取第一个 3D 图层。外部 GLB/glTF 2.0 模型保留原文件，在桌面端与 Web/微信导出中完整保留 UV、贴图、PBR 材质参数与骨骼蒙皮动画（通过 `g.model(..., anim)` 播放剪辑），暂不转换为可编辑 OP 部件。请使用内嵌资源和未压缩网格。
 
 ### 选择模型与工具
 
