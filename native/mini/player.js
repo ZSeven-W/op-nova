@@ -91,7 +91,63 @@ const phys3d = typeof novaPhysics3d === "function" ? novaPhysics3d() : null;
 const nav = typeof novaNav === "function" ? novaNav() : null;
 const shaders = typeof novaShaders === "function" ? novaShaders(makeCanvas) : null;
 const net = typeof novaNet === "function" ? novaNet(host) : null;
-const webHost = { audio, save, phys2d, phys3d, nav, shaders, net };
+const padButtonMap = ["a","b","x","y","lb","rb","lt_btn","rt_btn","back","start","l3","r3","up","down","left","right"];
+const prevPadBtns = [{}, {}, {}, {}];
+let profOverlayWeb = false;
+const profHistWeb = [];
+function pollWebGamepads() {
+  if (host || typeof navigator === "undefined" || !navigator.getGamepads) return [];
+  const gps = navigator.getGamepads() || [];
+  const out = [];
+  for (let i = 0; i < Math.min(4, gps.length); i++) {
+    const gp = gps[i];
+    if (!gp || !gp.connected) continue;
+    const dz = (v) => (Math.abs(v) <= 0.16 ? 0 : Math.sign(v) * Math.min(1, (Math.abs(v) - 0.16) / 0.84));
+    const down = {}, hit = {}, prev = prevPadBtns[i];
+    for (let b = 0; b < Math.min(gp.buttons.length, padButtonMap.length); b++) {
+      const name = padButtonMap[b];
+      if (name === "lt_btn" || name === "rt_btn") continue;
+      const on = !!(gp.buttons[b] && (gp.buttons[b].pressed || gp.buttons[b].value > 0.5));
+      if (on) { down[name] = true; if (!prev[name]) hit[name] = true; }
+      prev[name] = on;
+    }
+    const lt = gp.buttons[6] ? Number(gp.buttons[6].value || 0) : 0;
+    const rt = gp.buttons[7] ? Number(gp.buttons[7].value || 0) : 0;
+    out.push({
+      id: gp.id || "Gamepad " + (i + 1),
+      connected: true,
+      axes: [dz(gp.axes[0] || 0), dz(gp.axes[1] || 0), dz(gp.axes[2] || 0), dz(gp.axes[3] || 0), lt, rt],
+      down, hit,
+    });
+  }
+  return out;
+}
+function rumbleWebPad(idx, low, high, durMs) {
+  try {
+    if (host || typeof navigator === "undefined" || !navigator.getGamepads) return false;
+    const gp = (navigator.getGamepads() || [])[idx | 0];
+    if (gp && gp.vibrationActuator && gp.vibrationActuator.playEffect) {
+      gp.vibrationActuator.playEffect("dual-rumble", {
+        duration: Math.max(10, Math.min(5000, durMs | 0)),
+        weakMagnitude: Math.max(0, Math.min(1, Number(high) || 0)),
+        strongMagnitude: Math.max(0, Math.min(1, Number(low) || 0)),
+      });
+      return true;
+    }
+  } catch {}
+  return false;
+}
+const profWeb = {
+  stats(scopes, overlay) {
+    profOverlayWeb = !!overlay;
+    const s = profHistWeb.slice().sort((a, b) => a - b);
+    const avg = s.length ? s.reduce((a, b) => a + b, 0) / s.length : 16.67;
+    const p95 = s.length ? s[Math.min(s.length - 1, Math.floor(s.length * 0.95))] : 16.67;
+    const tail = s.length ? s[s.length - 1] : 16.67;
+    return { fps: 1000 / Math.max(0.1, avg), ms: avg, p95, low1: 1000 / Math.max(0.1, tail), drawCalls: 0, scriptMs: 0, overlay: profOverlayWeb, scopes: scopes || {} };
+  },
+};
+const webHost = { audio, save, phys2d, phys3d, nav, shaders, net, rumble: rumbleWebPad, prof: profWeb };
 let surface,
   world,
   portraitRenderer,
@@ -263,9 +319,10 @@ if (host) {
       if (type === "keydown" && audio) audio.unlock();
       if (hidden || e.altKey || e.metaKey || e.ctrlKey) return;
       const k = e.key === " " ? "space" : e.key.toLowerCase().replace(/^arrow/, "");
+      if (type === "keydown" && k === "f3") { profOverlayWeb = !profOverlayWeb; e.preventDefault(); return; }
       if (end && type === "keydown" && (k === "enter" || k === "r")) start();
       else key(k, type === "keydown");
-      if (["space", "right", "left", "up", "down"].includes(k)) e.preventDefault();
+      if (["space", "right", "left", "up", "down", "tab"].includes(k)) e.preventDefault();
     });
   canvas.onpointerdown = (e) => {
     if (hidden) return;
@@ -505,6 +562,9 @@ function tick(now) {
       const dt = last == null ? 1 / 60 : Math.min(0.05, Math.max(0.001, (now - last) / 1000));
       last = now;
       if (pad) input.touch = pad.touch;
+      input.pads = pollWebGamepads();
+      if (profHistWeb.length >= 120) profHistWeb.shift();
+      profHistWeb.push(dt * 1000);
       const [commands, result] = JSON.parse(step(dt, JSON.stringify(input), pad && pad.observe));
       if (padContext) padContext.clearRect(0, 0, overlay.width, overlay.height);
       if (pad && !padContext && ctx.clearRect && (left > 0 || top > 0)) {
@@ -512,6 +572,12 @@ function tick(now) {
         ctx.clearRect(-left / scale, -top / scale, W + 2 * left / scale, H + 2 * top / scale);
       }
       paint(commands, dt);
+      if (profOverlayWeb) {
+        const st = profWeb.stats({}, true);
+        rect(12, 12, 248, 56, "rgba(8,12,22,0.84)", 8);
+        text(`FPS ${Math.round(st.fps)} · ${st.ms.toFixed(1)}ms · P95 ${st.p95.toFixed(1)}ms`, 22, 30, 13, "#8ff5d4", "left", 650);
+        text(`1%L ${Math.round(st.low1)} · Draws ${commands.length}`, 22, 50, 12, "#d5e2ff", "left", 500);
+      }
       if (pad && !result) pad.draw();
       if (host && host.painted) host.painted();
       end = result;

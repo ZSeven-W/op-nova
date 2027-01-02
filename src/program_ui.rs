@@ -30,6 +30,7 @@ struct Canvas {
     packed: Rc<Vec<f32>>,
     art: BTreeMap<String, Media>,
     shaders: Rc<std::cell::RefCell<crate::shader_dsl::ShaderLibrary>>,
+    profiler: Rc<std::cell::RefCell<crate::gamepad::FrameProfiler>>,
 }
 impl IntoElement for Canvas {
     type Element = Self;
@@ -489,6 +490,49 @@ impl Element for Canvas {
                 _ => (),
             }
         }
+        {
+            let prof = self.profiler.borrow();
+            if prof.overlay {
+                let pad_x = r.origin.x + 12. * z;
+                let pad_y = r.origin.y + 12. * z;
+                let cw = 264. * z;
+                let ch = (96. + (prof.scopes().len().min(4) as f32) * 14.) * z;
+                let box_r = Rect { origin: P::new(pad_x, pad_y), size: P::new(cw, ch) };
+                p.fill_round_rect(box_r, 8. * z, Color::rgba_u8(8, 12, 22, 0.84));
+                p.stroke_round_rect(box_r, 8. * z, Color::rgba_u8(120, 210, 255, 0.35), 1.);
+                let hist = prof.history();
+                if !hist.is_empty() {
+                    let gx = pad_x + 10. * z;
+                    let gy = pad_y + 44. * z;
+                    let gw = cw - 20. * z;
+                    let gh = 38. * z;
+                    p.fill_round_rect(
+                        Rect { origin: P::new(gx, gy), size: P::new(gw, gh) },
+                        4. * z,
+                        Color::rgba_u8(20, 28, 46, 0.9),
+                    );
+                    let bw = (gw / hist.len().max(1) as f32).max(1.);
+                    for (idx, &ms) in hist.iter().enumerate() {
+                        let bh = ((ms / 33.33).clamp(0.05, 1.) * gh).max(1.);
+                        let bar_col = if ms > 22. {
+                            Color::rgba_u8(255, 92, 108, 0.9)
+                        } else if ms > 17. {
+                            Color::rgba_u8(255, 200, 88, 0.9)
+                        } else {
+                            Color::rgba_u8(88, 240, 180, 0.9)
+                        };
+                        p.fill_round_rect(
+                            Rect {
+                                origin: P::new(gx + idx as f32 * bw, gy + gh - bh),
+                                size: P::new((bw - 0.5).max(1.), bh),
+                            },
+                            0.,
+                            bar_col,
+                        );
+                    }
+                }
+            }
+        }
         p.restore()
     }
 }
@@ -502,7 +546,31 @@ pub(super) fn game_frame(m: &crate::program::Machine, media: BTreeMap<String, Me
             packed: m.packed.clone(),
             art: media,
             shaders: m.shaders.clone(),
+            profiler: m.profiler.clone(),
         });
+    {
+        let prof = m.profiler.borrow();
+        if prof.overlay {
+            let (fps, ms, p95, low1, draws, script_ms) = prof.summary();
+            let line1 = format!("FPS {fps:.0} · {ms:.1}ms · P95 {p95:.1}ms");
+            let line2 = format!("1%L {low1:.0} · JS {script_ms:.2}ms · Draws {draws}");
+            scene =
+                scene
+                    .child(pos(22. * z, 18. * z, 250. * z, 16. * z).child(
+                        text(line1).size((11.5 * z).max(8.)).weight(650).color(c(0x8ff5d4)).measured(),
+                    ))
+                    .child(pos(22. * z, 34. * z, 250. * z, 15. * z).child(
+                        text(line2).size((10.5 * z).max(7.5)).weight(500).color(c(0xd5e2ff)).measured(),
+                    ));
+            for (idx, (name, sms)) in prof.scopes().iter().take(4).enumerate() {
+                let sl = format!("{name}: {sms:.2}ms");
+                scene = scene.child(
+                    pos(22. * z, (98. + idx as f32 * 14.) * z, 240. * z, 14. * z)
+                        .child(text(sl).size((10. * z).max(7.)).weight(500).color(c(0xaab8d8)).measured()),
+                );
+            }
+        }
+    }
     for t in m.commands.iter().filter(|v| v[0] == "text").take(96) {
         let Some(label) = t[1].as_str() else { continue };
         // The small starter view should keep the HUD in proportion to the

@@ -18,6 +18,7 @@ mod dispatch_panel;
 mod export_i18n;
 mod feedback;
 mod feedback_report;
+mod gamepad;
 mod godot_import;
 mod imported;
 mod library;
