@@ -21,6 +21,7 @@ mod feedback_report;
 mod gamepad;
 mod godot_import;
 mod imported;
+mod level_edit;
 mod library;
 mod mini;
 mod motion;
@@ -139,6 +140,14 @@ fn main() -> Result<()> {
             let scene = args.windows(2).find(|w| w[0] == "--scene").map(|w| w[1].as_str());
             let report = godot_import::import_godot_project(&lib, std::path::Path::new(src), scene)?;
             println!("{}", serde_json::to_string_pretty(&report)?);
+            Ok(())
+        }
+        "level" => {
+            let payload: serde_json::Value = match args.get(1) {
+                Some(raw) => serde_json::from_str(raw)?,
+                None => serde_json::json!({"action": "doc"}),
+            };
+            println!("{}", serde_json::to_string_pretty(&level_edit::api(&lib, &payload)?)?);
             Ok(())
         }
         "playtest" => phone::cli(&lib, &args[1..]),

@@ -461,6 +461,14 @@ impl ApplicationHandler for Desktop {
                                 let mut p = m.profiler.borrow_mut();
                                 p.overlay = !p.overlay;
                             }
+                        } else if *key == Key::Named(NamedKey::F2) {
+                            if down
+                                && !event.repeat
+                                && let Some(m) = s.machine_mut()
+                            {
+                                let mut lv = m.level.borrow_mut();
+                                lv.edit_mode = !lv.edit_mode;
+                            }
                         } else if let Some(m) = s.machine_mut() {
                             let code = match key {
                                 Key::Character(ch) => ch.to_ascii_lowercase().to_string(),
