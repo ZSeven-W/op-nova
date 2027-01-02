@@ -300,13 +300,26 @@ pub fn build(
                 let key = v[1].as_str().unwrap_or("");
                 let Some(media) = assets.get(key) else { continue };
                 let swimming = v[0] == "swim" && matches!(media, Media::Imported(_));
-                let models: &[Object3d] = match media {
-                    Media::Imported(m) if swimming => m.swimming_parts()?,
-                    Media::Imported(m) => &m.pieces,
-                    Media::Model(m) => instances
+                let posed_owned: Option<Vec<Object3d>> = match media {
+                    Media::Imported(m)
+                        if !swimming && v.as_array().is_some_and(|a| a.len() > 9) && m.clips > 0 =>
+                    {
+                        let clip_name = v[9].as_str();
+                        let clip_idx = v[9].as_u64().map(|n| n as usize);
+                        let time = number(&v[10]);
+                        let looping = v.get(11).and_then(Value::as_bool).unwrap_or(true);
+                        Some(m.pose_clip(clip_name, clip_idx, time, looping)?)
+                    }
+                    _ => None,
+                };
+                let models: &[Object3d] = match (&posed_owned, media) {
+                    (Some(posed), _) => posed.as_slice(),
+                    (_, Media::Imported(m)) if swimming => m.swimming_parts()?,
+                    (_, Media::Imported(m)) => &m.pieces,
+                    (_, Media::Model(m)) => instances
                         .entry(key.into())
                         .or_insert_with(|| art::scene(m, Default::default(), 1.).objects.clone()),
-                    Media::Photo(..) => continue,
+                    (_, Media::Photo(..)) => continue,
                 };
                 let scale = number(&v[5]) / if matches!(media, Media::Imported(_)) { 258. } else { 200. };
                 let rot = Quat::from_euler(EulerRot::YXZ, number(&v[6]), number(&v[7]), number(&v[8]));

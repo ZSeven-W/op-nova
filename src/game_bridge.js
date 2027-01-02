@@ -6,6 +6,7 @@
     const output = [];
     const native = __NOVA_NATIVE__;
     const host = native ? globalThis.__nova_host : null;
+    const webHost = !native && typeof __nova_web_host === "object" ? __nova_web_host : null;
     if (native) delete globalThis.__nova_host;
     let calls=0;
     let done = null;
@@ -53,6 +54,7 @@
     function camera(x,y,z,tx,ty,tz,fov=60,height=0) {
         if(height>0) emit("camera",x,y,z,tx,ty,tz,fov,height);
         else emit("camera",x,y,z,tx,ty,tz,fov);
+        if(webHost && webHost.audio) webHost.audio.setListener([x,y,z],[tx,ty,tz]);
         const unit=(x,y,z)=>{const d=Math.hypot(x,y,z)||1;return [x/d,y/d,z/d]};
         const cross=(a,b)=>unit(a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]);
         const f=unit(tx-x,ty-y,tz-z),r=cross(f,Math.abs(f[1])>.999?[0,0,-1]:[0,1,0]);
@@ -85,9 +87,216 @@
         });
         emit("loft",x,y,z,rows,color,yaw,pitch,roll);
     }
+
+    // ---------- Audio bridge ----------
+    function audioDispatch(op,a,b){
+        if(native && host && host.audio) host.audio(op,a===undefined?null:a,b===undefined?null:b);
+        else if(webHost && webHost.audio) webHost.audio.dispatch(op,a,b);
+    }
+    const audioApi=Object.freeze({
+        volume:(bus,val)=>audioDispatch("volume",String(bus||"master"),Number(val)),
+        mute:(bus,muted)=>audioDispatch("mute",String(bus||"master"),!!muted),
+        stopAll:()=>audioDispatch("stopAll",null,null),
+    });
+
+    // ---------- Save / Load bridge ----------
+    const memSaves=new Map();
+    const validSlot=s=>typeof s==="string"&&/^[A-Za-z0-9_-]{1,32}$/.test(s);
+    const saveApi=Object.freeze({
+        set:(slot,data,version=1)=>{
+            if(!validSlot(slot))return false;
+            if(native && host && host.save) return !!host.save("set",slot,data,Math.max(1,version|0));
+            if(webHost && webHost.save) return !!webHost.save.set(slot,data,Math.max(1,version|0));
+            const raw=encode({version:Math.max(1,version|0),updated_at:Math.floor(Date.now()/1000),data});
+            if(raw.length>262144||(!memSaves.has(slot)&&memSaves.size>=16))return false;
+            memSaves.set(slot,raw);
+            return true;
+        },
+        get:(slot,fallback=null)=>{
+            if(!validSlot(slot))return fallback;
+            if(native && host && host.save){
+                const r=host.save("get",slot,null,0);
+                return r===undefined||r===null?fallback:r;
+            }
+            if(webHost && webHost.save) return webHost.save.get(slot,fallback);
+            const raw=memSaves.get(slot);
+            if(!raw)return fallback;
+            try{return decode(raw).data;}catch{return fallback;}
+        },
+        meta:(slot)=>{
+            if(!validSlot(slot))return null;
+            if(native && host && host.save) return host.save("meta",slot,null,0);
+            if(webHost && webHost.save) return webHost.save.meta(slot);
+            const raw=memSaves.get(slot);
+            if(!raw)return null;
+            try{const o=decode(raw);return {version:o.version,updatedAt:o.updated_at,bytes:raw.length};}catch{return null;}
+        },
+        del:(slot)=>{
+            if(!validSlot(slot))return false;
+            if(native && host && host.save) return !!host.save("del",slot,null,0);
+            if(webHost && webHost.save) return !!webHost.save.del(slot);
+            return memSaves.delete(slot);
+        },
+        keys:()=>{
+            if(native && host && host.save) return host.save("keys","",null,0)||[];
+            if(webHost && webHost.save) return webHost.save.keys();
+            return Array.from(memSaves.keys()).sort();
+        },
+        clear:()=>{
+            if(native && host && host.save) host.save("clear","",null,0);
+            else if(webHost && webHost.save) webHost.save.clear();
+            else memSaves.clear();
+        },
+    });
+
+    // ---------- Animation State Machine, Tweens & Keyframe Tracks ----------
+    const EASE=Object.freeze({
+        linear:t=>t,
+        inQuad:t=>t*t,
+        outQuad:t=>t*(2-t),
+        inOutQuad:t=>t<.5?2*t*t:-1+(4-2*t)*t,
+        inCubic:t=>t*t*t,
+        outCubic:t=>1-Math.pow(1-t,3),
+        inOutCubic:t=>t<.5?4*t*t*t:1-Math.pow(-2*t+2,3)/2,
+        inQuart:t=>t*t*t*t,
+        outQuart:t=>1-Math.pow(1-t,4),
+        inOutQuart:t=>t<.5?8*t*t*t*t:1-Math.pow(-2*t+2,4)/2,
+        smoothstep:t=>t*t*(3-2*t),
+        outBack:t=>{const c=1.70158,u=t-1;return 1+(c+1)*u*u*u+c*u*u;},
+        outBounce:t=>t<1/2.75?7.5625*t*t:t<2/2.75?7.5625*(t-=1.5/2.75)*t+.75:t<2.5/2.75?7.5625*(t-=2.25/2.75)*t+.9375:7.5625*(t-=2.625/2.75)*t+.984375,
+        outElastic:t=>t<=0?0:t>=1?1:Math.pow(2,-10*t)*Math.sin((t*10-.75)*(2*Math.PI/3))+1,
+    });
+    const easeFn=e=>typeof e==="function"?e:(EASE[e]||EASE.linear);
+    function lerpVal(a,b,u){
+        if(typeof a==="number"&&typeof b==="number")return a+(b-a)*u;
+        if(Array.isArray(a)&&Array.isArray(b))return a.map((v,i)=>v+((b[i]??v)-v)*u);
+        if(a&&b&&typeof a==="object"&&typeof b==="object"){
+            const out={};
+            for(const k of Object.keys(a))out[k]=typeof a[k]==="number"&&typeof b[k]==="number"?a[k]+(b[k]-a[k])*u:a[k];
+            return out;
+        }
+        return u<.5?a:b;
+    }
+    const tweens=new Map();
+    function stepTweens(dt){
+        for(const [id,tw] of tweens){
+            tw.t=Math.min(tw.dur,tw.t+dt);
+            const u=tw.dur>0?tw.t/tw.dur:1;
+            tw.val=lerpVal(tw.from,tw.to,tw.ease(u));
+            if(tw.t>=tw.dur)tw.done=true;
+        }
+    }
+    function sampleTrack(keys,t,loop=false){
+        if(!Array.isArray(keys)||keys.length===0)return 0;
+        if(keys.length===1)return keys[0].v;
+        const first=keys[0].t, last=keys[keys.length-1].t, span=last-first;
+        if(loop&&span>1e-6)t=first+(((t-first)%span)+span)%span;
+        if(t<=first)return keys[0].v;
+        if(t>=last)return keys[keys.length-1].v;
+        for(let i=0;i<keys.length-1;i++){
+            const a=keys[i], b=keys[i+1];
+            if(t>=a.t&&t<=b.t){
+                const u=(t-a.t)/Math.max(1e-6,b.t-a.t);
+                return lerpVal(a.v,b.v,easeFn(b.ease||a.ease)(u));
+            }
+        }
+        return keys[keys.length-1].v;
+    }
+    function createMachine(cfg={}){
+        const states=cfg.states||{};
+        const transitions=Array.isArray(cfg.transitions)?cfg.transitions:[];
+        const params={...(cfg.params||{})};
+        const triggers=new Set();
+        let state=cfg.initial||Object.keys(states)[0]||"idle";
+        let prev=null, time=0, prevTime=0, blendElapsed=0, blendDur=0;
+        function go(next,blend=0){
+            if(!states[next]||next===state)return false;
+            prev=state;
+            prevTime=time;
+            state=next;
+            time=0;
+            blendDur=Math.max(0,Number(blend)||0);
+            blendElapsed=0;
+            return true;
+        }
+        function update(dt){
+            const events=[];
+            const cur=states[state]||{};
+            const speed=Number(cur.speed??1);
+            const dur=Math.max(1e-4,Number(cur.duration??1));
+            const loop=cur.loop!==false;
+            const prevT=time;
+            time+=Math.max(0,dt)*speed;
+            if(blendDur>0){
+                blendElapsed=Math.min(blendDur,blendElapsed+Math.max(0,dt));
+                if(blendElapsed>=blendDur){prev=null;blendDur=0;}
+            }
+            if(Array.isArray(cur.events)){
+                const wrapped=loop&&time>=dur;
+                const tNow=loop?time%dur:Math.min(time,dur);
+                for(const ev of cur.events){
+                    const at=Number(ev.at);
+                    const fired=wrapped?(at>prevT&&at<=dur)||(at>=0&&at<=tNow):(at>prevT&&at<=tNow);
+                    if(fired&&ev.name)events.push(ev.name);
+                }
+            }
+            if(loop){
+                if(time>=dur)time%=dur;
+            }else if(time>=dur){
+                time=dur;
+                if(cur.next&&states[cur.next])go(cur.next,cur.nextBlend||0.12);
+            }
+            for(const tr of transitions){
+                if(tr.from!=="*"&&tr.from!==state)continue;
+                const ok=typeof tr.when==="function"
+                    ? !!tr.when(params,{state,time,normalized:time/dur,trigger:n=>triggers.has(n)})
+                    : tr.trigger?triggers.has(tr.trigger):false;
+                if(ok&&go(tr.to,tr.blend||0))break;
+            }
+            triggers.clear();
+            return events;
+        }
+        return {
+            get state(){return state;},
+            get prev(){return prev;},
+            get time(){return time;},
+            get normalized(){const d=Math.max(1e-4,Number((states[state]||{}).duration??1));return Math.min(1,time/d);},
+            get blend(){return blendDur>0?Math.min(1,blendElapsed/blendDur):1;},
+            get params(){return params;},
+            set(k,v){params[k]=v;},
+            trigger(name){triggers.add(String(name));},
+            go,
+            update,
+            pose(){
+                const cur=states[state]||{};
+                return {clip:cur.clip!=null?cur.clip:state,time,loop:cur.loop!==false,blend:blendDur>0?blendElapsed/blendDur:1};
+            },
+        };
+    }
+    const animApi=Object.freeze({
+        ease:EASE,
+        track:sampleTrack,
+        machine:createMachine,
+        tween:(id,from,to,dur=0.25,ease="outCubic")=>{
+            const key=String(id);
+            tweens.set(key,{from,to,dur:Math.max(0,Number(dur)||0),t:0,val:from,ease:easeFn(ease),done:dur<=0});
+            if(dur<=0)tweens.get(key).val=to;
+            return tweens.get(key).val;
+        },
+        value:(id,fallback=0)=>{const tw=tweens.get(String(id));return tw?tw.val:fallback;},
+        done:(id)=>{const tw=tweens.get(String(id));return !tw||tw.done;},
+        step:stepTweens,
+    });
+
     const gfx=Object.freeze({
         width:W, height:H, has:role=>art.has(role), ray,
         camera,project,unprojectY,param,sweepCircle,loft,
+        sfx:(spec,opts)=>audioDispatch("sfx",spec,opts||{}),
+        bgm:(spec,opts)=>audioDispatch("bgm",spec,opts||{}),
+        bgmStop:(fade=0.25)=>audioDispatch("bgmStop",Number(fade),null),
+        audio:audioApi,
+        save:saveApi,
+        anim:animApi,
         swim:(role,x,y,z,size,yaw=0,pitch=0,roll=0,phase=0)=>emit("swim",role,x,y,z,size,yaw,pitch,roll,phase),
         ellipsoid:(x,y,z,rx,ry,rz,color,yaw=0,pitch=0,roll=0)=>emit("ellipsoid",x,y,z,rx,ry,rz,color,yaw,pitch,roll),
         ortho:(x,y,z,tx,ty,tz,height=12)=>camera(x,y,z,tx,ty,tz,60,Math.max(.01,Math.min(20000,height))),
@@ -98,7 +307,10 @@
         cylinder:(x,y,z,r,h,color,yaw=0,pitch=0,roll=0)=>emit("cylinder",x,y,z,r,h,color,yaw,pitch,roll),
         cone:(x,y,z,r,h,color,yaw=0,pitch=0,roll=0)=>emit("cone",x,y,z,r,h,color,yaw,pitch,roll),
         ring3d:(x,y,z,r,h,color,yaw=0,pitch=0,roll=0)=>emit("ring3d",x,y,z,r,h,color,yaw,pitch,roll),
-        model:(role,x,y,z,size,yaw=0,pitch=0,roll=0)=>emit("model",role,x,y,z,size,yaw,pitch,roll),
+        model:(role,x,y,z,size,yaw=0,pitch=0,roll=0,anim=null)=>
+            anim&&typeof anim==="object"
+                ? emit("model",role,x,y,z,size,yaw,pitch,roll,valueOr(anim.clip,0),valueOr(anim.time,0),anim.loop!==false)
+                : emit("model",role,x,y,z,size,yaw,pitch,roll),
         rect:native ? host.rect
                     : (x,y,w,h,color,r=0)=>emit("rect",x,y,w,h,color,r),
         strokeRect:(x,y,w,h,color,r=0,width=2)=>emit("strokeRect",x,y,w,h,color,r,width),
@@ -128,6 +340,7 @@
         const empty = Object.freeze({});
         const input = { down: empty, hit: empty, mx: 0, my: 0, dx: 0, dy: 0, fire: false, click: false, touch: false };
         return function(dt, mx, my, dx, dy, fire, click, down, hit) {
+            stepTweens(dt);
             input.mx = mx;
             input.my = my;
             input.dx = dx;
@@ -141,6 +354,7 @@
         };
     }
     const tick = function(dt, keys, observe) {
+        stepTweens(dt);
         output.length=0;
         calls=0;
         const input=decode(keys);

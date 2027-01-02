@@ -111,6 +111,192 @@ pub fn build(
     Ok(info)
 }
 
+pub(crate) struct RichPools {
+    pub shapes: Vec<Vec<u8>>,
+    pub uvs: Vec<Vec<u8>>,
+    pub textures: Vec<(usize, Vec<u8>)>,
+}
+
+impl RichPools {
+    pub(crate) fn new() -> Self {
+        Self { shapes: vec![], uvs: vec![], textures: vec![] }
+    }
+}
+
+fn encode_texture_png(tex: &jian_ui::scene3d::Texture3d) -> Result<Vec<u8>> {
+    let [w, h] = tex.size();
+    let img = image::RgbaImage::from_raw(w, h, tex.pixels().to_vec())
+        .ok_or_else(|| anyhow::anyhow!("Invalid texture dimensions"))?;
+    let mut buf = Vec::new();
+    img.write_to(&mut std::io::Cursor::new(&mut buf), image::ImageFormat::Png)?;
+    Ok(buf)
+}
+
+fn pack_shape_bytes(
+    mesh: &jian_ui::scene3d::Mesh3d,
+    transform: jian_ui::scene3d::Mat4,
+    bake_texture_into_vc: bool,
+    min: &mut Vec3,
+    max: &mut Vec3,
+) -> Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    let count = mesh.positions().len();
+    bytes.extend((count as u32).to_le_bytes());
+    for (i, xyz) in mesh.positions().iter().enumerate() {
+        let p = transform.transform_point3((*xyz).into());
+        *min = min.min(p);
+        *max = max.max(p);
+        for x in xyz {
+            bytes.extend(x.to_le_bytes());
+        }
+        let normal = mesh.normals().map_or([0., 1., 0.], |norm| norm[i]);
+        for v in normal {
+            bytes.push((v.clamp(-1., 1.) * 127.).round() as i8 as u8);
+        }
+        let color = if bake_texture_into_vc {
+            package::vertex_color(mesh, i)
+        } else if let Some(c) = mesh.colors().and_then(|a| a.get(i)) {
+            Vec3::new(c[0] as f32, c[1] as f32, c[2] as f32) / 255.
+        } else {
+            Vec3::ONE
+        };
+        for v in color.to_array() {
+            bytes.push((v.clamp(0., 1.) * 255.).round() as u8);
+        }
+        bytes.extend([0u8; 2]);
+    }
+    for &i in mesh.indices() {
+        if count > 65535 {
+            bytes.extend(i.to_le_bytes());
+        } else {
+            bytes.extend((i as u16).to_le_bytes());
+        }
+    }
+    Ok(bytes)
+}
+
+fn intern_bytes(pool: &mut Vec<Vec<u8>>, bytes: Vec<u8>) -> usize {
+    match pool.iter().position(|b| *b == bytes) {
+        Some(i) => i,
+        None => {
+            pool.push(bytes);
+            pool.len() - 1
+        }
+    }
+}
+
+/// Rich v2-compatible mesh packing: keeps v1 20-byte vertex/index buffers untouched
+/// while optionally attaching UV buffers, deduplicated albedo textures, and PBR finish.
+pub(crate) fn compact_rich(objects: &[Object3d], pools: &mut RichPools) -> Result<Value> {
+    let mut min = Vec3::splat(f32::INFINITY);
+    let mut max = -min;
+    let mut pieces = vec![];
+    let mut n = 0usize;
+    let round6 = |v: &[f32]| v.iter().map(|x| (*x as f64 * 1e6).round() / 1e6).collect::<Vec<_>>();
+    for obj in objects {
+        let mesh = &obj.mesh;
+        n += mesh.positions().len();
+        ensure!(n < 4_000_000, tr("场景过大", "Scene too large"));
+        let has_uv_tex = mesh.texture().is_some() && mesh.uvs().is_some();
+        let bytes = pack_shape_bytes(mesh, obj.transform, !has_uv_tex, &mut min, &mut max)?;
+        let id = intern_bytes(&mut pools.shapes, bytes);
+        let norm = obj.transform.inverse().transpose();
+        ensure!(norm.is_finite(), tr("模型变换无效", "Invalid model transform"));
+
+        let mut extra = serde_json::Map::new();
+        if has_uv_tex && let (Some(tex), Some(uvs)) = (mesh.texture(), mesh.uvs()) {
+            let alloc_id = tex.allocation_id();
+            let tex_id = match pools.textures.iter().position(|(a, _)| *a == alloc_id) {
+                Some(idx) => idx,
+                None => {
+                    let png = encode_texture_png(tex)?;
+                    pools.textures.push((alloc_id, png));
+                    pools.textures.len() - 1
+                }
+            };
+            let mut uv_bytes = Vec::with_capacity(uvs.len() * 8);
+            for uv in uvs {
+                uv_bytes.extend_from_slice(&uv[0].to_le_bytes());
+                uv_bytes.extend_from_slice(&uv[1].to_le_bytes());
+            }
+            let uv_id = intern_bytes(&mut pools.uvs, uv_bytes);
+            extra.insert("tex".into(), json!(tex_id));
+            extra.insert("uv".into(), json!(uv_id));
+        }
+        if let Some(f) = mesh.finish() {
+            extra.insert("pbr".into(), json!(round6(&[f.metallic, f.roughness, f.emission, f.opacity])));
+        }
+        if extra.is_empty() {
+            pieces.push(json!([
+                id,
+                round6(&obj.transform.to_cols_array()),
+                round6(&norm.to_cols_array()),
+                round6(&[obj.color.r, obj.color.g, obj.color.b])
+            ]));
+        } else {
+            pieces.push(json!([
+                id,
+                round6(&obj.transform.to_cols_array()),
+                round6(&norm.to_cols_array()),
+                round6(&[obj.color.r, obj.color.g, obj.color.b]),
+                Value::Object(extra)
+            ]));
+        }
+    }
+    Ok(json!({
+        "center": ((min + max) * 0.5).to_array(),
+        "radius": (max - min).max_element().max(0.01) * 0.5,
+        "parts": pieces
+    }))
+}
+
+/// Bake imported GLB animation clips for portable Web/WeChat playback without
+/// shipping a full glTF parser or skinning engine in JS.
+pub(crate) fn bake_anims(imp: &crate::imported::Imported, pools: &mut RichPools) -> Result<Value> {
+    if imp.clip_metas.is_empty() {
+        return Ok(Value::Null);
+    }
+    let total_verts: usize = imp.pieces.iter().map(|p| p.mesh.positions().len()).sum();
+    let bake_skin = imp.joints > 0 && total_verts <= 4096;
+    let round4 = |v: &[f32]| v.iter().map(|x| (*x as f64 * 1e4).round() / 1e4).collect::<Vec<_>>();
+    let mut anims = Vec::new();
+    for clip in imp.clip_metas.iter().take(8) {
+        let samples = if clip.duration <= 0.001 { 1usize } else { 12usize };
+        let mut frames = Vec::with_capacity(samples);
+        let mut shape_frames: Vec<Vec<usize>> = Vec::new();
+        for s in 0..samples {
+            let t = if samples == 1 { 0. } else { clip.duration * (s as f32 / (samples - 1) as f32) };
+            let posed = imp.pose_clip(None, Some(clip.index), t, false)?;
+            let mats: Vec<_> = posed.iter().map(|o| round4(&o.transform.to_cols_array())).collect();
+            frames.push(mats);
+            if bake_skin {
+                let pool_bytes: usize = pools.shapes.iter().map(Vec::len).sum();
+                if pool_bytes < 1_200_000 {
+                    let mut ids = Vec::with_capacity(posed.len());
+                    let mut min = Vec3::splat(f32::INFINITY);
+                    let mut max = -min;
+                    for o in &posed {
+                        let has_uv_tex = o.mesh.texture().is_some() && o.mesh.uvs().is_some();
+                        let b = pack_shape_bytes(&o.mesh, o.transform, !has_uv_tex, &mut min, &mut max)?;
+                        ids.push(intern_bytes(&mut pools.shapes, b));
+                    }
+                    shape_frames.push(ids);
+                }
+            }
+        }
+        let mut entry = json!({
+            "name": clip.name,
+            "duration": (clip.duration as f64 * 1e4).round() / 1e4,
+            "frames": frames
+        });
+        if shape_frames.len() == samples {
+            entry["shapes"] = json!(shape_frames);
+        }
+        anims.push(entry);
+    }
+    Ok(json!(anims))
+}
+
 // Shapes are shared across all actors. Store each local vertex buffer once, then
 // instance it using the original transform, inverse transpose and material per part.
 pub(crate) fn compact(objects: &[Object3d], pool: &mut Vec<Vec<u8>>) -> Result<Value> {

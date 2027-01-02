@@ -63,6 +63,9 @@ pub fn prototype(lib: &Library, plan: crate::design::Plan, name: Option<&str>) -
             *v = format!("art-{k}.{ext}");
             fs::copy(src, resources.join(v))?;
         }
+        for wav in lib.list_audio()? {
+            fs::copy(lib.path(&wav)?, resources.join(&wav))?;
+        }
         fs::write(resources.join("project.json"), serde_json::to_vec(&data)?)?;
         Ok(())
     })

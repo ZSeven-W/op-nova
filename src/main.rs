@@ -5,6 +5,7 @@ mod acp;
 mod android;
 mod api;
 mod art;
+mod audio;
 mod backdrop;
 mod battle;
 mod creator;
@@ -40,6 +41,7 @@ mod review;
 mod roblox;
 mod routing;
 mod samples;
+mod save;
 mod sculpt;
 mod setup;
 #[cfg(test)]
