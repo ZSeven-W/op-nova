@@ -347,16 +347,111 @@
     });
 
     const netCall=(op,args={})=>native&&host&&host.net?host.net(op,args):webHost&&webHost.net?webHost.net(op,args):null;
+    // Built-in deterministic rollback netcode (snapshot ring + input prediction + misprediction rewind/resim).
+    let rb=null;
+    function rbClone(v){return v===undefined?null:decode(encode(v));}
+    const rollbackApi=Object.freeze({
+        init:(cfg={})=>{
+            const players=Math.max(2,Math.min(8,(cfg.players|0)||2));
+            const maxRollback=Math.max(1,Math.min(30,(cfg.maxRollback|0)||8));
+            const inputDelay=Math.max(0,Math.min(8,(cfg.inputDelay|0)||0));
+            const localSlot=Math.max(0,Math.min(players-1,cfg.localSlot|0));
+            rb={
+                players,maxRollback,inputDelay,localSlot,
+                frame:0,confirmedFrame:-1,rollbacks:0,lastRollbackDepth:0,
+                snaps:new Map(),
+                confirmed:Array.from({length:players},()=>new Map()),
+                used:Array.from({length:players},()=>new Map()),
+                lastConfirmed:Array.from({length:players},()=>null),
+                dirtyFrom:Infinity,
+            };
+            return true;
+        },
+        feedRemote:(slot,frameNum,inputVal)=>{
+            if(!rb)return false;
+            const s=slot|0, f=frameNum|0;
+            if(s<0||s>=rb.players||s===rb.localSlot||f<0)return false;
+            const val=rbClone(inputVal);
+            rb.confirmed[s].set(f,val);
+            rb.lastConfirmed[s]=val;
+            if(f<rb.frame){
+                const prev=rb.used[s].get(f);
+                if(encode(prev)!==encode(val)&&f<rb.dirtyFrom)rb.dirtyFrom=f;
+            }
+            return true;
+        },
+        step:(localInput,cbs={})=>{
+            if(!rb)rollbackApi.init({});
+            const f=rb.frame;
+            const targetFrame=f+rb.inputDelay;
+            const loc=rbClone(localInput);
+            rb.confirmed[rb.localSlot].set(targetFrame,loc);
+            rb.lastConfirmed[rb.localSlot]=loc;
+            netCall("broadcast",{data:{__rb:1,slot:rb.localSlot,frame:targetFrame,input:loc}});
+            // Ingest any pending network rollback frames
+            const incoming=netCall("poll",{})||[];
+            for(const ev of incoming){
+                const d=ev&&ev.data;
+                if(d&&d.__rb===1)rollbackApi.feedRemote(d.slot,d.frame,d.input);
+            }
+            // Rewind & resimulate if a late remote input invalidated our prediction
+            const minSnap=Math.max(0,f-rb.maxRollback);
+            if(rb.dirtyFrom<f&&typeof cbs.load==="function"&&typeof cbs.advance==="function"){
+                const start=Math.max(minSnap,rb.dirtyFrom);
+                const snap=rb.snaps.get(start);
+                if(snap!==undefined){
+                    cbs.load(rbClone(snap));
+                    rb.rollbacks++;
+                    rb.lastRollbackDepth=f-start;
+                    for(let k=start;k<f;k++){
+                        if(typeof cbs.save==="function")rb.snaps.set(k,rbClone(cbs.save()));
+                        const frameInputs=new Array(rb.players);
+                        for(let p=0;p<rb.players;p++){
+                            const inp=rb.confirmed[p].has(k)?rb.confirmed[p].get(k):rb.lastConfirmed[p];
+                            rb.used[p].set(k,rbClone(inp));
+                            frameInputs[p]=rbClone(inp);
+                        }
+                        cbs.advance(frameInputs,k);
+                    }
+                }
+                rb.dirtyFrom=Infinity;
+            }
+            // Snapshot current frame before advancing
+            if(typeof cbs.save==="function")rb.snaps.set(f,rbClone(cbs.save()));
+            const frameInputs=new Array(rb.players);
+            let allConfirmed=true;
+            for(let p=0;p<rb.players;p++){
+                const has=rb.confirmed[p].has(f);
+                if(!has)allConfirmed=false;
+                const inp=has?rb.confirmed[p].get(f):rb.lastConfirmed[p];
+                rb.used[p].set(f,rbClone(inp));
+                frameInputs[p]=rbClone(inp);
+            }
+            if(typeof cbs.advance==="function")cbs.advance(frameInputs,f);
+            if(allConfirmed&&f>rb.confirmedFrame)rb.confirmedFrame=f;
+            rb.frame=f+1;
+            const prune=rb.frame-rb.maxRollback-4;
+            if(prune>=0){
+                rb.snaps.delete(prune);
+                for(let p=0;p<rb.players;p++){rb.confirmed[p].delete(prune);rb.used[p].delete(prune);}
+            }
+            return {frame:rb.frame,confirmedFrame:rb.confirmedFrame,rollbacks:rb.rollbacks,lastRollbackDepth:rb.lastRollbackDepth,predicted:!allConfirmed};
+        },
+        stats:()=>rb?{frame:rb.frame,confirmedFrame:rb.confirmedFrame,rollbacks:rb.rollbacks,lastRollbackDepth:rb.lastRollbackDepth}:null,
+        reset:()=>{rb=null;return true;},
+    });
     const netApi=Object.freeze({
         host:(cfg={})=>netCall("host",cfg),
         connect:(url,cfg={})=>netCall("connect",{url,...cfg}),
-        status:()=>netCall("status",{})||{connected:false,id:null,isHost:false,peers:[]},
+        ping:()=>!!netCall("ping",{}),
+        status:()=>netCall("status",{})||{connected:false,id:null,room:null,isHost:false,peers:[],rttMs:0,jitterMs:0},
         sync:(data)=>!!netCall("sync",{data}),
         broadcast:(data)=>!!netCall("broadcast",{data}),
         send:(to,data)=>!!netCall("send",{to,data}),
         poll:()=>netCall("poll",{})||[],
         state:()=>netCall("state",{}),
         close:()=>!!netCall("close",{}),
+        rollback:rollbackApi,
     });
     const shaderApi=Object.freeze({
         define:(name,expr)=>{
@@ -379,9 +474,14 @@
         }
         return levels[levels.length-1];
     }
+    const xrCall=(op,args={})=>native&&host&&host.xr?host.xr(op,args):webHost&&webHost.xr?webHost.xr(op,args):null;
+    const defaultXr=Object.freeze({active:false,mode:"off",head:{x:0,y:1.65,z:0,yaw:0,pitch:0,roll:0},hands:[]});
     const xrApi=Object.freeze({
         stereo:(ipd=0.064)=>emit("xr",Math.max(0.01,Math.min(0.3,Number(ipd)||0.064))),
-        off:()=>emit("xr",0),
+        off:()=>{xrCall("exit",{});emit("xr",0);},
+        enter:(ipd=0.064)=>{const v=Math.max(0.01,Math.min(0.3,Number(ipd)||0.064));emit("xr",v);return xrCall("enter",{ipd:v})||{active:true,mode:"stereo",ipd:v};},
+        exit:()=>{emit("xr",0);return xrCall("exit",{})||{active:false,mode:"off"};},
+        info:()=>xrCall("info",{})||{openxrAvailable:false,webxrAvailable:false,runtime:"stereo-fallback",active:false,mode:"off",ipd:0.064},
     });
 
     // ---------- Remappable Actions + Gamepad Rumble ----------
@@ -438,6 +538,7 @@
     function attachInputHelpers(inp){
         curInput=inp;
         if(!Array.isArray(inp.pads))inp.pads=[];
+        if(!inp.xr)inp.xr=xrCall("pose",{})||defaultXr;
         inp.action=(name)=>actionVal(inp,name,false)>0.35;
         inp.actionValue=(name)=>actionVal(inp,name,false);
         inp.actionHit=(name)=>actionVal(inp,name,true)>0.35;
@@ -686,6 +787,7 @@
             input.down = down || empty;
             input.hit = hit || empty;
             input.pads = Array.isArray(pads) ? pads : [];
+            input.xr = xrCall("pose", {}) || defaultXr;
             input.touch = false;
             step(dt, input, gfx);
         };

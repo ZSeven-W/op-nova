@@ -69,6 +69,7 @@ mod trial_tests;
 mod tuning;
 mod ui;
 mod update;
+mod xr;
 use anyhow::Result;
 use library::{Library, default_dir};
 fn main() -> Result<()> {
