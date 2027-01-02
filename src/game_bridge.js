@@ -1021,11 +1021,11 @@
         ring3d:(x,y,z,r,h,color,yaw=0,pitch=0,roll=0)=>emit("ring3d",x,y,z,r,h,color,yaw,pitch,roll),
         model:(role,x,y,z,size,yaw=0,pitch=0,roll=0,anim=null)=>
             anim&&typeof anim==="object"
-                ? emit("model",role,x,y,z,size,yaw,pitch,roll,valueOr(anim.clip,0),valueOr(anim.time,0),anim.loop!==false,anim.prevClip??null,valueOr(anim.prevTime,0),valueOr(anim.blend,1),anim.inPlace===true,anim.attach??null)
+                ? emit("model",role,x,y,z,size,yaw,pitch,roll,valueOr(anim.clip,0),valueOr(anim.time,0),anim.loop!==false,anim.prevClip??null,valueOr(anim.prevTime,0),valueOr(anim.blend,1),anim.inPlace===true,anim.attach??null,anim.cloth??null)
                 : emit("model",role,x,y,z,size,yaw,pitch,roll),
         modelFloor:(role,x,y,z,size,yaw=0,pitch=0,roll=0,anim=null)=>
             anim&&typeof anim==="object"
-                ? emit("modelFloor",role,x,y,z,size,yaw,pitch,roll,valueOr(anim.clip,0),valueOr(anim.time,0),anim.loop!==false,anim.prevClip??null,valueOr(anim.prevTime,0),valueOr(anim.blend,1),anim.inPlace!==false,anim.attach??null)
+                ? emit("modelFloor",role,x,y,z,size,yaw,pitch,roll,valueOr(anim.clip,0),valueOr(anim.time,0),anim.loop!==false,anim.prevClip??null,valueOr(anim.prevTime,0),valueOr(anim.blend,1),anim.inPlace!==false,anim.attach??null,anim.cloth??null)
                 : emit("modelFloor",role,x,y,z,size,yaw,pitch,roll),
         rect:native ? host.rect
                     : (x,y,w,h,color,r=0)=>emit("rect",x,y,w,h,color,r),

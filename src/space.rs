@@ -2037,7 +2037,7 @@ pub fn build_eye(
                         let blend = v.get(14).map(number).unwrap_or(1.0).clamp(0.0, 1.0);
                         let prev_val = v.get(12);
                         let has_prev = prev_val.is_some_and(|p| !p.is_null());
-                        if has_prev && blend > 0.001 && blend < 0.999 {
+                        let mut posed = if has_prev && blend > 0.001 && blend < 0.999 {
                             let prev_name = prev_val.and_then(Value::as_str);
                             let prev_idx = prev_val.and_then(Value::as_u64).map(|n| n as usize);
                             let prev_time = v.get(13).map(number).unwrap_or(0.0);
@@ -2057,7 +2057,7 @@ pub fn build_eye(
                                 adj_fit: cur_fit,
                                 prev: Some((prev_name, prev_idx, prev_time, prev_fit, blend)),
                             });
-                            Some(crate::imported::blend_poses(&prev, &cur, blend)?)
+                            crate::imported::blend_poses(&prev, &cur, blend)?
                         } else {
                             socket_ctx = Some(AnimSocketCtx {
                                 clip_name,
@@ -2067,8 +2067,20 @@ pub fn build_eye(
                                 adj_fit: cur_fit,
                                 prev: None,
                             });
-                            Some(cur)
+                            cur
+                        };
+                        if let Some(cloth_obj) = v.get(17).and_then(Value::as_object) {
+                            let params = crate::imported::ClothParams {
+                                speed: cloth_obj.get("speed").map(number).unwrap_or(0.0),
+                                turn: cloth_obj.get("turn").map(number).unwrap_or(0.0),
+                                glide: cloth_obj.get("glide").map(number).unwrap_or(0.0),
+                                swing: cloth_obj.get("swing").map(number).unwrap_or(0.0),
+                                wind: cloth_obj.get("wind").map(number).unwrap_or(0.25),
+                                time: cloth_obj.get("time").map(number).unwrap_or(time),
+                            };
+                            m.apply_cloth_flow(&mut posed, params)?;
                         }
+                        Some(m.expand_pbr_submeshes(&posed)?)
                     }
                     _ => None,
                 };

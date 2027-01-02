@@ -5,7 +5,7 @@ use crate::i18n::tr;
 use anyhow::{Context, Result, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use jian_ui::scene3d::{
-    Finish3d, Mat3, Mat4, Model3d, Object3d, Playback3d, Quat, Reflectance3d, Texture3d, Vec3,
+    Finish3d, Mat3, Mat4, Mesh3d, Model3d, Object3d, Playback3d, Quat, Reflectance3d, Texture3d, Vec3,
     decode_texture,
 };
 use serde::Serialize;
@@ -347,18 +347,29 @@ fn extract_bone_rig(bytes: &[u8]) -> BoneRig {
     BoneRig { names, parents, order, rest, clips }
 }
 
-/// Smoothly blend two transform matrices (`0.0 = a`, `1.0 = b`).
+/// Smoothly blend two transform matrices (`0.0 = a`, `1.0 = b`) with smoothstep easing.
 pub fn blend_mat4(a: Mat4, b: Mat4, alpha: f32) -> Mat4 {
-    let t = alpha.clamp(0.0, 1.0);
-    if t >= 0.999 {
+    let raw = alpha.clamp(0.0, 1.0);
+    if raw >= 0.999 {
         return b;
     }
-    if t <= 0.001 {
+    if raw <= 0.001 {
         return a;
     }
+    let t = raw * raw * (3.0 - 2.0 * raw);
     let (sa, ra, ta) = a.to_scale_rotation_translation();
     let (sb, rb, tb) = b.to_scale_rotation_translation();
     Mat4::from_scale_rotation_translation(sa.lerp(sb, t), ra.slerp(rb, t), ta.lerp(tb, t))
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ClothParams {
+    pub speed: f32,
+    pub turn: f32,
+    pub glide: f32,
+    pub swing: f32,
+    pub wind: f32,
+    pub time: f32,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -369,10 +380,54 @@ pub struct ClipMeta {
 }
 
 #[derive(Clone)]
+struct RmMap {
+    width: u32,
+    height: u32,
+    /// Packed `[roughness_u8, metallic_u8]` per texel.
+    rm: Vec<[u8; 2]>,
+}
+
+impl RmMap {
+    fn sample(&self, uv: [f32; 2]) -> (f32, f32) {
+        let u = uv[0].rem_euclid(1.0);
+        let v = uv[1].rem_euclid(1.0);
+        let x = ((u * self.width as f32) as u32).min(self.width.saturating_sub(1));
+        let y = ((v * self.height as f32) as u32).min(self.height.saturating_sub(1));
+        let px = self.rm[(y * self.width + x) as usize];
+        (px[0] as f32 / 255.0, px[1] as f32 / 255.0)
+    }
+}
+
+#[derive(Clone)]
 struct PartMaterial {
     finish: Option<Finish3d>,
     reflectance: Option<Reflectance3d>,
     unlit: bool,
+    rm_map: Option<RmMap>,
+    rough_factor: f32,
+    metal_factor: f32,
+}
+
+#[derive(Clone)]
+struct PartBucket {
+    vert_map: Vec<u32>,
+    indices: Vec<u32>,
+    finish: Finish3d,
+    reflectance: Reflectance3d,
+    unlit: bool,
+}
+
+struct PartRigGuard {
+    rest_max_edge: Vec<f32>,
+    neighbors: Vec<[u32; 6]>,
+    neighbor_counts: Vec<u8>,
+}
+
+struct PartMeta {
+    occlusion: Vec<f32>,
+    cloth_weights: Vec<f32>,
+    buckets: Vec<PartBucket>,
+    rig_guard: Option<PartRigGuard>,
 }
 
 pub struct Imported {
@@ -390,6 +445,7 @@ pub struct Imported {
     pub pbr_parts: usize,
     pub normal_mapped_parts: usize,
     materials: Vec<PartMaterial>,
+    part_metas: Vec<PartMeta>,
     bone_rig: BoneRig,
     rest_core_xz: [f32; 2],
     rest_min_y: f32,
@@ -447,13 +503,14 @@ fn measure_core_and_floor(pieces: &[Object3d]) -> ([f32; 2], f32, f32) {
 
 /// Smoothly blend two already-posed, fit-space object slices (`0.0 = from`, `1.0 = to`).
 pub fn blend_poses(from: &[Object3d], to: &[Object3d], alpha: f32) -> Result<Vec<Object3d>> {
-    let a = alpha.clamp(0.0, 1.0);
-    if a >= 0.999 || from.len() != to.len() {
+    let raw = alpha.clamp(0.0, 1.0);
+    if raw >= 0.999 || from.len() != to.len() {
         return Ok(to.to_vec());
     }
-    if a <= 0.001 {
+    if raw <= 0.001 {
         return Ok(from.to_vec());
     }
+    let a = raw * raw * (3.0 - 2.0 * raw);
     let mut out = Vec::with_capacity(to.len());
     for (pf, pt) in from.iter().zip(to.iter()) {
         let p0s = pf.mesh.positions();
@@ -553,36 +610,52 @@ fn decode_gltf_image(doc: &Value, bin: Option<&[u8]>, image_idx: usize) -> Optio
     Texture3d::streamed(raw, decode_texture).ok()
 }
 
-/// Sample average `(roughness, metallic)` from a glTF 2.0 `metallicRoughnessTexture`
-/// (green channel = roughness, blue channel = metallic).
-fn sample_metallic_roughness(doc: &Value, bin: Option<&[u8]>, image_idx: usize) -> Option<(f32, f32)> {
+/// Decode a compact `<= 256x256` `(roughness, metallic)` map AND its average `(r, m)` from a
+/// glTF 2.0 `metallicRoughnessTexture` (green channel = roughness, blue channel = metallic).
+fn decode_metallic_roughness(
+    doc: &Value,
+    bin: Option<&[u8]>,
+    image_idx: usize,
+) -> Option<(f32, f32, RmMap)> {
     let raw = decode_gltf_image_raw(doc, bin, image_idx)?;
-    let img = image::load_from_memory(&raw).ok()?.to_rgba8();
-    let pixels = img.as_raw();
+    let decoded = image::load_from_memory(&raw).ok()?;
+    let small = if decoded.width() > 256 || decoded.height() > 256 {
+        decoded.resize(256, 256, image::imageops::FilterType::Triangle)
+    } else {
+        decoded
+    };
+    let rgba = small.to_rgba8();
+    let (width, height) = rgba.dimensions();
+    let pixels = rgba.as_raw();
     let total = pixels.len() / 4;
     if total == 0 {
         return None;
     }
-    let step = (total / 4096).max(1);
+    let mut rm = Vec::with_capacity(total);
     let mut g_sum = 0u64;
     let mut b_sum = 0u64;
-    let mut count = 0u64;
-    for i in (0..total).step_by(step) {
-        g_sum += pixels[i * 4 + 1] as u64;
-        b_sum += pixels[i * 4 + 2] as u64;
-        count += 1;
+    for px in pixels.chunks_exact(4) {
+        g_sum += px[1] as u64;
+        b_sum += px[2] as u64;
+        rm.push([px[1], px[2]]);
     }
-    if count == 0 {
-        return None;
-    }
-    let denom = (count * 255) as f32;
-    Some(((g_sum as f32 / denom).clamp(0.08, 1.0), (b_sum as f32 / denom).clamp(0.0, 1.0)))
+    let denom = (total as u64 * 255) as f32;
+    let avg_r = (g_sum as f32 / denom).clamp(0.08, 1.0);
+    let avg_m = (b_sum as f32 / denom).clamp(0.0, 1.0);
+    Some((avg_r, avg_m, RmMap { width, height, rm }))
 }
 
 /// Walk the glTF active scene in the exact same order as `jian_ui::scene3d::Model3d`
 /// so every primitive maps 1:1 to its authored PBR parameters and optional normal map.
 fn extract_materials(bytes: &[u8], part_count: usize) -> Vec<PartMaterial> {
-    let empty = || PartMaterial { finish: None, reflectance: None, unlit: false };
+    let empty = || PartMaterial {
+        finish: None,
+        reflectance: None,
+        unlit: false,
+        rm_map: None,
+        rough_factor: 1.0,
+        metal_factor: 1.0,
+    };
     let Some((doc, bin)) = split_gltf(bytes) else {
         return vec![empty(); part_count];
     };
@@ -641,7 +714,7 @@ fn extract_materials(bytes: &[u8], part_count: usize) -> Vec<PartMaterial> {
     }
 
     let mut normal_cache = std::collections::BTreeMap::<usize, Option<Texture3d>>::new();
-    let mut rm_cache = std::collections::BTreeMap::<usize, Option<(f32, f32)>>::new();
+    let mut rm_cache = std::collections::BTreeMap::<usize, Option<(f32, f32, RmMap)>>::new();
     let mut out = Vec::with_capacity(part_count);
 
     for (ni, node) in nodes.iter().enumerate() {
@@ -681,28 +754,34 @@ fn extract_materials(bytes: &[u8], part_count: usize) -> Vec<PartMaterial> {
                     .and_then(|t| t.get("source"))
                     .and_then(Value::as_u64)
                     .and_then(|si| {
-                        *rm_cache
+                        rm_cache
                             .entry(si as usize)
-                            .or_insert_with(|| sample_metallic_roughness(&doc, bin, si as usize))
+                            .or_insert_with(|| decode_metallic_roughness(&doc, bin, si as usize))
+                            .clone()
                     });
                 let default_m = if rm_sample.is_some() { 1.0 } else { 0.0 };
                 let default_r = if rm_sample.is_some() { 1.0 } else { 0.75 };
-                let mut metallic = pbr
+                let metal_factor = pbr
                     .and_then(|p| p.get("metallicFactor"))
                     .and_then(Value::as_f64)
                     .map(|v| v as f32)
                     .unwrap_or(default_m)
                     .clamp(0., 1.);
-                let mut roughness = pbr
+                let rough_factor = pbr
                     .and_then(|p| p.get("roughnessFactor"))
                     .and_then(Value::as_f64)
                     .map(|v| v as f32)
                     .unwrap_or(default_r)
                     .clamp(0., 1.);
-                if let Some((tex_r, tex_m)) = rm_sample {
+                let mut metallic = metal_factor;
+                let mut roughness = rough_factor;
+                let rm_map = if let Some((tex_r, tex_m, map)) = rm_sample {
                     roughness = (roughness * tex_r).clamp(0.08, 1.0);
                     metallic = (metallic * tex_m).clamp(0.0, 1.0);
-                }
+                    Some(map)
+                } else {
+                    None
+                };
                 let emission = m
                     .get("emissiveFactor")
                     .and_then(Value::as_array)
@@ -766,7 +845,7 @@ fn extract_materials(bytes: &[u8], part_count: usize) -> Vec<PartMaterial> {
 
                 let has_any_pbr = has_metallic
                     || has_roughness
-                    || rm_sample.is_some()
+                    || rm_map.is_some()
                     || emission > 0.
                     || opacity < 0.999
                     || normal_map.is_some()
@@ -779,7 +858,14 @@ fn extract_materials(bytes: &[u8], part_count: usize) -> Vec<PartMaterial> {
                     normal_scale,
                     normal_map,
                 });
-                out.push(PartMaterial { finish, reflectance: has_refl.then_some(refl), unlit });
+                out.push(PartMaterial {
+                    finish,
+                    reflectance: has_refl.then_some(refl),
+                    unlit,
+                    rm_map,
+                    rough_factor,
+                    metal_factor,
+                });
             } else {
                 out.push(empty());
             }
@@ -818,6 +904,9 @@ fn apply_material(object: &mut Object3d, name: &str, mat: &PartMaterial) -> Resu
         if finish.normal_map.is_some() && object.mesh.uvs().is_none() {
             finish.normal_map = None;
         }
+        if finish.normal_map.is_some() {
+            finish.normal_scale = (finish.normal_scale * 1.45).clamp(0.0, 3.2);
+        }
         object.mesh = object.mesh.clone().with_finish(finish).map_err(anyhow::Error::msg)?;
     }
     if let Some(refl) = mat.reflectance {
@@ -830,6 +919,465 @@ fn apply_material(object: &mut Object3d, name: &str, mat: &PartMaterial) -> Resu
         object.mesh = object.mesh.clone().with_texture(tex).map_err(anyhow::Error::msg)?;
     }
     Ok(())
+}
+
+fn smoothstep_f32(e0: f32, e1: f32, x: f32) -> f32 {
+    let t = ((x - e0) / (e1 - e0)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// Compute per-vertex geometric fold/crease ambient occlusion (`0.58..=1.0`) from mesh concavity
+/// and underside orientation so cloth pleats, capes, collars, and armor seams show sculpted depth.
+fn compute_vertex_occlusion(object: &Object3d) -> Vec<f32> {
+    let pos = object.mesh.positions();
+    let n = pos.len();
+    if n == 0 {
+        return Vec::new();
+    }
+    let idx = object.mesh.indices();
+    let mut normals = vec![Vec3::ZERO; n];
+    if let Some(ns) = object.mesh.normals() {
+        for (dst, src) in normals.iter_mut().zip(ns) {
+            *dst = Vec3::from(*src).normalize_or_zero();
+        }
+    } else {
+        for tri in idx.chunks_exact(3) {
+            let (a, b, c) = (tri[0] as usize, tri[1] as usize, tri[2] as usize);
+            if a < n && b < n && c < n {
+                let fnrm = (Vec3::from(pos[b]) - Vec3::from(pos[a]))
+                    .cross(Vec3::from(pos[c]) - Vec3::from(pos[a]));
+                normals[a] += fnrm;
+                normals[b] += fnrm;
+                normals[c] += fnrm;
+            }
+        }
+        for v in &mut normals {
+            *v = v.normalize_or_zero();
+        }
+    }
+    let mut nb_sum = vec![Vec3::ZERO; n];
+    let mut edge_sum = vec![0.0f32; n];
+    let mut nb_cnt = vec![0u32; n];
+    for tri in idx.chunks_exact(3) {
+        let vs = [tri[0] as usize, tri[1] as usize, tri[2] as usize];
+        if vs[0] >= n || vs[1] >= n || vs[2] >= n {
+            continue;
+        }
+        let ps = [Vec3::from(pos[vs[0]]), Vec3::from(pos[vs[1]]), Vec3::from(pos[vs[2]])];
+        for e in 0..3 {
+            let u = vs[e];
+            let v = vs[(e + 1) % 3];
+            let d = ps[e].distance(ps[(e + 1) % 3]);
+            nb_sum[u] += ps[(e + 1) % 3];
+            edge_sum[u] += d;
+            nb_cnt[u] += 1;
+            nb_sum[v] += ps[e];
+            edge_sum[v] += d;
+            nb_cnt[v] += 1;
+        }
+    }
+    let mut occ = vec![1.0f32; n];
+    for i in 0..n {
+        if nb_cnt[i] == 0 {
+            continue;
+        }
+        let avg_nb = nb_sum[i] / (nb_cnt[i] as f32);
+        let avg_e = (edge_sum[i] / (nb_cnt[i] as f32)).max(1e-5);
+        let lap = avg_nb - Vec3::from(pos[i]);
+        let conc = (lap.dot(normals[i]) / avg_e).clamp(-0.5, 1.4);
+        let mut v = (1.0 - conc.max(0.0) * 0.36).clamp(0.58, 1.0);
+        if normals[i].y < -0.15 {
+            v *= (1.0 - (-normals[i].y - 0.15) * 0.24).clamp(0.76, 1.0);
+        }
+        occ[i] = v.clamp(0.56, 1.0);
+    }
+    // One-pass neighbor blur keeps fold shading silky with zero triangle faceting.
+    let mut smooth_sum = vec![0.0f32; n];
+    for tri in idx.chunks_exact(3) {
+        let vs = [tri[0] as usize, tri[1] as usize, tri[2] as usize];
+        if vs[0] >= n || vs[1] >= n || vs[2] >= n {
+            continue;
+        }
+        for e in 0..3 {
+            let u = vs[e];
+            let v = vs[(e + 1) % 3];
+            smooth_sum[u] += occ[v];
+            smooth_sum[v] += occ[u];
+        }
+    }
+    for i in 0..n {
+        if nb_cnt[i] > 0 {
+            let nb_avg = smooth_sum[i] / (nb_cnt[i] as f32);
+            occ[i] = (occ[i] * 0.62 + nb_avg * 0.38).clamp(0.56, 1.0);
+        }
+    }
+    occ
+}
+
+/// Build neighbor topology & rest edge lengths so runaway single-vertex skinning spikes
+/// can be sanitized automatically on posed frames.
+fn build_rig_guard(object: &Object3d) -> PartRigGuard {
+    let pos = object.mesh.positions();
+    let n = pos.len();
+    let mut rest_max_edge = vec![0.0f32; n];
+    let mut neighbors = vec![[0u32; 6]; n];
+    let mut neighbor_counts = vec![0u8; n];
+    let mut add_nb = |u: usize, v: usize, d: f32| {
+        if d > rest_max_edge[u] {
+            rest_max_edge[u] = d;
+        }
+        let cnt = neighbor_counts[u] as usize;
+        if cnt < 6 && !neighbors[u][..cnt].contains(&(v as u32)) {
+            neighbors[u][cnt] = v as u32;
+            neighbor_counts[u] = (cnt + 1) as u8;
+        }
+    };
+    for tri in object.mesh.indices().chunks_exact(3) {
+        let vs = [tri[0] as usize, tri[1] as usize, tri[2] as usize];
+        if vs[0] >= n || vs[1] >= n || vs[2] >= n {
+            continue;
+        }
+        let ps = [Vec3::from(pos[vs[0]]), Vec3::from(pos[vs[1]]), Vec3::from(pos[vs[2]])];
+        for e in 0..3 {
+            let u = vs[e];
+            let v = vs[(e + 1) % 3];
+            let d = ps[e].distance(ps[(e + 1) % 3]);
+            add_nb(u, v, d);
+            add_nb(v, u, d);
+        }
+    }
+    PartRigGuard { rest_max_edge, neighbors, neighbor_counts }
+}
+
+/// Repair single-vertex or multi-vertex skinning spikes (e.g., stray ribbon/hem vertices
+/// left bound to `BoneRoot` during root-motion travel) by flagging vertices that stretch far
+/// past their rest neighborhood or outside the posed torso reach envelope, then pulling them
+/// iteratively onto adjacent valid vertices.
+fn sanitize_posed_spikes(
+    object: &mut Object3d,
+    guard: &PartRigGuard,
+    posed_center: Vec3,
+    height_span: f32,
+) -> Result<()> {
+    let pos = object.mesh.positions();
+    let n = pos.len();
+    if n != guard.rest_max_edge.len() || n == 0 {
+        return Ok(());
+    }
+    let min_thresh = (height_span * 0.065).max(1e-3);
+    let max_reach = (height_span * 1.18).max(1e-2);
+    let mut bad = vec![false; n];
+    let mut any_bad = false;
+    for v in 0..n {
+        let pv = Vec3::from(pos[v]);
+        if !pv.is_finite() || pv.distance(posed_center) > max_reach {
+            bad[v] = true;
+            any_bad = true;
+            continue;
+        }
+        let cnt = guard.neighbor_counts[v] as usize;
+        if cnt < 2 {
+            continue;
+        }
+        let thresh = (guard.rest_max_edge[v] * 4.0).max(min_thresh);
+        let mut stretched = 0usize;
+        for &nb in &guard.neighbors[v][..cnt] {
+            if pv.distance(Vec3::from(pos[nb as usize])) > thresh {
+                stretched += 1;
+            }
+        }
+        if stretched * 2 >= cnt {
+            bad[v] = true;
+            any_bad = true;
+        }
+    }
+    if !any_bad {
+        return Ok(());
+    }
+    let mut positions = pos.to_vec();
+    let mut resolved = bad.iter().map(|&b| !b).collect::<Vec<bool>>();
+    // Iteratively propagate valid neighbor positions across any multi-vertex stuck cluster.
+    for _ in 0..16 {
+        let mut changed = false;
+        let prev_resolved = resolved.clone();
+        let prev_pos = positions.clone();
+        for v in 0..n {
+            if resolved[v] {
+                continue;
+            }
+            let cnt = guard.neighbor_counts[v] as usize;
+            let mut sum = Vec3::ZERO;
+            let mut ok_cnt = 0usize;
+            for &nb in &guard.neighbors[v][..cnt] {
+                let ni = nb as usize;
+                if prev_resolved[ni] {
+                    sum += Vec3::from(prev_pos[ni]);
+                    ok_cnt += 1;
+                }
+            }
+            if ok_cnt > 0 {
+                positions[v] = (sum / (ok_cnt as f32)).to_array();
+                resolved[v] = true;
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    // Any completely disconnected stray island still unresolved collapses cleanly to posed_center.
+    for v in 0..n {
+        if !resolved[v] {
+            positions[v] = posed_center.to_array();
+        }
+    }
+    object.mesh = object.mesh.clone().with_positions(positions).map_err(anyhow::Error::msg)?;
+    Ok(())
+}
+
+/// Compute smooth per-vertex secondary cloth/cape/skirt/back-hair weights (`0.0..=1.0`)
+/// in rest pose, strictly keeping face, chest, hands, and feet rigid (`0.0`).
+fn compute_cloth_weights(
+    object: &Object3d,
+    core_xz: [f32; 2],
+    min_y: f32,
+    height_span: f32,
+    is_rigged: bool,
+) -> Vec<f32> {
+    let pos = object.mesh.positions();
+    let n = pos.len();
+    if !is_rigged || n == 0 || height_span <= 1e-4 {
+        return vec![0.0; n];
+    }
+    let inv_h = 1.0 / height_span;
+    let mut w = vec![0.0f32; n];
+    for i in 0..n {
+        let p = object.transform.transform_point3(Vec3::from(pos[i]));
+        let y01 = (p.y - min_y) * inv_h;
+        let rx = (p.x - core_xz[0]) * inv_h;
+        let rz = (p.z - core_xz[1]) * inv_h;
+        let rad = (rx * rx + rz * rz).sqrt();
+        // Back cape / long flowing back hair (local +X is front in Tripo rigs -> -X is back)
+        let back_cape = smoothstep_f32(0.042, 0.105, -rx)
+            * smoothstep_f32(0.80, 0.62, y01)
+            * smoothstep_f32(0.20, 0.30, y01)
+            * (1.0 - smoothstep_f32(0.20, 0.30, rz.abs()));
+        // Outer pleated skirt / coat-tail lower hem (never touching inner knees or feet)
+        let skirt_hem = smoothstep_f32(0.50, 0.34, y01)
+            * smoothstep_f32(0.20, 0.28, y01)
+            * smoothstep_f32(0.088, 0.150, rad);
+        w[i] = back_cape.max(skirt_hem).clamp(0.0, 1.0);
+    }
+    // Two Laplacian smoothing passes guarantee seamless transitions at waist & shoulders.
+    let idx = object.mesh.indices();
+    let mut sum = vec![0.0f32; n];
+    let mut cnt = vec![0u32; n];
+    for _ in 0..2 {
+        sum.fill(0.0);
+        cnt.fill(0);
+        for tri in idx.chunks_exact(3) {
+            let vs = [tri[0] as usize, tri[1] as usize, tri[2] as usize];
+            if vs[0] >= n || vs[1] >= n || vs[2] >= n {
+                continue;
+            }
+            for e in 0..3 {
+                let u = vs[e];
+                let v = vs[(e + 1) % 3];
+                sum[u] += w[v];
+                cnt[u] += 1;
+                sum[v] += w[u];
+                cnt[v] += 1;
+            }
+        }
+        for i in 0..n {
+            if cnt[i] > 0 {
+                w[i] = w[i] * 0.5 + (sum[i] / (cnt[i] as f32)) * 0.5;
+            }
+        }
+    }
+    w
+}
+
+/// Partition a single-material PBR primitive using its real `metallicRoughnessTexture`
+/// into up to 4 distinct material submeshes:
+/// 0 = Metallic gold/armor/trim, 1 = Glossy leather/boots/satin trim,
+/// 2 = Woven silk/satin dress & cloak, 3 = Soft velvet/matte cloth & skin.
+fn build_part_buckets(object: &Object3d, name: &str, mat: &PartMaterial) -> Vec<PartBucket> {
+    if matches!(name, "Nova Ceramic" | "Nova Alloy" | "Nova Crystal" | "Nova Lights" | "Nova Matte") {
+        return Vec::new();
+    }
+    let Some(rm_map) = &mat.rm_map else { return Vec::new() };
+    let Some(base_finish) = &mat.finish else { return Vec::new() };
+    let Some(uvs) = object.mesh.uvs() else { return Vec::new() };
+    let idx = object.mesh.indices();
+    if idx.len() < 36 {
+        return Vec::new();
+    }
+    let mut tri_buckets: [Vec<[u32; 3]>; 4] = Default::default();
+    let mut r_sum = [0.0f64; 4];
+    let mut m_sum = [0.0f64; 4];
+    for tri in idx.chunks_exact(3) {
+        let (i0, i1, i2) = (tri[0] as usize, tri[1] as usize, tri[2] as usize);
+        if i0 >= uvs.len() || i1 >= uvs.len() || i2 >= uvs.len() {
+            continue;
+        }
+        let u = (uvs[i0][0] + uvs[i1][0] + uvs[i2][0]) / 3.0;
+        let v = (uvs[i0][1] + uvs[i1][1] + uvs[i2][1]) / 3.0;
+        let (tr, tm) = rm_map.sample([u, v]);
+        let r = (tr * mat.rough_factor).clamp(0.08, 1.0);
+        let m = (tm * mat.metal_factor).clamp(0.0, 1.0);
+        let b = if m >= 0.28 {
+            0
+        } else if r < 0.34 {
+            1
+        } else if r < 0.60 {
+            2
+        } else {
+            3
+        };
+        tri_buckets[b].push([tri[0], tri[1], tri[2]]);
+        r_sum[b] += r as f64;
+        m_sum[b] += m as f64;
+    }
+    // Merge tiny (< 12 tris) buckets into nearest populated bucket to avoid micro-drawcalls.
+    let populated: Vec<usize> = (0..4).filter(|&b| tri_buckets[b].len() >= 12).collect();
+    if populated.len() < 2 {
+        return Vec::new();
+    }
+    for b in 0..4 {
+        if !tri_buckets[b].is_empty() && tri_buckets[b].len() < 12 {
+            let target = *populated.iter().min_by_key(|&&p| p.abs_diff(b)).unwrap();
+            let moved = std::mem::take(&mut tri_buckets[b]);
+            tri_buckets[target].extend(moved);
+            r_sum[target] += r_sum[b];
+            m_sum[target] += m_sum[b];
+            r_sum[b] = 0.0;
+            m_sum[b] = 0.0;
+        }
+    }
+    let vert_count = object.mesh.positions().len();
+    let base_ns = base_finish.normal_scale.max(0.8);
+    let mut out = Vec::new();
+    for b in 0..4 {
+        let tris = &tri_buckets[b];
+        if tris.is_empty() {
+            continue;
+        }
+        let avg_r = (r_sum[b] / tris.len() as f64) as f32;
+        let avg_m = (m_sum[b] / tris.len() as f64) as f32;
+        let mut remap = vec![u32::MAX; vert_count];
+        let mut vert_map = Vec::with_capacity(tris.len());
+        let mut indices = Vec::with_capacity(tris.len() * 3);
+        for tri in tris {
+            for &vi in tri {
+                let slot = &mut remap[vi as usize];
+                if *slot == u32::MAX {
+                    *slot = vert_map.len() as u32;
+                    vert_map.push(vi);
+                }
+                indices.push(*slot);
+            }
+        }
+        let (metallic, roughness, normal_scale, refl) = match b {
+            // 0: Brushed Gold / Metallic Trim, Armor Plates, Buckles & Jewels
+            0 => (
+                (avg_m * 1.45).clamp(0.76, 0.96),
+                (avg_r * 0.50).clamp(0.14, 0.30),
+                (base_ns * 1.75).clamp(0.0, 3.2),
+                Reflectance3d {
+                    specular: 1.0,
+                    clearcoat: 0.50,
+                    coat_roughness: 0.12,
+                    sheen: 0.0,
+                    sheen_roughness: 0.45,
+                    anisotropy: 0.25,
+                },
+            ),
+            // 1: Glossy Leather Boots, Belts, Straps & Lacquered Trim
+            1 => (
+                (avg_m * 0.35).clamp(0.0, 0.08),
+                (avg_r * 0.72).clamp(0.20, 0.34),
+                (base_ns * 1.80).clamp(0.0, 3.2),
+                Reflectance3d {
+                    specular: 1.0,
+                    clearcoat: 0.48,
+                    coat_roughness: 0.20,
+                    sheen: 0.22,
+                    sheen_roughness: 0.42,
+                    anisotropy: 0.52,
+                },
+            ),
+            // 2: Woven Silk / Satin Dress, Cloak & Flowing Cape (rich tactile fabric sheen + soft Fresnel rim)
+            2 => (
+                0.0,
+                (avg_r * 0.96).clamp(0.46, 0.62),
+                (base_ns * 2.25).clamp(0.0, 3.4),
+                Reflectance3d {
+                    specular: 0.92,
+                    clearcoat: 0.12,
+                    coat_roughness: 0.58,
+                    sheen: 0.65,
+                    sheen_roughness: 0.46,
+                    anisotropy: 0.78,
+                },
+            ),
+            // 3: Soft Velvet / Matte Wool / Skin (smooth continuity with silk bucket)
+            _ => (
+                0.0,
+                avg_r.clamp(0.62, 0.84),
+                (base_ns * 1.80).clamp(0.0, 3.2),
+                Reflectance3d {
+                    specular: 0.76,
+                    clearcoat: 0.08,
+                    coat_roughness: 0.74,
+                    sheen: 0.42,
+                    sheen_roughness: 0.56,
+                    anisotropy: 0.28,
+                },
+            ),
+        };
+        let mut finish = base_finish.clone();
+        finish.metallic = metallic;
+        finish.roughness = roughness;
+        finish.normal_scale = if finish.normal_map.is_some() { normal_scale } else { 0.0 };
+        out.push(PartBucket { vert_map, indices, finish, reflectance: refl, unlit: mat.unlit });
+    }
+    out
+}
+
+fn slice_bucket(object: &Object3d, bucket: &PartBucket, occlusion: &[f32]) -> Result<Object3d> {
+    let src_pos = object.mesh.positions();
+    let positions: Vec<[f32; 3]> = bucket.vert_map.iter().map(|&vi| src_pos[vi as usize]).collect();
+    let mut mesh = Mesh3d::new(positions, bucket.indices.clone()).map_err(anyhow::Error::msg)?;
+    if let Some(src_n) = object.mesh.normals() {
+        let normals: Vec<[f32; 3]> = bucket.vert_map.iter().map(|&vi| src_n[vi as usize]).collect();
+        mesh = mesh.with_normals(normals).map_err(anyhow::Error::msg)?;
+    }
+    if let Some(src_uv) = object.mesh.uvs() {
+        let uvs: Vec<[f32; 2]> = bucket.vert_map.iter().map(|&vi| src_uv[vi as usize]).collect();
+        mesh = mesh.with_uvs(uvs).map_err(anyhow::Error::msg)?;
+    }
+    if let Some(mut tex) = object.mesh.texture().cloned() {
+        if bucket.unlit {
+            tex.unlit = true;
+        }
+        mesh = mesh.with_texture(tex).map_err(anyhow::Error::msg)?;
+    }
+    if let Some(src_c) = object.mesh.colors() {
+        let colors: Vec<[u8; 4]> = bucket.vert_map.iter().map(|&vi| src_c[vi as usize]).collect();
+        mesh = mesh.with_colors(colors).map_err(anyhow::Error::msg)?;
+    }
+    if occlusion.len() == src_pos.len() {
+        let occ: Vec<f32> = bucket.vert_map.iter().map(|&vi| occlusion[vi as usize]).collect();
+        mesh = mesh.with_occlusion(occ).map_err(anyhow::Error::msg)?;
+    }
+    let mut finish = bucket.finish.clone();
+    if finish.normal_map.is_some() && mesh.uvs().is_none() {
+        finish.normal_map = None;
+    }
+    mesh = mesh.with_finish(finish).map_err(anyhow::Error::msg)?;
+    mesh = mesh.with_reflectance(bucket.reflectance).map_err(anyhow::Error::msg)?;
+    Ok(Object3d::new(object.id, mesh, object.transform, object.color))
 }
 
 impl Imported {
@@ -878,7 +1426,8 @@ impl Imported {
     }
 
     /// Compute the normalized `258`-unit socket transform of a named skeleton bone (e.g. `R_Hand`,
-    /// `Spine02`) at the exact quantized frame of `(clip, seconds)` with `adjusted_fit` applied.
+    /// `Spine02`) or midpoint of two bones (`L_Hand+R_Hand`) at the exact quantized frame of
+    /// `(clip, seconds)` with `adjusted_fit` applied.
     pub fn bone_socket(
         &self,
         clip_name: Option<&str>,
@@ -888,7 +1437,6 @@ impl Imported {
         adjusted_fit: Mat4,
         bone: &str,
     ) -> Option<Mat4> {
-        let node = self.bone_rig.find_bone(bone)?;
         let ci = self.resolve_clip(clip_name, clip_index);
         let quantized_t = if let Some(idx) = ci {
             let t = if seconds.is_finite() { seconds } else { 0. };
@@ -901,8 +1449,117 @@ impl Imported {
         } else {
             0.
         };
+        if let Some((a, b)) = bone.split_once('+') {
+            let na = self.bone_rig.find_bone(a)?;
+            let nb = self.bone_rig.find_bone(b)?;
+            let ma = adjusted_fit * self.bone_rig.eval_node_world(ci, quantized_t, looping, na);
+            let mb = adjusted_fit * self.bone_rig.eval_node_world(ci, quantized_t, looping, nb);
+            return Some(blend_mat4(ma, mb, 0.5));
+        }
+        let node = self.bone_rig.find_bone(bone)?;
         let world = self.bone_rig.eval_node_world(ci, quantized_t, looping, node);
         Some(adjusted_fit * world)
+    }
+
+    /// Apply real-time secondary cloth/cape/skirt/hair wind & inertia flow to a posed character
+    /// in normalized 258-unit fit space, recomputing smooth vertex normals so fabric sheen ripples.
+    pub fn apply_cloth_flow(&self, objects: &mut [Object3d], params: ClothParams) -> Result<()> {
+        for (obj, meta) in objects.iter_mut().zip(&self.part_metas) {
+            let weights = &meta.cloth_weights;
+            let src_pos = obj.mesh.positions();
+            if weights.len() != src_pos.len() || !weights.iter().any(|&w| w > 0.01) {
+                continue;
+            }
+            let n = src_pos.len();
+            let tf = obj.transform;
+            let m3 = Mat3::from_mat4(tf);
+            let nm = if m3.determinant().abs() > 1e-10 { m3.inverse().transpose() } else { m3 };
+            let freq = 5.4 + params.speed.abs() * 0.62 + params.glide.clamp(0.0, 1.5) * 4.8;
+            let drag_base = -(params.speed.clamp(0.0, 12.0) * 0.95
+                + params.glide.clamp(0.0, 1.5) * 7.6
+                + params.wind * 2.2);
+            let lift_base = params.glide.clamp(0.0, 1.5) * 4.2 + params.speed.clamp(0.0, 12.0) * 0.18;
+            let side_base = params.turn.clamp(-4.0, 4.0) * 3.8 + params.swing.clamp(-2.0, 2.0) * 5.8;
+            let wave_base = 1.2
+                + params.speed.clamp(0.0, 12.0) * 0.36
+                + params.glide.clamp(0.0, 1.5) * 3.2
+                + params.swing.abs().clamp(0.0, 2.0) * 2.2
+                + params.wind.abs() * 1.1;
+            let mut positions = Vec::with_capacity(n);
+            for i in 0..n {
+                let mut p = tf.transform_point3(Vec3::from(src_pos[i]));
+                let w = weights[i];
+                if w > 0.005 {
+                    let phase = params.time * freq - p.y * 0.062 + p.z * 0.052;
+                    let amp = wave_base * w;
+                    p.x +=
+                        drag_base * w + phase.sin() * amp + (phase * 1.78 + p.z * 0.075).cos() * amp * 0.40;
+                    p.y += lift_base * w + (phase * 0.92).cos() * amp * 0.26;
+                    p.z += side_base * w + (phase * 1.32 + p.y * 0.042).sin() * amp * 0.52;
+                }
+                positions.push(p.to_array());
+            }
+            // Recompute smooth vertex normals on displaced cloth triangles so silk/velvet highlights ripple live.
+            let new_norms = if let Some(ns) = obj.mesh.normals() {
+                ns.iter().map(|v| (nm * Vec3::from(*v)).normalize_or_zero()).collect::<Vec<_>>()
+            } else {
+                vec![Vec3::Y; n]
+            };
+            let mut cloth_acc = vec![Vec3::ZERO; n];
+            for tri in obj.mesh.indices().chunks_exact(3) {
+                let (a, b, c) = (tri[0] as usize, tri[1] as usize, tri[2] as usize);
+                if a >= n || b >= n || c >= n {
+                    continue;
+                }
+                if weights[a] <= 0.01 && weights[b] <= 0.01 && weights[c] <= 0.01 {
+                    continue;
+                }
+                let fnrm = (Vec3::from(positions[b]) - Vec3::from(positions[a]))
+                    .cross(Vec3::from(positions[c]) - Vec3::from(positions[a]));
+                cloth_acc[a] += fnrm;
+                cloth_acc[b] += fnrm;
+                cloth_acc[c] += fnrm;
+            }
+            let out_normals: Vec<[f32; 3]> = (0..n)
+                .map(|i| {
+                    if weights[i] > 0.01 && cloth_acc[i].length_squared() > 1e-10 {
+                        let cn = cloth_acc[i].normalize();
+                        let aligned = if cn.dot(new_norms[i]) < 0.0 { -cn } else { cn };
+                        new_norms[i]
+                            .lerp(aligned, weights[i].sqrt().clamp(0.0, 1.0))
+                            .normalize_or_zero()
+                            .to_array()
+                    } else {
+                        new_norms[i].to_array()
+                    }
+                })
+                .collect();
+            obj.mesh = obj
+                .mesh
+                .clone()
+                .with_positions(positions)
+                .map_err(anyhow::Error::msg)?
+                .with_normals(out_normals)
+                .map_err(anyhow::Error::msg)?;
+            obj.transform = Mat4::IDENTITY;
+        }
+        Ok(())
+    }
+
+    /// Expand unified posed objects into their per-material PBR submesh buckets (metallic gold/armor,
+    /// glossy leather/trim, anisotropic woven silk/cloak, and velvet/matte cloth) with fold AO.
+    pub fn expand_pbr_submeshes(&self, objects: &[Object3d]) -> Result<Vec<Object3d>> {
+        let mut out = Vec::with_capacity(objects.len() * 2);
+        for (obj, meta) in objects.iter().zip(&self.part_metas) {
+            if meta.buckets.is_empty() {
+                out.push(obj.clone());
+            } else {
+                for b in &meta.buckets {
+                    out.push(slice_bucket(obj, b, &meta.occlusion)?);
+                }
+            }
+        }
+        Ok(out)
     }
 
     fn pose_clip_with_fit(
@@ -937,6 +1594,14 @@ impl Imported {
                 .model
                 .pose(0, Mat4::IDENTITY, Some(idx), quantized_t, playback)
                 .map_err(anyhow::Error::msg)?;
+            let ([cx0, cz0], p_min_y0, _) = measure_core_and_floor(&raw);
+            let posed_center = Vec3::new(cx0, p_min_y0 + self.rest_height_span * 0.5, cz0);
+            for (o, meta) in raw.iter_mut().zip(&self.part_metas) {
+                if let Some(guard) = &meta.rig_guard {
+                    let local_center = o.transform.inverse().transform_point3(posed_center);
+                    sanitize_posed_spikes(o, guard, local_center, self.rest_height_span)?;
+                }
+            }
             let ([cx, cz], p_min_y, _) = measure_core_and_floor(&raw);
             let dx = self.rest_core_xz[0] - cx;
             let dz = self.rest_core_xz[1] - cz;
@@ -961,9 +1626,25 @@ impl Imported {
             }
             (raw, adj)
         } else {
-            (self.model.pose(0, fit, Some(idx), quantized_t, playback).map_err(anyhow::Error::msg)?, fit)
+            let mut raw =
+                self.model.pose(0, fit, Some(idx), quantized_t, playback).map_err(anyhow::Error::msg)?;
+            let ([cx0, cz0], p_min_y0, p_span0) = measure_core_and_floor(&raw);
+            let posed_center = Vec3::new(cx0, p_min_y0 + p_span0 * 0.5, cz0);
+            for (o, meta) in raw.iter_mut().zip(&self.part_metas) {
+                if let Some(guard) = &meta.rig_guard {
+                    let local_center = o.transform.inverse().transform_point3(posed_center);
+                    sanitize_posed_spikes(o, guard, local_center, self.rest_height_span)?;
+                }
+            }
+            (raw, fit)
         };
-        for ((o, name), mat) in posed.iter_mut().zip(&self.names).zip(&self.materials) {
+        for (((o, name), mat), meta) in
+            posed.iter_mut().zip(&self.names).zip(&self.materials).zip(&self.part_metas)
+        {
+            if meta.occlusion.len() == o.mesh.positions().len() {
+                o.mesh =
+                    o.mesh.clone().with_occlusion(meta.occlusion.clone()).map_err(anyhow::Error::msg)?;
+            }
             apply_material(o, name, mat)?;
         }
         if let Ok(mut cache) = self.pose_cache.lock()
@@ -1020,17 +1701,59 @@ pub fn load(bytes: &[u8]) -> Result<Imported> {
     let floor_fit = Mat4::from_scale(Vec3::splat(258. / height_span))
         * Mat4::from_translation(Vec3::new(-rest_core_xz[0], -low.y, -rest_core_xz[1]));
     let names: Vec<String> = model.part_names().map(str::to_owned).collect();
-    let materials = extract_materials(bytes, pieces.len());
+    let mut materials = extract_materials(bytes, pieces.len());
     let bone_rig = extract_bone_rig(bytes);
-    let mut floor_pieces = pieces.clone();
-    for ((o, name), mat) in pieces.iter_mut().zip(&names).zip(&materials) {
+    let joints = model.joint_count();
+    let is_rigged = joints > 0;
+    let mut part_metas = Vec::with_capacity(pieces.len());
+    for ((o, name), mat) in pieces.iter().zip(&names).zip(&materials) {
+        let occlusion = compute_vertex_occlusion(o);
+        let cloth_weights = compute_cloth_weights(o, rest_core_xz, rest_min_y, rest_height_span, is_rigged);
+        let buckets = build_part_buckets(o, name, mat);
+        let rig_guard = is_rigged.then(|| build_rig_guard(o));
+        part_metas.push(PartMeta { occlusion, cloth_weights, buckets, rig_guard });
+    }
+    // Free transient RM bitmap memory once material buckets are baked.
+    for m in &mut materials {
+        m.rm_map = None;
+    }
+    let mut floor_raw = pieces.clone();
+    for (((o, name), mat), meta) in pieces.iter_mut().zip(&names).zip(&materials).zip(&part_metas) {
         o.transform = fit * o.transform;
+        if meta.occlusion.len() == o.mesh.positions().len() {
+            o.mesh = o.mesh.clone().with_occlusion(meta.occlusion.clone()).map_err(anyhow::Error::msg)?;
+        }
         apply_material(o, name, mat)?;
     }
-    for ((o, name), mat) in floor_pieces.iter_mut().zip(&names).zip(&materials) {
+    for (((o, name), mat), meta) in floor_raw.iter_mut().zip(&names).zip(&materials).zip(&part_metas) {
         o.transform = floor_fit * o.transform;
+        if meta.occlusion.len() == o.mesh.positions().len() {
+            o.mesh = o.mesh.clone().with_occlusion(meta.occlusion.clone()).map_err(anyhow::Error::msg)?;
+        }
         apply_material(o, name, mat)?;
     }
+    let mut expanded_pieces = Vec::with_capacity(pieces.len() * 2);
+    for (o, meta) in pieces.iter().zip(&part_metas) {
+        if meta.buckets.is_empty() {
+            expanded_pieces.push(o.clone());
+        } else {
+            for b in &meta.buckets {
+                expanded_pieces.push(slice_bucket(o, b, &meta.occlusion)?);
+            }
+        }
+    }
+    let mut expanded_floor = Vec::with_capacity(floor_raw.len() * 2);
+    for (o, meta) in floor_raw.iter().zip(&part_metas) {
+        if meta.buckets.is_empty() {
+            expanded_floor.push(o.clone());
+        } else {
+            for b in &meta.buckets {
+                expanded_floor.push(slice_bucket(o, b, &meta.occlusion)?);
+            }
+        }
+    }
+    let pieces = expanded_pieces;
+    let floor_pieces = expanded_floor;
     let clip_metas = model
         .clips()
         .iter()
@@ -1041,7 +1764,6 @@ pub fn load(bytes: &[u8]) -> Result<Imported> {
             duration: c.duration,
         })
         .collect::<Vec<_>>();
-    let joints = model.joint_count();
     let textured_parts = pieces.iter().filter(|p| p.mesh.texture().is_some()).count();
     let pbr_parts = pieces.iter().filter(|p| p.mesh.finish().is_some()).count();
     let normal_mapped_parts =
@@ -1063,6 +1785,7 @@ pub fn load(bytes: &[u8]) -> Result<Imported> {
         triangles,
         names,
         materials,
+        part_metas,
         bone_rig,
         rest_core_xz,
         rest_min_y,
@@ -1290,6 +2013,18 @@ pub(crate) mod tests {
         assert!(min_y_5.abs() < 10.0, "floor pose should stay grounded near y=0, got {min_y_5}");
         let sock = imp.bone_socket(Some("Wave"), None, 0.5, true, fit_5, "TipJoint");
         assert!(sock.is_some(), "named bone socket should resolve TipJoint");
+        let mid_sock = imp.bone_socket(Some("Wave"), None, 0.5, true, fit_5, "RootJoint+TipJoint");
+        assert!(mid_sock.is_some(), "dual-bone midpoint socket should resolve RootJoint+TipJoint");
+        assert!(
+            imp.pieces[0].mesh.occlusion().is_some_and(|o| o.len() == 3),
+            "per-vertex geometric fold occlusion should be baked on loaded meshes"
+        );
+        let mut cloth_test = floor_5.clone();
+        imp.apply_cloth_flow(
+            &mut cloth_test,
+            ClothParams { speed: 6.0, turn: 0.3, glide: 0.5, swing: 0.0, wind: 0.4, time: 1.0 },
+        )?;
+        assert_eq!(cloth_test.len(), floor_5.len());
         Ok(())
     }
 }
