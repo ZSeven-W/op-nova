@@ -7,7 +7,10 @@ const canvas = host ? makeCanvas() : document.getElementById("play");
 const ctx = canvas.getContext("2d");
 const images = [],
   textures = [],
-  input = { mx: W / 2, my: H / 2, dx: 0, dy: 0, fire: false, click: false, down: {}, hit: {} };
+  input = {
+    mx: W / 2, my: H / 2, dx: 0, dy: 0, fire: false, click: false, down: {}, hit: {},
+    pose: { yaw: 0, pitch: 0, roll: 0, available: false },
+  };
 const decode = (s) =>
   host && host.base64ToArrayBuffer
     ? host.base64ToArrayBuffer(s)
@@ -86,7 +89,9 @@ const save = {
 const phys2d = typeof novaPhysics2d === "function" ? novaPhysics2d() : null;
 const phys3d = typeof novaPhysics3d === "function" ? novaPhysics3d() : null;
 const nav = typeof novaNav === "function" ? novaNav() : null;
-const webHost = { audio, save, phys2d, phys3d, nav };
+const shaders = typeof novaShaders === "function" ? novaShaders(makeCanvas) : null;
+const net = typeof novaNet === "function" ? novaNet(host) : null;
+const webHost = { audio, save, phys2d, phys3d, nav, shaders, net };
 let surface,
   world,
   portraitRenderer,
@@ -244,6 +249,15 @@ if (host) {
   });
   updateVisibility();
   window.addEventListener("blur", clear);
+  if (typeof DeviceOrientationEvent !== "undefined" && window.addEventListener) {
+    window.addEventListener("deviceorientation", (e) => {
+      if (e.alpha == null && e.beta == null && e.gamma == null) return;
+      input.pose.yaw = ((e.alpha || 0) * Math.PI) / 180;
+      input.pose.pitch = ((e.beta || 0) * Math.PI) / 180;
+      input.pose.roll = ((e.gamma || 0) * Math.PI) / 180;
+      input.pose.available = true;
+    });
+  }
   for (const type of ["keydown", "keyup"])
     window.addEventListener(type, (e) => {
       if (type === "keydown" && audio) audio.unlock();
@@ -410,6 +424,47 @@ function paint(commands, dt) {
       case "image":
         sprite(x, y, w, h, color, r);
         break;
+      case "shader":
+        if (shaders) shaders.draw(ctx, x, y, w, h, color, r || {});
+        break;
+      case "postfx": {
+        const opts = y && typeof y === "object" ? y : {};
+        if (x === "vignette") {
+          const s = Math.max(0, Math.min(1, Number(opts.strength ?? 0.45)));
+          const g = ctx.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.25, W / 2, H / 2, Math.hypot(W, H) * 0.55);
+          g.addColorStop(0, "rgba(0,0,0,0)");
+          g.addColorStop(1, "rgba(0,0,0," + s + ")");
+          rect(0, 0, W, H, g);
+        } else if (x === "bloom") {
+          const s = Math.max(0, Math.min(0.8, Number(opts.intensity ?? 0.25)));
+          const g = ctx.createRadialGradient(W / 2, H / 2, 0, W / 2, H / 2, Math.max(W, H) * 0.6);
+          g.addColorStop(0, "rgba(255,240,210," + (s * 0.45) + ")");
+          g.addColorStop(1, "rgba(255,240,210,0)");
+          rect(0, 0, W, H, g);
+        } else if (x === "crt") {
+          const s = Math.max(0, Math.min(0.8, Number(opts.strength ?? 0.22)));
+          const stepY = Math.max(3, Number(opts.scanlines ?? 4));
+          ctx.fillStyle = "rgba(0,0,0," + s + ")";
+          for (let sy = 0; sy < H; sy += stepY) ctx.fillRect(0, sy, W, 1);
+        } else if (x === "chromatic") {
+          const s = Math.max(0, Math.min(0.6, Number(opts.strength ?? 0.18)));
+          const strip = Math.max(2, Math.min(24, Number(opts.offset ?? 6)));
+          rect(0, 0, strip, H, "rgba(255,30,80," + s + ")");
+          rect(W - strip, 0, strip, H, "rgba(30,220,255," + s + ")");
+        } else if (x === "grade") {
+          rect(0, 0, W, H, opts.tint || "rgba(255,220,180,0.12)");
+        } else if (x === "shockwave") {
+          const cx = Number(opts.x ?? W / 2), cy = Number(opts.y ?? H / 2), rad = Number(opts.radius ?? 120);
+          if (rad > 0) {
+            ctx.beginPath();
+            ctx.arc(cx, cy, rad, 0, Math.PI * 2);
+            ctx.strokeStyle = opts.color || "rgba(160,235,255,0.65)";
+            ctx.lineWidth = Math.max(1, Number(opts.width ?? 12));
+            ctx.stroke();
+          }
+        }
+        break;
+      }
       case "camera":
         if (drawn) break;
         if (!world) {

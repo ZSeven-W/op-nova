@@ -121,9 +121,13 @@ fn web_files(dir: &Path) -> Result<Files> {
     for entry in fs::read_dir(dir)? {
         let entry = entry?;
         let name = entry.file_name().to_string_lossy().into_owned();
-        let asset = name.strip_prefix("asset").and_then(|s| s.split_once('.')).is_some_and(|(n, ext)| {
-            n.parse::<u16>().is_ok() && matches!(ext, "jpg" | "jpeg" | "png" | "webp")
-        });
+        let asset = name
+            .strip_prefix("asset")
+            .or_else(|| name.strip_prefix("tex"))
+            .and_then(|s| s.split_once('.'))
+            .is_some_and(|(n, ext)| {
+                n.parse::<u16>().is_ok() && matches!(ext, "jpg" | "jpeg" | "png" | "webp")
+            });
         if !asset && !matches!(name.as_str(), "index.html" | "game.css" | "game.js" | "runtime.js") {
             continue;
         }

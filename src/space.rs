@@ -2,7 +2,9 @@
 use crate::art::{self, Media};
 use crate::ui::program_ui::{color, number};
 use anyhow::{Result, ensure};
-use jian_ui::scene3d::{Camera3d, EulerRot, Mat4, Mesh3d, Object3d, Quat, Scene3d, Vec3};
+use jian_ui::scene3d::{
+    Camera3d, EulerRot, Finish3d, Mat4, Mesh3d, Object3d, Quat, Reflectance3d, Scene3d, SurfaceOptics, Vec3,
+};
 use serde_json::Value;
 use std::{collections::BTreeMap, sync::OnceLock};
 fn vec3(v: &Value, start: usize) -> Vec3 {
@@ -201,27 +203,102 @@ fn loft(profile: &Value) -> Result<Mesh3d> {
     })
 }
 
+#[derive(Clone)]
+struct MaterialOverride {
+    finish: Finish3d,
+    reflectance: Reflectance3d,
+    optics: SurfaceOptics,
+}
+
+fn parse_material_override(v: &Value) -> Option<MaterialOverride> {
+    let obj = v.as_object()?;
+    let f = |k: &str, d: f32| {
+        obj.get(k).and_then(Value::as_f64).map(|x| x as f32).filter(|x| x.is_finite()).unwrap_or(d)
+    };
+    let finish = Finish3d {
+        metallic: f("metallic", 0.).clamp(0., 1.),
+        roughness: f("roughness", 0.55).clamp(0., 1.),
+        emission: f("emission", 0.).clamp(0., 1.),
+        opacity: f("opacity", 1.).clamp(0., 1.),
+        normal_scale: f("normalScale", 1.).clamp(0., 4.),
+        normal_map: None,
+    };
+    let reflectance = Reflectance3d {
+        specular: f("specular", 1.).clamp(0., 1.),
+        clearcoat: f("clearcoat", 0.).clamp(0., 1.),
+        coat_roughness: f("coatRoughness", 0.15).clamp(0., 1.),
+        sheen: f("sheen", 0.).clamp(0., 1.),
+        sheen_roughness: f("sheenRoughness", 0.45).clamp(0., 1.),
+        anisotropy: f("anisotropy", 0.).clamp(0., 1.),
+    };
+    let optics = match obj.get("optics").and_then(Value::as_str).unwrap_or("").to_ascii_lowercase().as_str()
+    {
+        "patent" => SurfaceOptics::Patent,
+        "sheer" => SurfaceOptics::Sheer,
+        "hair" => SurfaceOptics::Hair,
+        "nacre" => SurfaceOptics::Nacre,
+        _ => SurfaceOptics::Standard,
+    };
+    Some(MaterialOverride { finish, reflectance, optics })
+}
+
+fn apply_override(mut mesh: Mesh3d, ov: Option<&MaterialOverride>) -> Result<Mesh3d> {
+    let Some(m) = ov else { return Ok(mesh) };
+    let mut finish = m.finish.clone();
+    if let Some(existing) = mesh.finish()
+        && existing.normal_map.is_some()
+    {
+        finish.normal_map = existing.normal_map.clone();
+    }
+    mesh = mesh
+        .with_finish(finish)
+        .map_err(anyhow::Error::msg)?
+        .with_reflectance(m.reflectance)
+        .map_err(anyhow::Error::msg)?
+        .with_optics(m.optics);
+    Ok(mesh)
+}
+
 pub fn build(
     commands: &[Value],
     assets: &BTreeMap<String, Media>,
     aspect: f32,
     actors: &[Object3d],
 ) -> Result<Scene3d> {
+    build_eye(commands, assets, aspect, actors, 0.)
+}
+
+pub fn build_eye(
+    commands: &[Value],
+    assets: &BTreeMap<String, Media>,
+    aspect: f32,
+    actors: &[Object3d],
+    eye_offset: f32,
+) -> Result<Scene3d> {
     let mut scene =
         Scene3d { objects: actors.to_vec(), ambient: 0.44, softbox: true, ..Default::default() };
     let mut instances = BTreeMap::<String, Vec<Object3d>>::new();
+    let mut mat_override: Option<MaterialOverride> = None;
     let mut triangles = 0;
     for v in commands {
         match v[0].as_str() {
+            Some("material") => {
+                mat_override = parse_material_override(&v[1]);
+            }
             Some("camera") => {
-                let eye = vec3(v, 1);
-                let target = vec3(v, 4);
+                let mut eye = vec3(v, 1);
+                let mut target = vec3(v, 4);
                 let dir = (target - eye).normalize_or_zero();
                 ensure!(
                     dir != Vec3::ZERO,
                     crate::i18n::tr("相机位置和目标点不能相同", "Camera position and target must differ")
                 );
                 let up = if dir.y.abs() > 0.999 { Vec3::NEG_Z } else { Vec3::Y };
+                if eye_offset.abs() > 1e-5 {
+                    let right = dir.cross(up).normalize_or_zero();
+                    eye += right * eye_offset;
+                    target += right * eye_offset;
+                }
                 scene.camera = Camera3d {
                     eye,
                     target,
@@ -242,7 +319,7 @@ pub fn build(
                 }
             }
             Some("loft") => {
-                let mesh = loft(&v[4])?;
+                let mesh = apply_override(loft(&v[4])?, mat_override.as_ref())?;
                 triangles += mesh.indices().len() / 3;
                 let rot = Quat::from_euler(EulerRot::YXZ, number(&v[6]), number(&v[7]), number(&v[8]));
                 scene.objects.push(Object3d::new(
@@ -260,7 +337,7 @@ pub fn build(
                 }
                 let rot = Quat::from_euler(EulerRot::YXZ, number(&v[8]), number(&v[9]), number(&v[10]));
                 let transform = Mat4::from_scale_rotation_translation(scale, rot, vec3(v, 1));
-                let mesh = primitive(ball || v[0] == "ellipsoid");
+                let mesh = apply_override(primitive(ball || v[0] == "ellipsoid"), mat_override.as_ref())?;
                 triangles += mesh.indices().len() / 3;
                 scene.objects.push(Object3d::new(
                     scene.objects.len() as u64,
@@ -279,11 +356,14 @@ pub fn build(
                 }
                 let rot = Quat::from_euler(EulerRot::YXZ, number(&v[7]), number(&v[8]), number(&v[9]));
                 let transform = Mat4::from_scale_rotation_translation(scale, rot, vec3(v, 1));
-                let mesh = match v[0].as_str() {
-                    Some("cylinder") => cylinder_mesh(),
-                    Some("cone") => cone_mesh(),
-                    _ => ring3d_mesh(),
-                };
+                let mesh = apply_override(
+                    match v[0].as_str() {
+                        Some("cylinder") => cylinder_mesh(),
+                        Some("cone") => cone_mesh(),
+                        _ => ring3d_mesh(),
+                    },
+                    mat_override.as_ref(),
+                )?;
                 triangles += mesh.indices().len() / 3;
                 scene.objects.push(Object3d::new(
                     scene.objects.len() as u64,
@@ -328,6 +408,9 @@ pub fn build(
                     let mut object = model.clone();
                     if swimming {
                         crate::swim::pose(&mut object, number(&v[9]))?;
+                    }
+                    if mat_override.is_some() {
+                        object.mesh = apply_override(object.mesh, mat_override.as_ref())?;
                     }
                     object.transform = root * object.transform;
                     object.id = scene.objects.len() as u64;
