@@ -180,7 +180,58 @@ function xrWeb(op, a = {}) {
   }
   return null;
 }
-const webHost = { audio, save, phys2d, phys3d, nav, shaders, net, rumble: rumbleWebPad, prof: profWeb, xr: xrWeb };
+// Lightweight Web/WeChat mirror of LevelStore (loaded from data.level).
+const webLevel = (() => {
+  let doc = data.level ? JSON.parse(JSON.stringify(data.level)) : { version: 1, grid_snap: 0, entities: [] };
+  if (!Array.isArray(doc.entities)) doc.entities = [];
+  const undo = [], redo = [];
+  let editMode = false, selected = null, nid = doc.entities.length + 1;
+  const snap = (v) => (doc.grid_snap > 1e-4 ? Math.round(v / doc.grid_snap) * doc.grid_snap : v);
+  const pushUndo = () => { if (undo.length >= 64) undo.shift(); undo.push(JSON.parse(JSON.stringify(doc))); redo.length = 0; };
+  return function dispatch(op, a = {}) {
+    if (op === "entities" || op === "list" || op === "getAll") return doc.entities.map((e) => ({ ...e }));
+    if (op === "doc") return { version: doc.version || 1, gridSnap: doc.grid_snap || 0, editMode, selected, undoDepth: undo.length, redoDepth: redo.length, entities: doc.entities.map((e) => ({ ...e })) };
+    if (op === "get") return doc.entities.find((e) => e.id === a.id) || null;
+    if (op === "add") {
+      pushUndo();
+      const id = a.id && !doc.entities.some((e) => e.id === a.id) ? String(a.id) : "ent_" + nid++;
+      const e = { id, name: String(a.name || id), kind: String(a.kind || "box").toLowerCase(), x: snap(+a.x || 0), y: snap(+a.y || 0), z: snap(+a.z || 0), rx: +a.rx || 0, ry: +a.ry || 0, rz: +a.rz || 0, sx: Math.max(0.05, +(a.sx ?? a.w ?? 1)), sy: Math.max(0.05, +(a.sy ?? a.h ?? 1)), sz: Math.max(0.05, +(a.sz ?? a.d ?? 1)), color: String(a.color || "#7cc4ff"), role: String(a.role || ""), tag: String(a.tag || "") };
+      doc.entities.push(e); selected = id; return { ...e };
+    }
+    if (op === "set" || op === "update" || op === "move") {
+      const e = doc.entities.find((x) => x.id === a.id); if (!e) return null;
+      pushUndo();
+      if (a.x != null) e.x = snap(+a.x); if (a.y != null) e.y = snap(+a.y); if (a.z != null) e.z = snap(+a.z);
+      if (a.dx != null) e.x = snap(e.x + +a.dx); if (a.dy != null) e.y = snap(e.y + +a.dy); if (a.dz != null) e.z = snap(e.z + +a.dz);
+      if (a.color != null) e.color = String(a.color);
+      return { ...e };
+    }
+    if (op === "duplicate") {
+      const o = doc.entities.find((x) => x.id === a.id); if (!o) return null;
+      return dispatch("add", { ...o, id: null, x: o.x + (+a.dx || 24), y: o.y + (+a.dy || 0), z: o.z + (+a.dz || 0) });
+    }
+    if (op === "remove" || op === "delete") {
+      const idx = doc.entities.findIndex((x) => x.id === a.id); if (idx < 0) return false;
+      pushUndo(); doc.entities.splice(idx, 1); if (selected === a.id) selected = null; return true;
+    }
+    if (op === "undo") { if (!undo.length) return false; redo.push(JSON.parse(JSON.stringify(doc))); doc = undo.pop(); return true; }
+    if (op === "redo") { if (!redo.length) return false; undo.push(JSON.parse(JSON.stringify(doc))); doc = redo.pop(); return true; }
+    if (op === "snap") { if (a.grid != null) doc.grid_snap = Math.max(0, Math.min(256, +a.grid || 0)); return doc.grid_snap; }
+    if (op === "select") { selected = a.id || null; return selected; }
+    if (op === "editMode") { editMode = a.enabled == null ? !editMode : !!a.enabled; return editMode; }
+    if (op === "pick2d") {
+      const mx = +a.x || 0, my = +a.y || 0;
+      for (let i = doc.entities.length - 1; i >= 0; i--) {
+        const e = doc.entities[i];
+        const hit = e.kind === "circle" ? Math.hypot(mx - e.x, my - e.y) <= Math.max(12, e.sx) : (mx >= e.x && mx <= e.x + e.sx && my >= e.y && my <= e.y + e.sy);
+        if (hit) return e.id;
+      }
+      return null;
+    }
+    return null;
+  };
+})();
+const webHost = { audio, save, phys2d, phys3d, nav, shaders, net, rumble: rumbleWebPad, prof: profWeb, xr: xrWeb, level: webLevel };
 let surface,
   world,
   portraitRenderer,
@@ -353,6 +404,7 @@ if (host) {
       if (hidden || e.altKey || e.metaKey || e.ctrlKey) return;
       const k = e.key === " " ? "space" : e.key.toLowerCase().replace(/^arrow/, "");
       if (type === "keydown" && k === "f3") { profOverlayWeb = !profOverlayWeb; e.preventDefault(); return; }
+      if (type === "keydown" && k === "f2") { webLevel("editMode", {}); e.preventDefault(); return; }
       if (end && type === "keydown" && (k === "enter" || k === "r")) start();
       else key(k, type === "keydown");
       if (["space", "right", "left", "up", "down", "tab"].includes(k)) e.preventDefault();

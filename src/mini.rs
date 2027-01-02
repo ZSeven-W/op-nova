@@ -315,6 +315,10 @@ fn build_game(
         }
     };
     data["portrait"] = json!(portrait);
+    let level_doc = crate::level_edit::LevelStore::load(&lib.0).level;
+    if !level_doc.entities.is_empty() {
+        data["level"] = serde_json::to_value(&level_doc)?;
+    }
     let mib = 1024 * 1024;
     let limit = match target {
         "wxgame" => 4 * mib,

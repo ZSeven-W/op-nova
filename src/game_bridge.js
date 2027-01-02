@@ -611,6 +611,68 @@
         else {top.cy+=bh+top.gap;top.maxW=Math.max(top.maxW,bw);}
         return {x:rx,y:ry,w:bw,h:bh};
     }
+    // ---------- Shared Visual 2D/3D Level Editor (`g.level`, F2 canvas edit) ----------
+    const lvCall=(op,args={})=>native&&host&&host.level?host.level(op,args):webHost&&webHost.level?webHost.level(op,args):null;
+    const levelApi=Object.freeze({
+        doc:()=>lvCall("doc",{})||{version:1,gridSnap:0,editMode:false,selected:null,entities:[]},
+        entities:()=>lvCall("entities",{})||[],
+        get:(id)=>lvCall("get",{id}),
+        add:(spec)=>lvCall("add",spec||{}),
+        set:(id,patch)=>lvCall("set",{...(patch||{}),id}),
+        duplicate:(id,dx=24,dy=0,dz=0)=>lvCall("duplicate",{id,dx,dy,dz}),
+        remove:(id)=>!!lvCall("remove",{id}),
+        undo:()=>!!lvCall("undo",{}),
+        redo:()=>!!lvCall("redo",{}),
+        snap:(grid)=>lvCall("snap",grid===undefined?{}:{grid}),
+        select:(id)=>lvCall("select",{id}),
+        editMode:(on)=>!!lvCall("editMode",on===undefined?{}:{enabled:!!on}),
+        draw:()=>{
+            const d=levelApi.doc();
+            const inp=curInput;
+            if(d.editMode&&inp){
+                if(inp.click){
+                    const hitId=lvCall("pick2d",{x:inp.mx,y:inp.my});
+                    lvCall("select",{id:hitId});
+                    d.selected=hitId;
+                }else if(inp.fire&&d.selected&&(inp.dx||inp.dy)){
+                    lvCall("set",{id:d.selected,dx:inp.dx,dy:inp.dy});
+                }
+                if(inp.hit.g)lvCall("snap",{grid:d.gridSnap>0?0:16});
+                if(inp.hit.z)lvCall("undo",{});
+                if(inp.hit.y)lvCall("redo",{});
+                if(inp.hit.d&&d.selected)lvCall("duplicate",{id:d.selected,dx:24,dy:24,dz:0});
+            }
+            const ents=lvCall("entities",{})||[];
+            for(const e of ents){
+                const sel=d.editMode&&d.selected===e.id;
+                if(e.kind==="rect"){
+                    emit("rect",e.x,e.y,e.sx,e.sy,e.color||"#7cc4ff",0);
+                    if(sel)emit("strokeRect",e.x-2,e.y-2,e.sx+4,e.sy+4,"#38bdf8",2,2.5);
+                }else if(e.kind==="circle"){
+                    emit("circle",e.x,e.y,e.sx,e.color||"#7cc4ff");
+                    if(sel)emit("ring",e.x,e.y,e.sx+4,"#38bdf8",2.5);
+                }else if(e.kind==="sprite"&&e.role){
+                    emit("sprite",e.role,e.x,e.y,e.sx,e.sy,e.rz||0,false);
+                    if(sel)emit("strokeRect",e.x-e.sx*0.5-2,e.y-e.sy*0.5-2,e.sx+4,e.sy+4,"#38bdf8",2,2.5);
+                }else if(e.kind==="sphere"){
+                    emit("sphere",e.x,e.y,e.z,e.sx,sel?"#38bdf8":(e.color||"#7cc4ff"));
+                }else if(e.kind==="cylinder"){
+                    emit("cylinder",e.x,e.y,e.z,e.sx,e.sy,sel?"#38bdf8":(e.color||"#7cc4ff"),e.ry||0,e.rx||0,e.rz||0);
+                }else if(e.kind==="cone"){
+                    emit("cone",e.x,e.y,e.z,e.sx,e.sy,sel?"#38bdf8":(e.color||"#7cc4ff"),e.ry||0,e.rx||0,e.rz||0);
+                }else if(e.kind==="model"&&e.role){
+                    emit("model",e.role,e.x,e.y,e.z,e.sx,e.ry||0,e.rx||0,e.rz||0);
+                }else{
+                    emit("box",e.x,e.y,e.z,e.sx,e.sy,e.sz,sel?"#38bdf8":(e.color||"#7cc4ff"),e.ry||0,e.rx||0,e.rz||0);
+                }
+            }
+            if(d.editMode){
+                emit("rect",12,H-42,420,30,"#0f172ae0",6);
+                emit("text",`EDIT [F2] · Snap:${d.gridSnap||"Off"} [G] · Sel:${d.selected||"-"} · [D]Dup [Z]Undo`,22,H-27,13,"#38bdf8","left",620);
+            }
+            return ents.length;
+        },
+    });
     const uiApi=Object.freeze({
         begin:(opts={})=>{
             uiStack.length=0;
@@ -731,6 +793,7 @@
         input:inputApi,
         ui:uiApi,
         prof:profApi,
+        level:levelApi,
         material:(opts=null)=>emit("material",opts&&typeof opts==="object"?opts:null),
         postfx:(name,opts={})=>emit("postfx",String(name||"").slice(0,24),opts||{}),
         swim:(role,x,y,z,size,yaw=0,pitch=0,roll=0,phase=0)=>emit("swim",role,x,y,z,size,yaw,pitch,roll,phase),

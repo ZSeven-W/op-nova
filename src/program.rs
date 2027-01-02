@@ -411,6 +411,7 @@ pub struct Machine {
     pub profiler: Rc<RefCell<crate::gamepad::FrameProfiler>>,
     #[allow(dead_code)]
     pub xr: Rc<RefCell<crate::xr::XrRuntime>>,
+    pub level: Rc<RefCell<crate::level_edit::LevelStore>>,
     pub end: Option<(bool, String)>,
     pub size: (f32, f32),
     pub input: Input,
@@ -426,7 +427,13 @@ fn js_err(err: rquickjs::CaughtError<'_>) -> anyhow::Error {
 }
 impl Machine {
     pub fn new(spec: &Program, art: &BTreeMap<String, String>) -> Result<Self> {
-        Self::create(spec, art, crate::audio::AudioEngine::headless(), crate::save::SaveStore::memory())
+        Self::create(
+            spec,
+            art,
+            crate::audio::AudioEngine::headless(),
+            crate::save::SaveStore::memory(),
+            crate::level_edit::LevelStore::memory(),
+        )
     }
     pub fn new_interactive(
         spec: &Program,
@@ -447,13 +454,15 @@ impl Machine {
             }
         }
         let save = crate::save::SaveStore::for_project(&lib.0, standalone, title);
-        Self::create(spec, art, audio, save)
+        let level = crate::level_edit::LevelStore::load(&lib.0);
+        Self::create(spec, art, audio, save, level)
     }
     fn create(
         spec: &Program,
         art: &BTreeMap<String, String>,
         audio_engine: crate::audio::AudioEngine,
         save_store: crate::save::SaveStore,
+        level_store: crate::level_edit::LevelStore,
     ) -> Result<Self> {
         spec.check()?;
         let runtime = Runtime::new().map_err(|e| anyhow::anyhow!("{e}"))?;
@@ -482,6 +491,7 @@ impl Machine {
         let gamepad = Rc::new(RefCell::new(crate::gamepad::GamepadHub::new()));
         let profiler = Rc::new(RefCell::new(crate::gamepad::FrameProfiler::default()));
         let xr = Rc::new(RefCell::new(crate::xr::XrRuntime::probe()));
+        let level = Rc::new(RefCell::new(level_store));
         let source = spec.source(art, true)?;
         ctx.with(|cx| -> Result<()> {
             let host = Object::new(cx.clone()).catch(&cx).map_err(js_err)?;
@@ -658,6 +668,9 @@ impl Machine {
             let xr_fn = bind_json_engine(&cx, xr.clone(), |x, op, a| x.dispatch(op, a))
                 .catch(&cx)
                 .map_err(js_err)?;
+            let level_fn = bind_json_engine(&cx, level.clone(), |l, op, a| l.dispatch(op, a))
+                .catch(&cx)
+                .map_err(js_err)?;
 
             host.set("rect", rect_fn).catch(&cx).map_err(js_err)?;
             host.set("emit", emit_fn).catch(&cx).map_err(js_err)?;
@@ -673,6 +686,7 @@ impl Machine {
             host.set("rumble", rumble_fn).catch(&cx).map_err(js_err)?;
             host.set("prof", prof_fn).catch(&cx).map_err(js_err)?;
             host.set("xr", xr_fn).catch(&cx).map_err(js_err)?;
+            host.set("level", level_fn).catch(&cx).map_err(js_err)?;
             cx.globals().set("__nova_host", host).catch(&cx).map_err(js_err)?;
             let eval_res = cx.eval::<Function, _>(source);
             sink.borrow_mut().flush_run();
@@ -699,6 +713,7 @@ impl Machine {
             gamepad,
             profiler,
             xr,
+            level,
             end: None,
             input: Input { mx: spec.size().0 * 0.5, my: spec.size().1 * 0.5, ..Default::default() },
             paused: false,
