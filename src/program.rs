@@ -231,7 +231,8 @@ unsafe extern "C" fn fast_rect_cfunc(
         0.
     };
     if !(xv.is_finite() && yv.is_finite() && wv.is_finite() && hv.is_finite() && rv.is_finite()) {
-        return qjs_undefined();
+        let msg = b"Non-finite rect coordinates\0";
+        return unsafe { qjs::JS_ThrowRangeError(ctx, msg.as_ptr() as *const std::ffi::c_char) };
     }
     let col = args[4];
     let is_str = col.tag as i32 == qjs::JS_TAG_STRING;
