@@ -5,18 +5,20 @@ use crate::i18n::tr;
 use anyhow::{Context, Result, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use jian_ui::scene3d::{
-    Finish3d, Mat4, Model3d, Object3d, Playback3d, Reflectance3d, Texture3d, Vec3, decode_texture,
+    Finish3d, Mat3, Mat4, Model3d, Object3d, Playback3d, Reflectance3d, Texture3d, Vec3, decode_texture,
 };
 use serde::Serialize;
 use serde_json::Value;
 use std::sync::Mutex;
 
-const POSE_CACHE_MAX: usize = 48;
+const POSE_CACHE_MAX: usize = 64;
+
+type PoseCacheKey = (bool, bool, usize, u32);
 
 #[derive(Default)]
 struct PoseCache {
-    entries: std::collections::BTreeMap<(bool, usize, u32), Vec<Object3d>>,
-    order: std::collections::VecDeque<(bool, usize, u32)>,
+    entries: std::collections::BTreeMap<PoseCacheKey, Vec<Object3d>>,
+    order: std::collections::VecDeque<PoseCacheKey>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -48,8 +50,102 @@ pub struct Imported {
     pub pbr_parts: usize,
     pub normal_mapped_parts: usize,
     materials: Vec<PartMaterial>,
+    rest_core_xz: [f32; 2],
+    rest_min_y: f32,
+    rest_height_span: f32,
     pub swimming: std::sync::OnceLock<Vec<Object3d>>,
     pose_cache: Mutex<PoseCache>,
+}
+
+/// Measure horizontal torso/pelvis core centroid (`30%..68%` height band) and
+/// lowest floor `y` in raw model space so root-motion horizontal drift can be
+/// neutralized cleanly in any bone coordinate system (Tripo, Mixamo, Blender).
+fn measure_core_and_floor(pieces: &[Object3d]) -> ([f32; 2], f32, f32) {
+    let mut min_x = f32::INFINITY;
+    let mut max_x = f32::NEG_INFINITY;
+    let mut min_y = f32::INFINITY;
+    let mut max_y = f32::NEG_INFINITY;
+    let mut min_z = f32::INFINITY;
+    let mut max_z = f32::NEG_INFINITY;
+    for o in pieces {
+        for p in o.mesh.positions() {
+            let pt = o.transform.transform_point3((*p).into());
+            if pt.is_finite() {
+                min_x = min_x.min(pt.x);
+                max_x = max_x.max(pt.x);
+                min_y = min_y.min(pt.y);
+                max_y = max_y.max(pt.y);
+                min_z = min_z.min(pt.z);
+                max_z = max_z.max(pt.z);
+            }
+        }
+    }
+    if !min_y.is_finite() || !max_y.is_finite() {
+        return ([0., 0.], 0., 1.);
+    }
+    let span = (max_y - min_y).max(1e-4);
+    let band_lo = min_y + span * 0.30;
+    let band_hi = min_y + span * 0.68;
+    let mut sx = 0.0_f64;
+    let mut sz = 0.0_f64;
+    let mut count = 0usize;
+    for o in pieces {
+        for p in o.mesh.positions() {
+            let pt = o.transform.transform_point3((*p).into());
+            if pt.is_finite() && pt.y >= band_lo && pt.y <= band_hi {
+                sx += pt.x as f64;
+                sz += pt.z as f64;
+                count += 1;
+            }
+        }
+    }
+    let cx = if count > 0 { (sx / count as f64) as f32 } else { (min_x + max_x) * 0.5 };
+    let cz = if count > 0 { (sz / count as f64) as f32 } else { (min_z + max_z) * 0.5 };
+    ([cx, cz], min_y, span)
+}
+
+/// Smoothly blend two already-posed, fit-space object slices (`0.0 = from`, `1.0 = to`).
+pub fn blend_poses(from: &[Object3d], to: &[Object3d], alpha: f32) -> Result<Vec<Object3d>> {
+    let a = alpha.clamp(0.0, 1.0);
+    if a >= 0.999 || from.len() != to.len() {
+        return Ok(to.to_vec());
+    }
+    if a <= 0.001 {
+        return Ok(from.to_vec());
+    }
+    let mut out = Vec::with_capacity(to.len());
+    for (pf, pt) in from.iter().zip(to.iter()) {
+        let p0s = pf.mesh.positions();
+        let p1s = pt.mesh.positions();
+        if p0s.len() != p1s.len() {
+            out.push(pt.clone());
+            continue;
+        }
+        let mut positions = Vec::with_capacity(p1s.len());
+        for (p0, p1) in p0s.iter().zip(p1s.iter()) {
+            let v0 = pf.transform.transform_point3((*p0).into());
+            let v1 = pt.transform.transform_point3((*p1).into());
+            positions.push(v0.lerp(v1, a).to_array());
+        }
+        let mut mesh = pt.mesh.clone().with_positions(positions).map_err(anyhow::Error::msg)?;
+        if let (Some(n0s), Some(n1s)) = (pf.mesh.normals(), pt.mesh.normals())
+            && n0s.len() == n1s.len()
+        {
+            let m0 = Mat3::from_mat4(pf.transform);
+            let m1 = Mat3::from_mat4(pt.transform);
+            let nm0 = if m0.determinant().abs() > 1e-10 { m0.inverse().transpose() } else { m0 };
+            let nm1 = if m1.determinant().abs() > 1e-10 { m1.inverse().transpose() } else { m1 };
+            let mut normals = Vec::with_capacity(n1s.len());
+            for (n0, n1) in n0s.iter().zip(n1s.iter()) {
+                let v0 = (nm0 * Vec3::from(*n0)).normalize_or_zero();
+                let v1 = (nm1 * Vec3::from(*n1)).normalize_or_zero();
+                normals.push(v0.lerp(v1, a).normalize_or_zero().to_array());
+            }
+            mesh = mesh.with_normals(normals).map_err(anyhow::Error::msg)?;
+        }
+        out.push(Object3d::new(pt.id, mesh, Mat4::IDENTITY, pt.color));
+    }
+    Ok(out)
 }
 
 pub fn external(name: &str) -> bool {
@@ -422,19 +518,22 @@ impl Imported {
         seconds: f32,
         looping: bool,
     ) -> Result<Vec<Object3d>> {
-        self.pose_clip_with_fit(self.fit, clip_name, clip_index, seconds, looping)
+        self.pose_clip_with_fit(self.fit, clip_name, clip_index, seconds, looping, false)
     }
 
     /// Evaluate an animated pose normalized with ground-contact bottom pivot (`y = 0` at feet/base,
     /// vertical span = `258.0` units so `scale = height_meters / 258.0`).
+    /// When `in_place` is true (default for world actors), horizontal root-motion drift is stripped
+    /// and foot ground contact is preserved cleanly.
     pub fn pose_clip_floor(
         &self,
         clip_name: Option<&str>,
         clip_index: Option<usize>,
         seconds: f32,
         looping: bool,
+        in_place: bool,
     ) -> Result<Vec<Object3d>> {
-        self.pose_clip_with_fit(self.floor_fit, clip_name, clip_index, seconds, looping)
+        self.pose_clip_with_fit(self.floor_fit, clip_name, clip_index, seconds, looping, in_place)
     }
 
     fn pose_clip_with_fit(
@@ -444,6 +543,7 @@ impl Imported {
         clip_index: Option<usize>,
         seconds: f32,
         looping: bool,
+        in_place: bool,
     ) -> Result<Vec<Object3d>> {
         let floor_mode = fit == self.floor_fit;
         let Some(idx) = self.resolve_clip(clip_name, clip_index) else {
@@ -454,17 +554,46 @@ impl Imported {
         let dur = self.clip_metas.get(idx).map(|c| c.duration).unwrap_or(0.);
         let wrapped =
             if dur > 1e-4 { if looping { t.rem_euclid(dur) } else { t.clamp(0., dur) } } else { 0. };
-        let hz = if dur > 8.0 { 12.0_f32 } else { 24.0_f32 };
+        let hz = if dur > 8.0 { 15.0_f32 } else { 30.0_f32 };
         let bucket = (wrapped * hz).round() as u32;
-        let key = (floor_mode, idx, bucket);
+        let key = (floor_mode, in_place, idx, bucket);
         if let Ok(cache) = self.pose_cache.lock()
             && let Some(hit) = cache.entries.get(&key)
         {
             return Ok(hit.clone());
         }
         let quantized_t = if dur > 1e-4 { (bucket as f32 / hz).min(dur) } else { 0. };
-        let mut posed =
-            self.model.pose(0, fit, Some(idx), quantized_t, playback).map_err(anyhow::Error::msg)?;
+        let mut posed = if in_place {
+            let mut raw = self
+                .model
+                .pose(0, Mat4::IDENTITY, Some(idx), quantized_t, playback)
+                .map_err(anyhow::Error::msg)?;
+            let ([cx, cz], p_min_y, _) = measure_core_and_floor(&raw);
+            let dx = self.rest_core_xz[0] - cx;
+            let dz = self.rest_core_xz[1] - cz;
+            let cname = self.clip_metas.get(idx).map(|c| c.name.to_ascii_lowercase()).unwrap_or_default();
+            let airborne = cname.contains("jump")
+                || cname.contains("fall")
+                || cname.contains("fly")
+                || cname.contains("glide")
+                || cname.contains("swim")
+                || cname.contains("air");
+            let dy = if airborne {
+                self.rest_min_y - p_min_y
+            } else {
+                // Keep subtle realistic stride bounce (<= 3.5% height) while preventing
+                // feet from sinking into the ground or hovering off excessive root-Y drift.
+                let lift = (p_min_y - self.rest_min_y).clamp(0.0, self.rest_height_span * 0.035);
+                (self.rest_min_y + lift) - p_min_y
+            };
+            let adjusted_fit = fit * Mat4::from_translation(Vec3::new(dx, dy, dz));
+            for o in &mut raw {
+                o.transform = adjusted_fit * o.transform;
+            }
+            raw
+        } else {
+            self.model.pose(0, fit, Some(idx), quantized_t, playback).map_err(anyhow::Error::msg)?
+        };
         for ((o, name), mat) in posed.iter_mut().zip(&self.names).zip(&self.materials) {
             apply_material(o, name, mat)?;
         }
@@ -516,10 +645,11 @@ pub fn load(bytes: &[u8]) -> Result<Imported> {
         triangles > 0 && size.is_finite() && size > 1e-7,
         tr("空模型或尺寸无效", "Empty model or invalid size")
     );
+    let (rest_core_xz, rest_min_y, rest_height_span) = measure_core_and_floor(&pieces);
     let fit = Mat4::from_scale(Vec3::splat(258. / size)) * Mat4::from_translation(-(low + high) * 0.5);
     let height_span = (high.y - low.y).max(size * 0.1).max(1e-4);
     let floor_fit = Mat4::from_scale(Vec3::splat(258. / height_span))
-        * Mat4::from_translation(Vec3::new(-(low.x + high.x) * 0.5, -low.y, -(low.z + high.z) * 0.5));
+        * Mat4::from_translation(Vec3::new(-rest_core_xz[0], -low.y, -rest_core_xz[1]));
     let names: Vec<String> = model.part_names().map(str::to_owned).collect();
     let materials = extract_materials(bytes, pieces.len());
     let mut floor_pieces = pieces.clone();
@@ -563,6 +693,9 @@ pub fn load(bytes: &[u8]) -> Result<Imported> {
         triangles,
         names,
         materials,
+        rest_core_xz,
+        rest_min_y,
+        rest_height_span,
     })
 }
 
@@ -771,6 +904,19 @@ pub(crate) mod tests {
         assert!((anim_top - rest_top - 0.5).abs() < 1e-3, "rest={rest_top} anim={anim_top}");
         assert!(posed[0].mesh.texture().is_some());
         assert!(posed[0].mesh.finish().is_some());
+
+        // Floor in-place pose grounds the lowest vertex cleanly and supports pose blending.
+        let floor_0 = imp.pose_clip_floor(Some("Wave"), None, 0.0, true, true)?;
+        let floor_5 = imp.pose_clip_floor(Some("Wave"), None, 0.5, true, true)?;
+        let blended = blend_poses(&floor_0, &floor_5, 0.5)?;
+        assert_eq!(blended.len(), floor_5.len());
+        let min_y_5 = floor_5[0]
+            .mesh
+            .positions()
+            .iter()
+            .map(|p| floor_5[0].transform.transform_point3((*p).into()).y)
+            .fold(f32::INFINITY, f32::min);
+        assert!(min_y_5.abs() < 10.0, "floor pose should stay grounded near y=0, got {min_y_5}");
         Ok(())
     }
 }

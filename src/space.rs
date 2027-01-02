@@ -1079,7 +1079,7 @@ fn slash_mesh(r: f32, span: f32, width: f32, opacity: f32) -> Result<Mesh3d> {
 
 /// Sleek helical rising energy / wind current ribbon mesh.
 fn ribbon_mesh(r: f32, height: f32, turns: f32, width: f32, phase: f32, opacity: f32) -> Result<Mesh3d> {
-    const SEG: usize = 36;
+    const SEG: usize = 72;
     let r = r.max(0.08);
     let h = height.max(0.15);
     let turns = turns.clamp(0.25, 4.0);
@@ -1091,7 +1091,7 @@ fn ribbon_mesh(r: f32, height: f32, turns: f32, width: f32, phase: f32, opacity:
     for i in 0..=SEG {
         let u = i as f32 / SEG as f32;
         let ang = phase + u * turns * std::f32::consts::TAU;
-        let taper = (u * std::f32::consts::PI).sin().max(0.0).powf(1.25);
+        let taper = (u * std::f32::consts::PI).sin().max(0.0).powf(1.65);
         let rad = r * (0.78 + 0.34 * u);
         let (s, c) = ang.sin_cos();
         let y = u * h;
@@ -2016,11 +2016,28 @@ pub fn build_eye(
                         let clip_idx = v[9].as_u64().map(|n| n as usize);
                         let time = number(&v[10]);
                         let looping = v.get(11).and_then(Value::as_bool).unwrap_or(true);
-                        Some(if floor_grounded {
-                            m.pose_clip_floor(clip_name, clip_idx, time, looping)?
+                        let in_place = v.get(15).and_then(Value::as_bool).unwrap_or(floor_grounded);
+                        let cur = if floor_grounded {
+                            m.pose_clip_floor(clip_name, clip_idx, time, looping, in_place)?
                         } else {
                             m.pose_clip(clip_name, clip_idx, time, looping)?
-                        })
+                        };
+                        let blend = v.get(14).map(number).unwrap_or(1.0).clamp(0.0, 1.0);
+                        let prev_val = v.get(12);
+                        let has_prev = prev_val.is_some_and(|p| !p.is_null());
+                        if has_prev && blend > 0.001 && blend < 0.999 {
+                            let prev_name = prev_val.and_then(Value::as_str);
+                            let prev_idx = prev_val.and_then(Value::as_u64).map(|n| n as usize);
+                            let prev_time = v.get(13).map(number).unwrap_or(0.0);
+                            let prev = if floor_grounded {
+                                m.pose_clip_floor(prev_name, prev_idx, prev_time, true, in_place)?
+                            } else {
+                                m.pose_clip(prev_name, prev_idx, prev_time, true)?
+                            };
+                            Some(crate::imported::blend_poses(&prev, &cur, blend)?)
+                        } else {
+                            Some(cur)
+                        }
                     }
                     _ => None,
                 };
