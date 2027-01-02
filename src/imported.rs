@@ -5,7 +5,8 @@ use crate::i18n::tr;
 use anyhow::{Context, Result, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use jian_ui::scene3d::{
-    Finish3d, Mat3, Mat4, Model3d, Object3d, Playback3d, Reflectance3d, Texture3d, Vec3, decode_texture,
+    Finish3d, Mat3, Mat4, Model3d, Object3d, Playback3d, Quat, Reflectance3d, Texture3d, Vec3,
+    decode_texture,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -15,10 +16,349 @@ const POSE_CACHE_MAX: usize = 64;
 
 type PoseCacheKey = (bool, bool, usize, u32);
 
+#[derive(Clone)]
+struct PoseCacheEntry {
+    objects: Vec<Object3d>,
+    adjusted_fit: Mat4,
+}
+
 #[derive(Default)]
 struct PoseCache {
-    entries: std::collections::BTreeMap<PoseCacheKey, Vec<Object3d>>,
+    entries: std::collections::BTreeMap<PoseCacheKey, PoseCacheEntry>,
     order: std::collections::VecDeque<PoseCacheKey>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum BoneProp {
+    Translation,
+    Rotation,
+    Scale,
+}
+
+struct BoneTrack {
+    node: usize,
+    prop: BoneProp,
+    step: bool,
+    times: Vec<f32>,
+    values: Vec<[f32; 4]>,
+}
+
+struct BoneClip {
+    duration: f32,
+    tracks: Vec<BoneTrack>,
+}
+
+#[derive(Default)]
+struct BoneRig {
+    names: Vec<String>,
+    parents: Vec<Option<usize>>,
+    order: Vec<usize>,
+    rest: Vec<(Vec3, Quat, Vec3)>,
+    clips: Vec<BoneClip>,
+}
+
+impl BoneRig {
+    fn find_bone(&self, query: &str) -> Option<usize> {
+        let q = query.trim();
+        if q.is_empty() {
+            return None;
+        }
+        if let Some(i) = self.names.iter().position(|n| n.eq_ignore_ascii_case(q)) {
+            return Some(i);
+        }
+        let lower = q.to_ascii_lowercase();
+        self.names.iter().position(|n| n.to_ascii_lowercase().contains(&lower))
+    }
+
+    fn eval_node_world(&self, clip_idx: Option<usize>, seconds: f32, looping: bool, node: usize) -> Mat4 {
+        let n = self.rest.len();
+        if node >= n {
+            return Mat4::IDENTITY;
+        }
+        let mut locals = self.rest.clone();
+        if let Some(ci) = clip_idx
+            && let Some(clip) = self.clips.get(ci)
+        {
+            let t = if clip.duration > 1e-4 {
+                if looping { seconds.rem_euclid(clip.duration) } else { seconds.clamp(0., clip.duration) }
+            } else {
+                0.
+            };
+            for tr in &clip.tracks {
+                if tr.node >= n || tr.times.is_empty() || tr.values.is_empty() {
+                    continue;
+                }
+                let v = sample_bone_track(tr, t);
+                let slot = &mut locals[tr.node];
+                match tr.prop {
+                    BoneProp::Translation => slot.0 = Vec3::new(v[0], v[1], v[2]),
+                    BoneProp::Scale => slot.2 = Vec3::new(v[0], v[1], v[2]),
+                    BoneProp::Rotation => {
+                        let q = Quat::from_xyzw(v[0], v[1], v[2], v[3]);
+                        if q.length_squared() > 1e-12 {
+                            slot.1 = q.normalize();
+                        }
+                    }
+                }
+            }
+        }
+        let mut worlds = vec![Mat4::IDENTITY; n];
+        for &i in &self.order {
+            let (t, r, s) = locals[i];
+            let local = Mat4::from_scale_rotation_translation(s, r, t);
+            worlds[i] = self.parents[i].map_or(local, |p| worlds[p] * local);
+        }
+        worlds[node]
+    }
+}
+
+fn sample_bone_track(tr: &BoneTrack, t: f32) -> [f32; 4] {
+    let next = tr.times.partition_point(|&v| v <= t);
+    if next == 0 {
+        return tr.values[0];
+    }
+    let i = next - 1;
+    if next >= tr.times.len() || tr.step || next >= tr.values.len() {
+        return tr.values[i.min(tr.values.len() - 1)];
+    }
+    let span = (tr.times[next] - tr.times[i]).max(1e-6);
+    let u = ((t - tr.times[i]) / span).clamp(0., 1.);
+    let a = tr.values[i];
+    let b = tr.values[next];
+    if tr.prop == BoneProp::Rotation {
+        let qa = Quat::from_xyzw(a[0], a[1], a[2], a[3]).normalize();
+        let qb = Quat::from_xyzw(b[0], b[1], b[2], b[3]).normalize();
+        qa.slerp(qb, u).to_array()
+    } else {
+        [
+            a[0] + (b[0] - a[0]) * u,
+            a[1] + (b[1] - a[1]) * u,
+            a[2] + (b[2] - a[2]) * u,
+            a[3] + (b[3] - a[3]) * u,
+        ]
+    }
+}
+
+fn read_accessor_floats(
+    doc: &Value,
+    bin: Option<&[u8]>,
+    acc_idx: usize,
+    dims: usize,
+) -> Option<Vec<[f32; 4]>> {
+    let acc = doc.get("accessors")?.as_array()?.get(acc_idx)?;
+    let bv_idx = acc.get("bufferView")?.as_u64()? as usize;
+    let bv = doc.get("bufferViews")?.as_array()?.get(bv_idx)?;
+    let count = acc.get("count")?.as_u64()? as usize;
+    let comp = acc.get("componentType")?.as_u64()?;
+    let norm = acc.get("normalized").and_then(Value::as_bool).unwrap_or(false);
+    let acc_off = acc.get("byteOffset").and_then(Value::as_u64).unwrap_or(0) as usize;
+    let bv_off = bv.get("byteOffset").and_then(Value::as_u64).unwrap_or(0) as usize;
+    let csize = match comp {
+        5120 | 5121 => 1usize,
+        5122 | 5123 => 2,
+        5126 => 4,
+        _ => return None,
+    };
+    let stride = bv.get("byteStride").and_then(Value::as_u64).map(|v| v as usize).unwrap_or(csize * dims);
+    let buf_idx = bv.get("buffer").and_then(Value::as_u64).unwrap_or(0) as usize;
+    let owned_buf;
+    let data: &[u8] = if buf_idx == 0
+        && let Some(b) = bin
+    {
+        b
+    } else {
+        let uri = doc.get("buffers")?.as_array()?.get(buf_idx)?.get("uri")?.as_str()?;
+        let payload = uri.strip_prefix("data:")?.split_once(',')?.1;
+        owned_buf = STANDARD.decode(payload).ok()?;
+        &owned_buf
+    };
+    let mut out = Vec::with_capacity(count);
+    for i in 0..count {
+        let base = bv_off + acc_off + i * stride;
+        let mut row = [0.0f32; 4];
+        for (d, slot) in row.iter_mut().take(dims).enumerate() {
+            let s = data.get(base + d * csize..base + (d + 1) * csize)?;
+            *slot = match comp {
+                5126 => f32::from_le_bytes(s.try_into().ok()?),
+                5120 => {
+                    let v = (s[0] as i8) as f32;
+                    if norm { (v / 127.0).max(-1.0) } else { v }
+                }
+                5121 => {
+                    let v = s[0] as f32;
+                    if norm { v / 255.0 } else { v }
+                }
+                5122 => {
+                    let v = i16::from_le_bytes(s.try_into().ok()?) as f32;
+                    if norm { (v / 32767.0).max(-1.0) } else { v }
+                }
+                5123 => {
+                    let v = u16::from_le_bytes(s.try_into().ok()?) as f32;
+                    if norm { v / 65535.0 } else { v }
+                }
+                _ => 0.0,
+            };
+        }
+        out.push(row);
+    }
+    Some(out)
+}
+
+fn extract_bone_rig(bytes: &[u8]) -> BoneRig {
+    let Some((doc, bin)) = split_gltf(bytes) else {
+        return BoneRig::default();
+    };
+    let Some(nodes) = doc.get("nodes").and_then(Value::as_array) else {
+        return BoneRig::default();
+    };
+    let n = nodes.len();
+    let mut names = Vec::with_capacity(n);
+    let mut parents = vec![None; n];
+    let mut rest = Vec::with_capacity(n);
+    for (i, node) in nodes.iter().enumerate() {
+        names.push(node.get("name").and_then(Value::as_str).unwrap_or("").to_owned());
+        if let Some(children) = node.get("children").and_then(Value::as_array) {
+            for ch in children {
+                if let Some(ci) = ch.as_u64().map(|v| v as usize)
+                    && ci < n
+                {
+                    parents[ci] = Some(i);
+                }
+            }
+        }
+        let trs = if let Some(mat) = node.get("matrix").and_then(Value::as_array)
+            && mat.len() == 16
+        {
+            let mut cols = [0.0f32; 16];
+            for (k, v) in mat.iter().enumerate() {
+                cols[k] = v.as_f64().unwrap_or(0.0) as f32;
+            }
+            let (s, r, t) = Mat4::from_cols_array(&cols).to_scale_rotation_translation();
+            (t, r, s)
+        } else {
+            let t = node
+                .get("translation")
+                .and_then(Value::as_array)
+                .filter(|a| a.len() == 3)
+                .map(|a| {
+                    Vec3::new(
+                        a[0].as_f64().unwrap_or(0.) as f32,
+                        a[1].as_f64().unwrap_or(0.) as f32,
+                        a[2].as_f64().unwrap_or(0.) as f32,
+                    )
+                })
+                .unwrap_or(Vec3::ZERO);
+            let r = node
+                .get("rotation")
+                .and_then(Value::as_array)
+                .filter(|a| a.len() == 4)
+                .map(|a| {
+                    Quat::from_xyzw(
+                        a[0].as_f64().unwrap_or(0.) as f32,
+                        a[1].as_f64().unwrap_or(0.) as f32,
+                        a[2].as_f64().unwrap_or(0.) as f32,
+                        a[3].as_f64().unwrap_or(1.) as f32,
+                    )
+                    .normalize()
+                })
+                .unwrap_or(Quat::IDENTITY);
+            let s = node
+                .get("scale")
+                .and_then(Value::as_array)
+                .filter(|a| a.len() == 3)
+                .map(|a| {
+                    Vec3::new(
+                        a[0].as_f64().unwrap_or(1.) as f32,
+                        a[1].as_f64().unwrap_or(1.) as f32,
+                        a[2].as_f64().unwrap_or(1.) as f32,
+                    )
+                })
+                .unwrap_or(Vec3::ONE);
+            (t, r, s)
+        };
+        rest.push(trs);
+    }
+    let mut visited = vec![false; n];
+    let mut order = Vec::with_capacity(n);
+    fn visit(i: usize, parents: &[Option<usize>], visited: &mut [bool], order: &mut Vec<usize>) {
+        if visited[i] {
+            return;
+        }
+        visited[i] = true;
+        if let Some(p) = parents[i] {
+            visit(p, parents, visited, order);
+        }
+        order.push(i);
+    }
+    for i in 0..n {
+        visit(i, &parents, &mut visited, &mut order);
+    }
+    let mut clips = Vec::new();
+    if let Some(anims) = doc.get("animations").and_then(Value::as_array) {
+        for anim in anims {
+            let samplers = anim.get("samplers").and_then(Value::as_array);
+            let channels = anim.get("channels").and_then(Value::as_array);
+            let mut tracks = Vec::new();
+            let mut duration = 0.0f32;
+            if let (Some(samplers), Some(channels)) = (samplers, channels) {
+                for ch in channels {
+                    let Some(target) = ch.get("target") else { continue };
+                    let Some(node) = target.get("node").and_then(Value::as_u64).map(|v| v as usize) else {
+                        continue;
+                    };
+                    let (prop, dims) = match target.get("path").and_then(Value::as_str) {
+                        Some("translation") => (BoneProp::Translation, 3),
+                        Some("rotation") => (BoneProp::Rotation, 4),
+                        Some("scale") => (BoneProp::Scale, 3),
+                        _ => continue,
+                    };
+                    let Some(sp_idx) = ch.get("sampler").and_then(Value::as_u64).map(|v| v as usize) else {
+                        continue;
+                    };
+                    let Some(sp) = samplers.get(sp_idx) else { continue };
+                    let interp = sp.get("interpolation").and_then(Value::as_str).unwrap_or("LINEAR");
+                    let Some(in_idx) = sp.get("input").and_then(Value::as_u64).map(|v| v as usize) else {
+                        continue;
+                    };
+                    let Some(out_idx) = sp.get("output").and_then(Value::as_u64).map(|v| v as usize) else {
+                        continue;
+                    };
+                    let Some(raw_times) = read_accessor_floats(&doc, bin, in_idx, 1) else {
+                        continue;
+                    };
+                    let Some(raw_vals) = read_accessor_floats(&doc, bin, out_idx, dims) else {
+                        continue;
+                    };
+                    let times: Vec<f32> = raw_times.into_iter().map(|r| r[0]).collect();
+                    let values: Vec<[f32; 4]> = if interp == "CUBICSPLINE" {
+                        raw_vals.chunks(3).filter_map(|c| c.get(1).copied()).collect()
+                    } else {
+                        raw_vals
+                    };
+                    if let Some(&last) = times.last() {
+                        duration = duration.max(last);
+                    }
+                    tracks.push(BoneTrack { node, prop, step: interp == "STEP", times, values });
+                }
+            }
+            clips.push(BoneClip { duration, tracks });
+        }
+    }
+    BoneRig { names, parents, order, rest, clips }
+}
+
+/// Smoothly blend two transform matrices (`0.0 = a`, `1.0 = b`).
+pub fn blend_mat4(a: Mat4, b: Mat4, alpha: f32) -> Mat4 {
+    let t = alpha.clamp(0.0, 1.0);
+    if t >= 0.999 {
+        return b;
+    }
+    if t <= 0.001 {
+        return a;
+    }
+    let (sa, ra, ta) = a.to_scale_rotation_translation();
+    let (sb, rb, tb) = b.to_scale_rotation_translation();
+    Mat4::from_scale_rotation_translation(sa.lerp(sb, t), ra.slerp(rb, t), ta.lerp(tb, t))
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -50,6 +390,7 @@ pub struct Imported {
     pub pbr_parts: usize,
     pub normal_mapped_parts: usize,
     materials: Vec<PartMaterial>,
+    bone_rig: BoneRig,
     rest_core_xz: [f32; 2],
     rest_min_y: f32,
     rest_height_span: f32,
@@ -518,22 +859,50 @@ impl Imported {
         seconds: f32,
         looping: bool,
     ) -> Result<Vec<Object3d>> {
-        self.pose_clip_with_fit(self.fit, clip_name, clip_index, seconds, looping, false)
+        Ok(self.pose_clip_with_fit(self.fit, clip_name, clip_index, seconds, looping, false)?.0)
     }
 
-    /// Evaluate an animated pose normalized with ground-contact bottom pivot (`y = 0` at feet/base,
-    /// vertical span = `258.0` units so `scale = height_meters / 258.0`).
-    /// When `in_place` is true (default for world actors), horizontal root-motion drift is stripped
-    /// and foot ground contact is preserved cleanly.
-    pub fn pose_clip_floor(
+    /// Evaluate an animated pose AND return the exact `adjusted_fit` matrix (including root-motion
+    /// neutralization & foot grounding) so bone sockets match the rendered mesh 1:1.
+    pub fn pose_clip_and_fit(
         &self,
+        floor_mode: bool,
         clip_name: Option<&str>,
         clip_index: Option<usize>,
         seconds: f32,
         looping: bool,
         in_place: bool,
-    ) -> Result<Vec<Object3d>> {
-        self.pose_clip_with_fit(self.floor_fit, clip_name, clip_index, seconds, looping, in_place)
+    ) -> Result<(Vec<Object3d>, Mat4)> {
+        let fit = if floor_mode { self.floor_fit } else { self.fit };
+        self.pose_clip_with_fit(fit, clip_name, clip_index, seconds, looping, in_place)
+    }
+
+    /// Compute the normalized `258`-unit socket transform of a named skeleton bone (e.g. `R_Hand`,
+    /// `Spine02`) at the exact quantized frame of `(clip, seconds)` with `adjusted_fit` applied.
+    pub fn bone_socket(
+        &self,
+        clip_name: Option<&str>,
+        clip_index: Option<usize>,
+        seconds: f32,
+        looping: bool,
+        adjusted_fit: Mat4,
+        bone: &str,
+    ) -> Option<Mat4> {
+        let node = self.bone_rig.find_bone(bone)?;
+        let ci = self.resolve_clip(clip_name, clip_index);
+        let quantized_t = if let Some(idx) = ci {
+            let t = if seconds.is_finite() { seconds } else { 0. };
+            let dur = self.clip_metas.get(idx).map(|c| c.duration).unwrap_or(0.);
+            let wrapped =
+                if dur > 1e-4 { if looping { t.rem_euclid(dur) } else { t.clamp(0., dur) } } else { 0. };
+            let hz = if dur > 8.0 { 15.0_f32 } else { 30.0_f32 };
+            let bucket = (wrapped * hz).round() as u32;
+            if dur > 1e-4 { (bucket as f32 / hz).min(dur) } else { 0. }
+        } else {
+            0.
+        };
+        let world = self.bone_rig.eval_node_world(ci, quantized_t, looping, node);
+        Some(adjusted_fit * world)
     }
 
     fn pose_clip_with_fit(
@@ -544,10 +913,10 @@ impl Imported {
         seconds: f32,
         looping: bool,
         in_place: bool,
-    ) -> Result<Vec<Object3d>> {
+    ) -> Result<(Vec<Object3d>, Mat4)> {
         let floor_mode = fit == self.floor_fit;
         let Some(idx) = self.resolve_clip(clip_name, clip_index) else {
-            return Ok(if floor_mode { self.floor_pieces.clone() } else { self.pieces.clone() });
+            return Ok((if floor_mode { self.floor_pieces.clone() } else { self.pieces.clone() }, fit));
         };
         let playback = if looping { Playback3d::Loop } else { Playback3d::Once };
         let t = if seconds.is_finite() { seconds } else { 0. };
@@ -560,10 +929,10 @@ impl Imported {
         if let Ok(cache) = self.pose_cache.lock()
             && let Some(hit) = cache.entries.get(&key)
         {
-            return Ok(hit.clone());
+            return Ok((hit.objects.clone(), hit.adjusted_fit));
         }
         let quantized_t = if dur > 1e-4 { (bucket as f32 / hz).min(dur) } else { 0. };
-        let mut posed = if in_place {
+        let (mut posed, adjusted_fit) = if in_place {
             let mut raw = self
                 .model
                 .pose(0, Mat4::IDENTITY, Some(idx), quantized_t, playback)
@@ -575,7 +944,7 @@ impl Imported {
             let airborne = cname.contains("jump")
                 || cname.contains("fall")
                 || cname.contains("fly")
-                || cname.contains("glide")
+                || cname.contains("glid")
                 || cname.contains("swim")
                 || cname.contains("air");
             let dy = if airborne {
@@ -586,13 +955,13 @@ impl Imported {
                 let lift = (p_min_y - self.rest_min_y).clamp(0.0, self.rest_height_span * 0.035);
                 (self.rest_min_y + lift) - p_min_y
             };
-            let adjusted_fit = fit * Mat4::from_translation(Vec3::new(dx, dy, dz));
+            let adj = fit * Mat4::from_translation(Vec3::new(dx, dy, dz));
             for o in &mut raw {
-                o.transform = adjusted_fit * o.transform;
+                o.transform = adj * o.transform;
             }
-            raw
+            (raw, adj)
         } else {
-            self.model.pose(0, fit, Some(idx), quantized_t, playback).map_err(anyhow::Error::msg)?
+            (self.model.pose(0, fit, Some(idx), quantized_t, playback).map_err(anyhow::Error::msg)?, fit)
         };
         for ((o, name), mat) in posed.iter_mut().zip(&self.names).zip(&self.materials) {
             apply_material(o, name, mat)?;
@@ -606,9 +975,9 @@ impl Imported {
                 }
             }
             cache.order.push_back(key);
-            cache.entries.insert(key, posed.clone());
+            cache.entries.insert(key, PoseCacheEntry { objects: posed.clone(), adjusted_fit });
         }
-        Ok(posed)
+        Ok((posed, adjusted_fit))
     }
 }
 
@@ -652,6 +1021,7 @@ pub fn load(bytes: &[u8]) -> Result<Imported> {
         * Mat4::from_translation(Vec3::new(-rest_core_xz[0], -low.y, -rest_core_xz[1]));
     let names: Vec<String> = model.part_names().map(str::to_owned).collect();
     let materials = extract_materials(bytes, pieces.len());
+    let bone_rig = extract_bone_rig(bytes);
     let mut floor_pieces = pieces.clone();
     for ((o, name), mat) in pieces.iter_mut().zip(&names).zip(&materials) {
         o.transform = fit * o.transform;
@@ -693,6 +1063,7 @@ pub fn load(bytes: &[u8]) -> Result<Imported> {
         triangles,
         names,
         materials,
+        bone_rig,
         rest_core_xz,
         rest_min_y,
         rest_height_span,
@@ -906,8 +1277,8 @@ pub(crate) mod tests {
         assert!(posed[0].mesh.finish().is_some());
 
         // Floor in-place pose grounds the lowest vertex cleanly and supports pose blending.
-        let floor_0 = imp.pose_clip_floor(Some("Wave"), None, 0.0, true, true)?;
-        let floor_5 = imp.pose_clip_floor(Some("Wave"), None, 0.5, true, true)?;
+        let (floor_0, _) = imp.pose_clip_and_fit(true, Some("Wave"), None, 0.0, true, true)?;
+        let (floor_5, fit_5) = imp.pose_clip_and_fit(true, Some("Wave"), None, 0.5, true, true)?;
         let blended = blend_poses(&floor_0, &floor_5, 0.5)?;
         assert_eq!(blended.len(), floor_5.len());
         let min_y_5 = floor_5[0]
@@ -917,6 +1288,8 @@ pub(crate) mod tests {
             .map(|p| floor_5[0].transform.transform_point3((*p).into()).y)
             .fold(f32::INFINITY, f32::min);
         assert!(min_y_5.abs() < 10.0, "floor pose should stay grounded near y=0, got {min_y_5}");
+        let sock = imp.bone_socket(Some("Wave"), None, 0.5, true, fit_5, "TipJoint");
+        assert!(sock.is_some(), "named bone socket should resolve TipJoint");
         Ok(())
     }
 }

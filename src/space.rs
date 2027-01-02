@@ -2008,6 +2008,15 @@ pub fn build_eye(
                     continue;
                 }
                 let swimming = v[0] == "swim" && matches!(media, Media::Imported(_));
+                struct AnimSocketCtx<'a> {
+                    clip_name: Option<&'a str>,
+                    clip_idx: Option<usize>,
+                    time: f32,
+                    looping: bool,
+                    adj_fit: Mat4,
+                    prev: Option<(Option<&'a str>, Option<usize>, f32, Mat4, f32)>,
+                }
+                let mut socket_ctx: Option<AnimSocketCtx<'_>> = None;
                 let posed_owned: Option<Vec<Object3d>> = match media {
                     Media::Imported(m)
                         if !swimming && v.as_array().is_some_and(|a| a.len() > 9) && m.clips > 0 =>
@@ -2017,11 +2026,14 @@ pub fn build_eye(
                         let time = number(&v[10]);
                         let looping = v.get(11).and_then(Value::as_bool).unwrap_or(true);
                         let in_place = v.get(15).and_then(Value::as_bool).unwrap_or(floor_grounded);
-                        let cur = if floor_grounded {
-                            m.pose_clip_floor(clip_name, clip_idx, time, looping, in_place)?
-                        } else {
-                            m.pose_clip(clip_name, clip_idx, time, looping)?
-                        };
+                        let (cur, cur_fit) = m.pose_clip_and_fit(
+                            floor_grounded,
+                            clip_name,
+                            clip_idx,
+                            time,
+                            looping,
+                            in_place,
+                        )?;
                         let blend = v.get(14).map(number).unwrap_or(1.0).clamp(0.0, 1.0);
                         let prev_val = v.get(12);
                         let has_prev = prev_val.is_some_and(|p| !p.is_null());
@@ -2029,13 +2041,32 @@ pub fn build_eye(
                             let prev_name = prev_val.and_then(Value::as_str);
                             let prev_idx = prev_val.and_then(Value::as_u64).map(|n| n as usize);
                             let prev_time = v.get(13).map(number).unwrap_or(0.0);
-                            let prev = if floor_grounded {
-                                m.pose_clip_floor(prev_name, prev_idx, prev_time, true, in_place)?
-                            } else {
-                                m.pose_clip(prev_name, prev_idx, prev_time, true)?
-                            };
+                            let (prev, prev_fit) = m.pose_clip_and_fit(
+                                floor_grounded,
+                                prev_name,
+                                prev_idx,
+                                prev_time,
+                                true,
+                                in_place,
+                            )?;
+                            socket_ctx = Some(AnimSocketCtx {
+                                clip_name,
+                                clip_idx,
+                                time,
+                                looping,
+                                adj_fit: cur_fit,
+                                prev: Some((prev_name, prev_idx, prev_time, prev_fit, blend)),
+                            });
                             Some(crate::imported::blend_poses(&prev, &cur, blend)?)
                         } else {
+                            socket_ctx = Some(AnimSocketCtx {
+                                clip_name,
+                                clip_idx,
+                                time,
+                                looping,
+                                adj_fit: cur_fit,
+                                prev: None,
+                            });
                             Some(cur)
                         }
                     }
@@ -2070,6 +2101,83 @@ pub fn build_eye(
                         scene.objects.len() <= 4096 && triangles <= 3_000_000,
                         crate::i18n::tr("3D 场景的几何体过多", "3D scene exceeds geometry budget")
                     );
+                }
+                if let Media::Imported(m) = media
+                    && let Some(attach_list) = v.get(16).and_then(Value::as_array)
+                {
+                    let read_vec3 = |val: Option<&Value>| -> Vec3 {
+                        val.and_then(Value::as_array)
+                            .filter(|a| a.len() >= 3)
+                            .map(|a| Vec3::new(number(&a[0]), number(&a[1]), number(&a[2])))
+                            .unwrap_or(Vec3::ZERO)
+                    };
+                    for att in attach_list {
+                        let Some(role) = att.get("role").and_then(Value::as_str) else { continue };
+                        let Some(bone) = att.get("bone").and_then(Value::as_str) else { continue };
+                        let Some(child_media) = assets.get(role) else { continue };
+                        let child_size = att.get("size").map(number).unwrap_or(1.0).abs();
+                        if child_size <= 1e-4 {
+                            continue;
+                        }
+                        let cur_sock = if let Some(ctx) = &socket_ctx {
+                            m.bone_socket(
+                                ctx.clip_name,
+                                ctx.clip_idx,
+                                ctx.time,
+                                ctx.looping,
+                                ctx.adj_fit,
+                                bone,
+                            )
+                        } else {
+                            let base_fit = if floor_grounded { m.floor_fit } else { m.fit };
+                            m.bone_socket(None, None, 0.0, false, base_fit, bone)
+                        };
+                        let Some(mut sock_norm) = cur_sock else { continue };
+                        if let Some(ctx) = &socket_ctx
+                            && let Some((pn, pi, pt, pfit, b)) = ctx.prev
+                            && let Some(prev_sock) = m.bone_socket(pn, pi, pt, true, pfit, bone)
+                        {
+                            sock_norm = crate::imported::blend_mat4(prev_sock, sock_norm, b);
+                        }
+                        let (_, bone_rot, bone_pos) = (root * sock_norm).to_scale_rotation_translation();
+                        let inherit_rot = att.get("inheritRot").and_then(Value::as_bool).unwrap_or(true);
+                        let base_rot = if inherit_rot { bone_rot } else { rot };
+                        let off = read_vec3(att.get("offset"));
+                        let rot_e = read_vec3(att.get("rot"));
+                        let local_rot = Quat::from_euler(EulerRot::YXZ, rot_e.x, rot_e.y, rot_e.z);
+                        let child_rot = base_rot * local_rot;
+                        let child_pos = bone_pos + base_rot * off;
+                        let child_floor = att.get("floor").and_then(Value::as_bool).unwrap_or(false);
+                        let child_models: &[Object3d] = match child_media {
+                            Media::Imported(cm) if child_floor => &cm.floor_pieces,
+                            Media::Imported(cm) => &cm.pieces,
+                            Media::Model(cm) => instances
+                                .entry(role.into())
+                                .or_insert_with(|| art::scene(cm, Default::default(), 1.).objects.clone()),
+                            Media::Photo(..) => continue,
+                        };
+                        let child_scale = child_size
+                            / if matches!(child_media, Media::Imported(_)) { 258. } else { 200. };
+                        let child_root = Mat4::from_scale_rotation_translation(
+                            Vec3::splat(child_scale),
+                            child_rot,
+                            child_pos,
+                        );
+                        for cm in child_models {
+                            let mut object = cm.clone();
+                            if mat_override.is_some() {
+                                object.mesh = apply_override(object.mesh, mat_override.as_ref())?;
+                            }
+                            object.transform = child_root * object.transform;
+                            object.id = scene.objects.len() as u64;
+                            triangles += object.mesh.indices().len() / 3;
+                            scene.objects.push(object);
+                            ensure!(
+                                scene.objects.len() <= 4096 && triangles <= 3_000_000,
+                                crate::i18n::tr("3D 场景的几何体过多", "3D scene exceeds geometry budget")
+                            );
+                        }
+                    }
                 }
             }
             _ => (),
@@ -2217,6 +2325,46 @@ mod tests {
         assert!(!scene.softbox, "world sky scenes must exit studio softbox");
         assert!((scene.time - 2.5).abs() < 1e-4);
         assert!(scene.objects.len() >= 5, "expected terrain + grass + vfx objects");
+        Ok(())
+    }
+
+    #[test]
+    fn bone_socket_attachment_tracks_animated_joint() -> Result<()> {
+        let glb = crate::imported::tests::animated_pbr_textured_glb();
+        let mut assets = BTreeMap::new();
+        assets
+            .insert("hero".to_owned(), Media::Imported(std::sync::Arc::new(crate::imported::load(&glb)?)));
+        assets
+            .insert("blade".to_owned(), Media::Imported(std::sync::Arc::new(crate::imported::load(&glb)?)));
+        let build_at = |t: f32| -> Result<f32> {
+            let cmds = vec![
+                serde_json::json!(["camera", 0, 2, 8, 0, 1, 0, 58]),
+                serde_json::json!([
+                    "modelFloor",
+                    "hero",
+                    0, 0, 0,
+                    2.0,
+                    0, 0, 0,
+                    "Wave",
+                    t,
+                    true,
+                    null,
+                    0,
+                    1.0,
+                    false,
+                    [{"role": "blade", "bone": "TipJoint", "size": 1.0, "floor": true, "inheritRot": true}]
+                ]),
+            ];
+            let scene = build(&cmds, &assets, 16. / 9., &[])?;
+            assert_eq!(scene.objects.len(), 2, "hero + attached blade");
+            Ok(scene.objects[1].transform.transform_point3(Vec3::ZERO).y)
+        };
+        let y0 = build_at(0.0)?;
+        let y1 = build_at(0.8)?;
+        assert!(
+            (y1 - y0) > 1.2,
+            "attached blade must track animated TipJoint vertical motion ({y0} -> {y1})"
+        );
         Ok(())
     }
 }
