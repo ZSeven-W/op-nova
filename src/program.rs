@@ -333,6 +333,22 @@ fn bind_save<'js>(
     )
 }
 
+fn bind_json_engine<'js, T: 'static>(
+    cx: &Ctx<'js>,
+    engine: Rc<RefCell<T>>,
+    call: fn(&mut T, &str, &Value) -> Value,
+) -> rquickjs::Result<Function<'js>> {
+    Function::new(
+        cx.clone(),
+        move |cx: Ctx<'js>, op: String, args: JsValue<'js>| -> rquickjs::Result<JsValue<'js>> {
+            let mut bytes = 0usize;
+            let val = js_to_json(&args, 0, &mut bytes)?;
+            let out = call(&mut engine.borrow_mut(), &op, &val);
+            json_to_js(&cx, &out)
+        },
+    )
+}
+
 pub struct Machine {
     // Drop `sink` (and any `Persistent<String>` inside `ActiveRun`) before
     // `ctx` so QuickJS never frees the `Runtime` while persistent handles live.
@@ -345,6 +361,12 @@ pub struct Machine {
     pub motion: crate::motion::Motion,
     pub audio: Rc<RefCell<crate::audio::AudioEngine>>,
     pub save: Rc<RefCell<crate::save::SaveStore>>,
+    #[allow(dead_code)]
+    pub phys2d: Rc<RefCell<crate::physics2d::World2d>>,
+    #[allow(dead_code)]
+    pub phys3d: Rc<RefCell<crate::physics3d::World3d>>,
+    #[allow(dead_code)]
+    pub nav: Rc<RefCell<crate::nav::NavEngine>>,
     pub end: Option<(bool, String)>,
     pub size: (f32, f32),
     pub input: Input,
@@ -408,6 +430,9 @@ impl Machine {
         let sink = Rc::new(RefCell::new(NativeSink::default()));
         let audio = Rc::new(RefCell::new(audio_engine));
         let save = Rc::new(RefCell::new(save_store));
+        let phys2d = Rc::new(RefCell::new(crate::physics2d::World2d::default()));
+        let phys3d = Rc::new(RefCell::new(crate::physics3d::World3d::default()));
+        let nav = Rc::new(RefCell::new(crate::nav::NavEngine::default()));
         let source = spec.source(art, true)?;
         ctx.with(|cx| -> Result<()> {
             let host = Object::new(cx.clone()).catch(&cx).map_err(js_err)?;
@@ -549,12 +574,24 @@ impl Machine {
             .map_err(js_err)?;
 
             let save_fn = bind_save(&cx, save.clone()).catch(&cx).map_err(js_err)?;
+            let phys2d_fn = bind_json_engine(&cx, phys2d.clone(), crate::physics2d::World2d::dispatch)
+                .catch(&cx)
+                .map_err(js_err)?;
+            let phys3d_fn = bind_json_engine(&cx, phys3d.clone(), crate::physics3d::World3d::dispatch)
+                .catch(&cx)
+                .map_err(js_err)?;
+            let nav_fn = bind_json_engine(&cx, nav.clone(), crate::nav::NavEngine::dispatch)
+                .catch(&cx)
+                .map_err(js_err)?;
 
             host.set("rect", rect_fn).catch(&cx).map_err(js_err)?;
             host.set("emit", emit_fn).catch(&cx).map_err(js_err)?;
             host.set("finish", finish_fn).catch(&cx).map_err(js_err)?;
             host.set("audio", audio_fn).catch(&cx).map_err(js_err)?;
             host.set("save", save_fn).catch(&cx).map_err(js_err)?;
+            host.set("phys2d", phys2d_fn).catch(&cx).map_err(js_err)?;
+            host.set("phys3d", phys3d_fn).catch(&cx).map_err(js_err)?;
+            host.set("nav", nav_fn).catch(&cx).map_err(js_err)?;
             cx.globals().set("__nova_host", host).catch(&cx).map_err(js_err)?;
             let eval_res = cx.eval::<Function, _>(source);
             sink.borrow_mut().flush_run();
@@ -573,6 +610,9 @@ impl Machine {
             motion: Default::default(),
             audio,
             save,
+            phys2d,
+            phys3d,
+            nav,
             end: None,
             input: Input { mx: spec.size().0 * 0.5, my: spec.size().1 * 0.5, ..Default::default() },
             paused: false,
@@ -900,6 +940,56 @@ mod tests {
         assert_eq!(scene.objects.len(), 1);
         assert!(scene.objects[0].mesh.texture().is_some());
         assert!(scene.objects[0].mesh.finish().is_some());
+        Ok(())
+    }
+
+    #[test]
+    fn physics_2d_3d_and_nav_bridge_end_to_end() -> Result<()> {
+        let spec = Program {
+            parameters: vec![],
+            portrait: false,
+            goal: "Physics & Nav".into(),
+            controls: "WASD".into(),
+            systems: vec!["Physics2D Physics3D Nav".into()],
+            code: r##"
+            let init = false;
+            function frame(dt, i, g) {
+                if (!init) {
+                    init = true;
+                    g.phys2d.world({ gx: 0, gy: 500 });
+                    g.phys2d.body({ id: "floor", kind: "static", shape: "box", x: 100, y: 200, w: 200, h: 20 });
+                    g.phys2d.body({ id: "ball", kind: "dynamic", shape: "circle", x: 100, y: 100, r: 12 });
+                    g.phys3d.world({ gy: -18 });
+                    g.phys3d.body({ id: "gnd", kind: "static", shape: "plane", ny: 1, d: 0 });
+                    g.phys3d.body({ id: "hero", kind: "kinematic", shape: "capsule", x: 0, y: 0.9, z: 0, r: 0.35, h: 1.8 });
+                    g.nav.grid("m", 8, 8, 10, 0, 0);
+                    g.nav.setBlocked("m", 3, 2, true);
+                    g.nav.setBlocked("m", 3, 3, true);
+                    g.nav.flowField("m", "ff", 75, 35);
+                    g.nav.crowdCreate("c", { cell: 16, flowField: "ff", grid: "m" });
+                    g.nav.crowdAdd("c", "u1", 15, 35, 3, 80);
+                }
+                g.phys2d.step(dt);
+                const m3 = g.phys3d.moveAndSlide("hero", 0, -4, 2, dt);
+                g.nav.crowdStep("c", dt);
+                const b = g.phys2d.get("ball");
+                const path = g.nav.findPath("m", 15, 35, 75, 35, true);
+                const agents = g.nav.crowdAgents("c");
+                g.rect(0, 0, 1280, 720, "#111111");
+                g.text(Math.round(b.y) + ":" + (m3.onFloor ? 1 : 0) + ":" + path.length + ":" + Math.round(agents[0].x), 20, 20, 16, "#ffffff");
+            }"##
+            .into(),
+        };
+        let mut machine = Machine::new(&spec, &Default::default())?;
+        for _ in 0..30 {
+            machine.step(1. / 60.)?;
+        }
+        let label = machine.commands.last().unwrap()[1].as_str().unwrap();
+        let parts: Vec<i32> = label.split(':').map(|s| s.parse().unwrap()).collect();
+        assert!(parts[0] > 120 && parts[0] <= 185, "ball should fall toward floor: {label}");
+        assert_eq!(parts[1], 1, "3D hero should be on floor: {label}");
+        assert!(parts[2] >= 2, "A* path should exist: {label}");
+        assert!(parts[3] > 20, "crowd agent should move along flow field: {label}");
         Ok(())
     }
 

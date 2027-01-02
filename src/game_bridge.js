@@ -288,6 +288,64 @@
         step:stepTweens,
     });
 
+    // ---------- 2D & 3D Rigid-Body Physics + Navigation bridges ----------
+    const p2Call=(op,args={})=>native&&host&&host.phys2d?host.phys2d(op,args):webHost&&webHost.phys2d?webHost.phys2d(op,args):null;
+    const p3Call=(op,args={})=>native&&host&&host.phys3d?host.phys3d(op,args):webHost&&webHost.phys3d?webHost.phys3d(op,args):null;
+    const navCall=(op,args={})=>native&&host&&host.nav?host.nav(op,args):webHost&&webHost.nav?webHost.nav(op,args):null;
+    const phys2dApi=Object.freeze({
+        world:(cfg={})=>p2Call("world",cfg),
+        body:(cfg={})=>p2Call("body",cfg),
+        remove:(id)=>p2Call("remove",{id}),
+        joint:(cfg={})=>p2Call("joint",cfg),
+        step:(dt=1/60)=>p2Call("step",{dt}),
+        get:(id)=>p2Call("get",{id}),
+        list:()=>p2Call("list",{})||[],
+        setPos:(id,x,y,angle)=>p2Call("setPos",angle===undefined?{id,x,y}:{id,x,y,angle}),
+        setVel:(id,vx,vy,omega)=>p2Call("setVel",omega===undefined?{id,vx,vy}:{id,vx,vy,omega}),
+        applyImpulse:(id,ix,iy)=>p2Call("applyImpulse",{id,ix,iy}),
+        applyForce:(id,fx,fy)=>p2Call("applyForce",{id,fx,fy}),
+        raycast:(x,y,dx,dy,maxDist=1000,mask=0xffffffff)=>p2Call("raycast",{x,y,dx,dy,maxDist,mask}),
+        overlapCircle:(x,y,r,mask=0xffffffff)=>p2Call("overlapCircle",{x,y,r,mask})||[],
+        moveAndSlide:(id,vx,vy,dt=1/60)=>p2Call("moveAndSlide",{id,vx,vy,dt}),
+        contacts:(id)=>p2Call("contacts",id?{id}:{})||[],
+        clear:()=>p2Call("clear",{}),
+    });
+    const phys3dApi=Object.freeze({
+        world:(cfg={})=>p3Call("world",cfg),
+        body:(cfg={})=>p3Call("body",cfg),
+        remove:(id)=>p3Call("remove",{id}),
+        joint:(cfg={})=>p3Call("joint",cfg),
+        step:(dt=1/60)=>p3Call("step",{dt}),
+        get:(id)=>p3Call("get",{id}),
+        list:()=>p3Call("list",{})||[],
+        setPos:(id,x,y,z)=>p3Call("setPos",{id,x,y,z}),
+        setVel:(id,vx,vy,vz)=>p3Call("setVel",{id,vx,vy,vz}),
+        applyImpulse:(id,ix,iy,iz)=>p3Call("applyImpulse",{id,ix,iy,iz}),
+        applyForce:(id,fx,fy,fz)=>p3Call("applyForce",{id,fx,fy,fz}),
+        moveAndSlide:(id,vx,vy,vz,dt=1/60)=>p3Call("moveAndSlide",{id,vx,vy,vz,dt}),
+        raycast:(x,y,z,dx,dy,dz,maxDist=200,mask=0xffffffff)=>p3Call("raycast",{x,y,z,dx,dy,dz,maxDist,mask}),
+        sweepSphere:(x,y,z,dx,dy,dz,r=0.5,maxDist=200,mask=0xffffffff)=>p3Call("sweepSphere",{x,y,z,dx,dy,dz,r,maxDist,mask}),
+        contacts:(id)=>p3Call("contacts",id?{id}:{})||[],
+        clear:()=>p3Call("clear",{}),
+    });
+    const navApi=Object.freeze({
+        grid:(id,cols,rows,cell=32,ox=0,oy=0)=>navCall("grid",{id,cols,rows,cell,ox,oy}),
+        setBlocked:(id,col,row,blocked=true)=>navCall("setBlocked",{id,col,row,blocked}),
+        setCost:(id,col,row,cost=1)=>navCall("setCost",{id,col,row,cost}),
+        findPath:(id,sx,sy,gx,gy,smooth=true)=>navCall("findPath",{id,sx,sy,gx,gy,smooth})||[],
+        flowField:(grid,id,gx,gy)=>navCall("flowField",{grid,id,gx,gy}),
+        sampleFlow:(id,x,y)=>navCall("sampleFlow",{id,x,y})||{x:0,y:0,dist:-1},
+        mesh:(id,verts,polys)=>navCall("mesh",{id,verts,polys}),
+        findPath3d:(id,sx,sy,sz,gx,gy,gz)=>navCall("findPath3d",{id,sx,sy,sz,gx,gy,gz})||[],
+        crowdCreate:(id,cfg={})=>navCall("crowdCreate",{id,...cfg}),
+        crowdAdd:(id,agent,x,y,r=8,maxSpeed=120)=>navCall("crowdAdd",{id,agent,x,y,r,maxSpeed}),
+        crowdGoal:(id,agent,gx,gy)=>navCall("crowdGoal",{id,agent,gx,gy}),
+        crowdBindFlow:(id,flowField,grid=null)=>navCall("crowdBindFlow",{id,flowField,grid}),
+        crowdStep:(id,dt=1/60)=>navCall("crowdStep",{id,dt}),
+        crowdAgents:(id)=>navCall("crowdAgents",{id})||[],
+        clear:()=>navCall("clear",{}),
+    });
+
     const gfx=Object.freeze({
         width:W, height:H, has:role=>art.has(role), ray,
         camera,project,unprojectY,param,sweepCircle,loft,
@@ -297,6 +355,9 @@
         audio:audioApi,
         save:saveApi,
         anim:animApi,
+        phys2d:phys2dApi,
+        phys3d:phys3dApi,
+        nav:navApi,
         swim:(role,x,y,z,size,yaw=0,pitch=0,roll=0,phase=0)=>emit("swim",role,x,y,z,size,yaw,pitch,roll,phase),
         ellipsoid:(x,y,z,rx,ry,rz,color,yaw=0,pitch=0,roll=0)=>emit("ellipsoid",x,y,z,rx,ry,rz,color,yaw,pitch,roll),
         ortho:(x,y,z,tx,ty,tz,height=12)=>camera(x,y,z,tx,ty,tz,60,Math.max(.01,Math.min(20000,height))),
