@@ -25,7 +25,7 @@ const BITS_V1: [u8; 5] = [0, 1, 2, 4, 8];
 
 fn vertex_block_size(vertex_size: usize) -> usize {
     let result = (VERTEX_BLOCK_SIZE_BYTES / vertex_size) & !(BYTE_GROUP_SIZE - 1);
-    result.min(VERTEX_BLOCK_MAX_SIZE).max(BYTE_GROUP_SIZE)
+    result.clamp(BYTE_GROUP_SIZE, VERTEX_BLOCK_MAX_SIZE)
 }
 
 #[inline]
@@ -196,7 +196,7 @@ fn decode_vertex_buffer(vertex_count: usize, vertex_size: usize, encoded: &[u8])
     let tail_size = vertex_size + if version == 0 { 0 } else { vertex_size / 4 };
     let tail_size_min = if version == 0 { 32 } else { 24 };
     let tail_size_pad = tail_size.max(tail_size_min);
-    ensure!(encoded.len() >= 1 + tail_size_pad, "meshopt vertex stream shorter than tail");
+    ensure!(encoded.len() > tail_size_pad, "meshopt vertex stream shorter than tail");
 
     let tail = &encoded[encoded.len() - tail_size..];
     let mut last_vertex = [0u8; 256];

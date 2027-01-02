@@ -468,16 +468,16 @@ impl Imported {
         for ((o, name), mat) in posed.iter_mut().zip(&self.names).zip(&self.materials) {
             apply_material(o, name, mat)?;
         }
-        if let Ok(mut cache) = self.pose_cache.lock() {
-            if !cache.entries.contains_key(&key) {
-                while cache.order.len() >= POSE_CACHE_MAX {
-                    if let Some(old) = cache.order.pop_front() {
-                        cache.entries.remove(&old);
-                    }
+        if let Ok(mut cache) = self.pose_cache.lock()
+            && !cache.entries.contains_key(&key)
+        {
+            while cache.order.len() >= POSE_CACHE_MAX {
+                if let Some(old) = cache.order.pop_front() {
+                    cache.entries.remove(&old);
                 }
-                cache.order.push_back(key);
-                cache.entries.insert(key, posed.clone());
             }
+            cache.order.push_back(key);
+            cache.entries.insert(key, posed.clone());
         }
         Ok(posed)
     }
@@ -586,7 +586,7 @@ pub(crate) mod tests {
         }
         let mut bin = Vec::new();
         let pad4 = |b: &mut Vec<u8>| {
-            while b.len() % 4 != 0 {
+            while !b.len().is_multiple_of(4) {
                 b.push(0);
             }
         };
@@ -732,7 +732,7 @@ pub(crate) mod tests {
             ]
         });
         let mut json_bytes = serde_json::to_vec(&gltf).unwrap();
-        while json_bytes.len() % 4 != 0 {
+        while !json_bytes.len().is_multiple_of(4) {
             json_bytes.push(b' ');
         }
         let total_len = 12 + 8 + json_bytes.len() + 8 + bin.len();
