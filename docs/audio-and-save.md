@@ -4,9 +4,9 @@
 
 ---
 
-## 跨平台音频 (`g.sfx` / `g.bgm` / `g.audio`)
+## 跨平台音频与实时总线 DSP (`g.sfx` / `g.bgm` / `g.audio`)
 
-桌面端内置 48 kHz 纯 Rust 立体声混音器（32 并发声道、软限幅与 3D 空间衰减，macOS 走 `AudioToolbox`、Windows 走 `winmm`、Linux 运行时按需加载 `libasound`）；Web 与微信小游戏使用对等的 Web Audio API 与 WAV 解码器（兼容严格 CSP）。
+桌面端内置 48 kHz 纯 Rust 立体声混音器（32 并发声道、软限幅、3D 空间衰减、**每总线实时 DSP 效果链**：2 阶 Biquad 低通/高通、过载、立体声乒乓延迟与 4-Comb/2-Allpass Schroeder 混响；macOS 走 `AudioToolbox` + `ExtAudioFile` 原生解码 MP3/M4A/AAC/FLAC、Windows 走 `winmm`、Linux 按需加载 `libasound`；全平台支持纯 Rust PCM/Float/**4-bit IMA-ADPCM 4:1 压缩 WAV** 解码）；Web 与微信小游戏使用对等的 Web Audio API（支持 MP3/OGG/AAC/WAV 与 `BiquadFilterNode`/`DelayNode` DSP，兼容严格 CSP）。
 
 ```js
 // 1. 播放内置程序化音效预设（16 种：jump/coin/hit/laser/boom/powerup/click/hurt/step/splash/dash/shield/win/lose/alert/pickup）
@@ -15,16 +15,17 @@ g.sfx("laser", { vol: 0.7, pitch: 1.08 });
 // 2. 3D 空间音效（自动依据当前 g.camera 位置与朝向计算立体声像与距离衰减）
 g.sfx("boom", { vol: 0.9, x: enemy.x, y: enemy.y, z: enemy.z, radius: 30 });
 
-// 3. 自定义波形合成器（sine / square / saw / triangle / noise）或项目内 WAV 音频角色
+// 3. 自定义波形合成器（sine / square / saw / triangle / noise）或项目内 WAV/MP3/OGG 音频角色
 g.sfx({ wave: "triangle", freq: 520, freqEnd: 180, dur: 0.22, vol: 0.5, bus: "sfx" });
 
 // 4. 程序化背景音乐循环（calm / action / boss / mystery / retro）与淡出停止
 g.bgm("action", { vol: 0.35, tempo: 128 });
 g.bgmStop(0.5);
 
-// 5. 分总线音量与静音（master / sfx / bgm / ui）
+// 5. 分总线音量、静音与实时 DSP 效果链（master / sfx / bgm / ui；传 null 复位）
 g.audio.volume("bgm", 0.4);
 g.audio.mute("sfx", false);
+g.audio.effect("sfx", { lowpass: 2400, highpass: 120, reverb: 0.35, reverbDecay: 0.78, delay: 0.2, delayTime: 0.22, drive: 0.15 });
 g.audio.stopAll();
 ```
 
