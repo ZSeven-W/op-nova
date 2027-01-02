@@ -125,11 +125,253 @@ struct Voice {
     pos3d: Option<([f32; 3], f32, f32)>,
 }
 
+#[derive(Clone, Copy, Debug, Default)]
+struct BiquadStereo {
+    enabled: bool,
+    b0: f32,
+    b1: f32,
+    b2: f32,
+    a1: f32,
+    a2: f32,
+    z1: [f32; 2],
+    z2: [f32; 2],
+}
+
+impl BiquadStereo {
+    fn set_lowpass(&mut self, hz: f32, q: f32) {
+        if !(hz > 20. && hz < SAMPLE_RATE as f32 * 0.45) {
+            self.enabled = false;
+            return;
+        }
+        let w0 = std::f32::consts::TAU * hz / SAMPLE_RATE as f32;
+        let cos_w = w0.cos();
+        let alpha = w0.sin() / (2.0 * q.clamp(0.3, 12.0));
+        let a0 = 1.0 + alpha;
+        self.b0 = ((1.0 - cos_w) * 0.5) / a0;
+        self.b1 = (1.0 - cos_w) / a0;
+        self.b2 = ((1.0 - cos_w) * 0.5) / a0;
+        self.a1 = (-2.0 * cos_w) / a0;
+        self.a2 = (1.0 - alpha) / a0;
+        self.enabled = true;
+    }
+
+    fn set_highpass(&mut self, hz: f32, q: f32) {
+        if !(hz > 15. && hz < SAMPLE_RATE as f32 * 0.45) {
+            self.enabled = false;
+            return;
+        }
+        let w0 = std::f32::consts::TAU * hz / SAMPLE_RATE as f32;
+        let cos_w = w0.cos();
+        let alpha = w0.sin() / (2.0 * q.clamp(0.3, 12.0));
+        let a0 = 1.0 + alpha;
+        self.b0 = ((1.0 + cos_w) * 0.5) / a0;
+        self.b1 = -(1.0 + cos_w) / a0;
+        self.b2 = ((1.0 + cos_w) * 0.5) / a0;
+        self.a1 = (-2.0 * cos_w) / a0;
+        self.a2 = (1.0 - alpha) / a0;
+        self.enabled = true;
+    }
+
+    #[inline]
+    fn process(&mut self, ch: usize, x: f32) -> f32 {
+        let y = self.b0 * x + self.z1[ch];
+        self.z1[ch] = self.b1 * x - self.a1 * y + self.z2[ch];
+        self.z2[ch] = self.b2 * x - self.a2 * y;
+        if y.abs() < 1e-24 { 0. } else { y }
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+struct CombLine {
+    buf: Vec<f32>,
+    idx: usize,
+    damp_store: f32,
+}
+
+impl CombLine {
+    fn new(len: usize) -> Self {
+        Self { buf: vec![0.; len.max(16)], idx: 0, damp_store: 0. }
+    }
+    #[inline]
+    fn process(&mut self, input: f32, feedback: f32, damp: f32) -> f32 {
+        let out = self.buf[self.idx];
+        self.damp_store = out * (1. - damp) + self.damp_store * damp;
+        self.buf[self.idx] = input + self.damp_store * feedback;
+        self.idx = (self.idx + 1) % self.buf.len();
+        out
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+struct AllpassLine {
+    buf: Vec<f32>,
+    idx: usize,
+}
+
+impl AllpassLine {
+    fn new(len: usize) -> Self {
+        Self { buf: vec![0.; len.max(16)], idx: 0 }
+    }
+    #[inline]
+    fn process(&mut self, input: f32) -> f32 {
+        let buf_out = self.buf[self.idx];
+        let out = -input + buf_out;
+        self.buf[self.idx] = input + buf_out * 0.5;
+        self.idx = (self.idx + 1) % self.buf.len();
+        out
+    }
+}
+
+#[derive(Clone, Debug)]
+struct SchroederReverb {
+    combs_l: [CombLine; 4],
+    combs_r: [CombLine; 4],
+    ap_l: [AllpassLine; 2],
+    ap_r: [AllpassLine; 2],
+}
+
+impl SchroederReverb {
+    fn new() -> Self {
+        // Freeverb-scaled prime delay lengths for 48 kHz stereo width.
+        Self {
+            combs_l: [CombLine::new(1687), CombLine::new(1601), CombLine::new(2053), CombLine::new(2251)],
+            combs_r: [CombLine::new(1709), CombLine::new(1627), CombLine::new(2081), CombLine::new(2273)],
+            ap_l: [AllpassLine::new(347), AllpassLine::new(113)],
+            ap_r: [AllpassLine::new(373), AllpassLine::new(131)],
+        }
+    }
+
+    fn process(&mut self, l: f32, r: f32, mix: f32, decay: f32) -> (f32, f32) {
+        let mono = (l + r) * 0.35;
+        let fb = decay.clamp(0.2, 0.92);
+        let damp = 0.28;
+        let mut wl = 0.;
+        let mut wr = 0.;
+        for i in 0..4 {
+            wl += self.combs_l[i].process(mono, fb, damp);
+            wr += self.combs_r[i].process(mono, fb, damp);
+        }
+        wl *= 0.25;
+        wr *= 0.25;
+        for i in 0..2 {
+            wl = self.ap_l[i].process(wl);
+            wr = self.ap_r[i].process(wr);
+        }
+        let dry = 1. - mix * 0.45;
+        (l * dry + wl * mix, r * dry + wr * mix)
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+struct BusDsp {
+    active: bool,
+    lp: BiquadStereo,
+    hp: BiquadStereo,
+    drive: f32,
+    delay_mix: f32,
+    delay_feedback: f32,
+    delay_samples: usize,
+    delay_buf: Vec<f32>,
+    delay_idx: usize,
+    reverb_mix: f32,
+    reverb_decay: f32,
+    reverb: Option<SchroederReverb>,
+}
+
+impl BusDsp {
+    fn configure(&mut self, cfg: &Value) {
+        if !cfg.is_object() {
+            *self = Self::default();
+            return;
+        }
+        let q = num_opt(cfg, "q").unwrap_or(0.707);
+        self.lp.set_lowpass(num_opt(cfg, "lowpass").unwrap_or(0.), q);
+        self.hp.set_highpass(num_opt(cfg, "highpass").unwrap_or(0.), q);
+        self.drive = num_opt(cfg, "drive").unwrap_or(0.).clamp(0., 1.);
+        self.delay_mix = num_opt(cfg, "delay").unwrap_or(0.).clamp(0., 1.);
+        self.delay_feedback = num_opt(cfg, "delayFeedback").unwrap_or(0.42).clamp(0., 0.85);
+        let delay_sec = num_opt(cfg, "delayTime").unwrap_or(0.24).clamp(0.02, 0.75);
+        self.delay_samples =
+            ((delay_sec * SAMPLE_RATE as f32).round() as usize).clamp(64, SAMPLE_RATE as usize);
+        if self.delay_mix > 0.001 {
+            let need = self.delay_samples * 2;
+            if self.delay_buf.len() != need {
+                self.delay_buf = vec![0.; need];
+                self.delay_idx = 0;
+            }
+        } else {
+            self.delay_buf.clear();
+            self.delay_idx = 0;
+        }
+        self.reverb_mix = num_opt(cfg, "reverb").unwrap_or(0.).clamp(0., 1.);
+        self.reverb_decay = num_opt(cfg, "reverbDecay").unwrap_or(0.74).clamp(0.2, 0.92);
+        if self.reverb_mix > 0.001 {
+            if self.reverb.is_none() {
+                self.reverb = Some(SchroederReverb::new());
+            }
+        } else {
+            self.reverb = None;
+        }
+        self.active = self.lp.enabled
+            || self.hp.enabled
+            || self.drive > 0.001
+            || self.delay_mix > 0.001
+            || self.reverb_mix > 0.001;
+    }
+
+    fn process_stereo(&mut self, buf: &mut [f32]) {
+        if !self.active {
+            return;
+        }
+        let frames = buf.len() / 2;
+        let drive_gain = 1. + self.drive * 6.0;
+        let drive_norm = if self.drive > 0.001 { 1.0 / drive_gain.tanh() } else { 1.0 };
+        for f in 0..frames {
+            let mut l = buf[f * 2];
+            let mut r = buf[f * 2 + 1];
+            if self.hp.enabled {
+                l = self.hp.process(0, l);
+                r = self.hp.process(1, r);
+            }
+            if self.lp.enabled {
+                l = self.lp.process(0, l);
+                r = self.lp.process(1, r);
+            }
+            if self.drive > 0.001 {
+                l = (l * drive_gain).tanh() * drive_norm;
+                r = (r * drive_gain).tanh() * drive_norm;
+            }
+            if self.delay_mix > 0.001 && !self.delay_buf.is_empty() {
+                let di = self.delay_idx * 2;
+                let dl = self.delay_buf[di];
+                let dr = self.delay_buf[di + 1];
+                // Subtle cross-channel ping-pong feedback.
+                self.delay_buf[di] = (l + dr * self.delay_feedback).clamp(-4., 4.);
+                self.delay_buf[di + 1] = (r + dl * self.delay_feedback).clamp(-4., 4.);
+                self.delay_idx = (self.delay_idx + 1) % self.delay_samples;
+                l += dl * self.delay_mix;
+                r += dr * self.delay_mix;
+            }
+            if self.reverb_mix > 0.001
+                && let Some(rv) = self.reverb.as_mut()
+            {
+                let (rl, rr) = rv.process(l, r, self.reverb_mix, self.reverb_decay);
+                l = rl;
+                r = rr;
+            }
+            buf[f * 2] = l;
+            buf[f * 2 + 1] = r;
+        }
+    }
+}
+
 pub struct MixerState {
     voices: Vec<Voice>,
     clips: BTreeMap<String, DecodedClip>,
     bus_gain: [f32; 4],
     bus_muted: [bool; 4],
+    bus_dsp: [BusDsp; 4],
+    bus_scratch: [Vec<f32>; 4],
     paused: bool,
     listener: Listener3d,
     rng: u32,
@@ -142,6 +384,8 @@ impl Default for MixerState {
             clips: BTreeMap::new(),
             bus_gain: [1.0, 1.0, 0.72, 1.0],
             bus_muted: [false; 4],
+            bus_dsp: std::array::from_fn(|_| BusDsp::default()),
+            bus_scratch: std::array::from_fn(|_| Vec::new()),
             paused: false,
             listener: Listener3d::default(),
             rng: 0x9E37_79B9,
@@ -178,6 +422,10 @@ impl MixerState {
 
     pub fn set_mute(&mut self, bus: Bus, muted: bool) {
         self.bus_muted[bus as usize] = muted;
+    }
+
+    pub fn set_effect(&mut self, bus: Bus, cfg: &Value) {
+        self.bus_dsp[bus as usize].configure(cfg);
     }
 
     pub fn set_paused(&mut self, paused: bool) {
@@ -421,10 +669,18 @@ impl MixerState {
             return Some(c);
         }
         let lower = query.to_ascii_lowercase();
-        let stem = lower.strip_suffix(".wav").unwrap_or(&lower);
+        fn strip_ext(s: &str) -> &str {
+            for ext in [".wav", ".mp3", ".ogg", ".m4a", ".aac", ".flac"] {
+                if let Some(st) = s.strip_suffix(ext) {
+                    return st;
+                }
+            }
+            s
+        }
+        let stem = strip_ext(&lower);
         self.clips.iter().find_map(|(k, v)| {
             let kl = k.to_ascii_lowercase();
-            let ks = kl.strip_suffix(".wav").unwrap_or(&kl);
+            let ks = strip_ext(&kl);
             (kl == lower || ks == stem).then_some(v)
         })
     }
@@ -442,6 +698,17 @@ impl MixerState {
         }
         let dt = 1.0 / SAMPLE_RATE as f32;
         let listener = self.listener;
+        let sub_dsp_active = self.bus_dsp[Bus::Sfx as usize].active
+            || self.bus_dsp[Bus::Bgm as usize].active
+            || self.bus_dsp[Bus::Ui as usize].active;
+        let master_dsp_active = self.bus_dsp[Bus::Master as usize].active;
+        if sub_dsp_active {
+            let n = frames * 2;
+            for b in 0..4 {
+                self.bus_scratch[b].resize(n, 0.);
+                self.bus_scratch[b].fill(0.);
+            }
+        }
 
         let mut i = 0;
         while i < self.voices.len() {
@@ -454,8 +721,10 @@ impl MixerState {
             };
             let angle = (pan.clamp(-1., 1.) + 1.) * 0.25 * std::f32::consts::PI;
             let (pan_l, pan_r) = (angle.cos(), angle.sin());
-            let base_gain = self.voices[i].gain * bus_vol * spatial_gain * master;
+            let base_gain =
+                self.voices[i].gain * bus_vol * spatial_gain * if sub_dsp_active { 1.0 } else { master };
             let mut finished = false;
+            let dst: &mut [f32] = if sub_dsp_active { &mut self.bus_scratch[bus_idx] } else { out };
             let v = &mut self.voices[i];
 
             for f in 0..frames {
@@ -572,8 +841,8 @@ impl MixerState {
                 };
 
                 let g = base_gain * env_scale;
-                out[f * 2] += sl * pan_l * g;
-                out[f * 2 + 1] += sr * pan_r * g;
+                dst[f * 2] += sl * pan_l * g;
+                dst[f * 2 + 1] += sr * pan_r * g;
                 if finished {
                     break;
                 }
@@ -583,6 +852,21 @@ impl MixerState {
             } else {
                 i += 1;
             }
+        }
+
+        if sub_dsp_active {
+            for b in 0..4 {
+                if self.bus_dsp[b].active && b != Bus::Master as usize {
+                    self.bus_dsp[b].process_stereo(&mut self.bus_scratch[b]);
+                }
+                let src = &self.bus_scratch[b];
+                for (o, s) in out.iter_mut().zip(src.iter()) {
+                    *o += *s * master;
+                }
+            }
+        }
+        if master_dsp_active {
+            self.bus_dsp[Bus::Master as usize].process_stereo(out);
         }
 
         // Soft limiter to prevent harsh digital clipping when many voices stack.
@@ -892,8 +1176,95 @@ fn parse_pos3d(v: &Value) -> Option<([f32; 3], f32, f32)> {
     Some((pos, ref_dist, max_dist))
 }
 
-/// Pure-Rust RIFF/WAVE decoder supporting PCM 8/16/24-bit integer and 32-bit float,
-/// mono or stereo, resampled cleanly to 48 kHz interleaved stereo.
+const IMA_INDEX_TABLE: [i32; 16] = [-1, -1, -1, -1, 2, 4, 6, 8, -1, -1, -1, -1, 2, 4, 6, 8];
+const IMA_STEP_TABLE: [i32; 89] = [
+    7, 8, 9, 10, 11, 12, 13, 14, 16, 17, 19, 21, 23, 25, 28, 31, 34, 37, 41, 45, 50, 55, 60, 66, 73, 80,
+    88, 97, 107, 118, 130, 143, 157, 173, 190, 209, 230, 253, 279, 307, 337, 371, 408, 449, 494, 544, 598,
+    658, 724, 796, 876, 963, 1060, 1166, 1282, 1411, 1552, 1707, 1878, 2066, 2272, 2499, 2749, 3024, 3327,
+    3660, 4026, 4428, 4871, 5358, 5894, 6484, 7132, 7845, 8630, 9493, 10442, 11487, 12635, 13899, 15289,
+    16818, 18500, 20350, 22385, 24623, 27086, 29794, 32767,
+];
+
+#[inline]
+fn ima_step(nibble: u8, pred: &mut i32, idx: &mut i32) -> f32 {
+    let step = IMA_STEP_TABLE[*idx as usize];
+    let mut diff = step >> 3;
+    if (nibble & 1) != 0 {
+        diff += step >> 2;
+    }
+    if (nibble & 2) != 0 {
+        diff += step >> 1;
+    }
+    if (nibble & 4) != 0 {
+        diff += step;
+    }
+    if (nibble & 8) != 0 {
+        *pred -= diff;
+    } else {
+        *pred += diff;
+    }
+    *pred = (*pred).clamp(-32768, 32767);
+    *idx = (*idx + IMA_INDEX_TABLE[(nibble & 0x0F) as usize]).clamp(0, 88);
+    *pred as f32 / 32768.0
+}
+
+fn decode_ima_adpcm(raw: &[u8], channels: u16, block_align: usize) -> Result<Vec<f32>> {
+    let ch = channels as usize;
+    ensure!(
+        block_align >= ch * 4 && (block_align - ch * 4).is_multiple_of(ch * 4),
+        "Invalid IMA-ADPCM block align"
+    );
+    let blocks = raw.len() / block_align;
+    ensure!(blocks > 0, "Empty IMA-ADPCM audio");
+    let samples_per_block = 1 + ((block_align - ch * 4) * 2) / ch;
+    let mut out = Vec::with_capacity(blocks * samples_per_block * 2);
+    for blk in raw.chunks_exact(block_align) {
+        let mut pred = [0i32; 2];
+        let mut idx = [0i32; 2];
+        for c in 0..ch {
+            let off = c * 4;
+            pred[c] = i16::from_le_bytes([blk[off], blk[off + 1]]) as i32;
+            idx[c] = (blk[off + 2] as i32).clamp(0, 88);
+        }
+        let l0 = pred[0] as f32 / 32768.0;
+        let r0 = if ch == 2 { pred[1] as f32 / 32768.0 } else { l0 };
+        out.push(l0);
+        out.push(r0);
+        let body = &blk[ch * 4..];
+        if ch == 1 {
+            for &b in body {
+                let s0 = ima_step(b & 0x0F, &mut pred[0], &mut idx[0]);
+                out.push(s0);
+                out.push(s0);
+                let s1 = ima_step((b >> 4) & 0x0F, &mut pred[0], &mut idx[0]);
+                out.push(s1);
+                out.push(s1);
+            }
+        } else {
+            for pair in body.chunks_exact(8) {
+                let mut ls = [0.0_f32; 8];
+                let mut rs = [0.0_f32; 8];
+                for k in 0..4 {
+                    let lb = pair[k];
+                    ls[k * 2] = ima_step(lb & 0x0F, &mut pred[0], &mut idx[0]);
+                    ls[k * 2 + 1] = ima_step((lb >> 4) & 0x0F, &mut pred[0], &mut idx[0]);
+                    let rb = pair[4 + k];
+                    rs[k * 2] = ima_step(rb & 0x0F, &mut pred[1], &mut idx[1]);
+                    rs[k * 2 + 1] = ima_step((rb >> 4) & 0x0F, &mut pred[1], &mut idx[1]);
+                }
+                for k in 0..8 {
+                    out.push(ls[k]);
+                    out.push(rs[k]);
+                }
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// Pure-Rust RIFF/WAVE decoder supporting PCM 8/16/24-bit integer, 32-bit float,
+/// and 4-bit IMA-ADPCM (`0x0011`, 4:1 compression), mono or stereo,
+/// resampled cleanly to 48 kHz interleaved stereo.
 pub fn decode_wav(bytes: &[u8]) -> Result<DecodedClip> {
     ensure!(bytes.len() >= 44 && bytes.len() <= MAX_WAV_BYTES, "Invalid WAV size");
     ensure!(&bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WAVE", "Expected RIFF WAVE audio");
@@ -902,6 +1273,7 @@ pub fn decode_wav(bytes: &[u8]) -> Result<DecodedClip> {
     let mut format_tag = 0u16;
     let mut channels = 0u16;
     let mut sample_rate = 0u32;
+    let mut block_align = 0u16;
     let mut bits_per_sample = 0u16;
     let mut data_slice: Option<&[u8]> = None;
 
@@ -917,6 +1289,7 @@ pub fn decode_wav(bytes: &[u8]) -> Result<DecodedClip> {
                 format_tag = u16::from_le_bytes([chunk[0], chunk[1]]);
                 channels = u16::from_le_bytes([chunk[2], chunk[3]]);
                 sample_rate = u32::from_le_bytes(chunk[4..8].try_into().unwrap());
+                block_align = u16::from_le_bytes([chunk[12], chunk[13]]);
                 bits_per_sample = u16::from_le_bytes([chunk[14], chunk[15]]);
             }
             b"data" => {
@@ -928,43 +1301,55 @@ pub fn decode_wav(bytes: &[u8]) -> Result<DecodedClip> {
     }
 
     let raw = data_slice.ok_or_else(|| anyhow::anyhow!("WAV missing data chunk"))?;
-    ensure!(matches!(format_tag, 1 | 3), "Unsupported WAV encoding (use PCM or IEEE float)");
+    ensure!(
+        matches!(format_tag, 1 | 3 | 0x0011),
+        "Unsupported WAV encoding (use PCM, IEEE float, or IMA-ADPCM)"
+    );
     ensure!(matches!(channels, 1 | 2), "WAV must be mono or stereo");
     ensure!((8_000..=192_000).contains(&sample_rate), "Unsupported WAV sample rate");
-    let bytes_per_sample = (bits_per_sample / 8) as usize;
-    ensure!(
-        (format_tag == 1 && matches!(bits_per_sample, 8 | 16 | 24))
-            || (format_tag == 3 && bits_per_sample == 32),
-        "Unsupported WAV bit depth"
-    );
 
-    let frame_bytes = bytes_per_sample * channels as usize;
-    let src_frames = raw.len() / frame_bytes;
-    ensure!(src_frames > 0 && src_frames <= 48_000 * 600, "WAV duration out of range");
+    let (src_stereo, src_frames) = if format_tag == 0x0011 {
+        ensure!(bits_per_sample == 4, "IMA-ADPCM WAV must be 4-bit");
+        let s = decode_ima_adpcm(raw, channels, block_align as usize)?;
+        let f = s.len() / 2;
+        ensure!(f > 0 && f <= 48_000 * 600, "WAV duration out of range");
+        (s, f)
+    } else {
+        let bytes_per_sample = (bits_per_sample / 8) as usize;
+        ensure!(
+            (format_tag == 1 && matches!(bits_per_sample, 8 | 16 | 24))
+                || (format_tag == 3 && bits_per_sample == 32),
+            "Unsupported WAV bit depth"
+        );
+        let frame_bytes = bytes_per_sample * channels as usize;
+        let sf = raw.len() / frame_bytes;
+        ensure!(sf > 0 && sf <= 48_000 * 600, "WAV duration out of range");
 
-    let read_sample = |offset: usize| -> f32 {
-        match (format_tag, bits_per_sample) {
-            (1, 8) => (raw[offset] as f32 - 128.0) / 128.0,
-            (1, 16) => i16::from_le_bytes([raw[offset], raw[offset + 1]]) as f32 / 32768.0,
-            (1, 24) => {
-                let b0 = raw[offset] as i32;
-                let b1 = raw[offset + 1] as i32;
-                let b2 = (raw[offset + 2] as i8) as i32;
-                ((b2 << 16) | (b1 << 8) | b0) as f32 / 8_388_608.0
+        let read_sample = |offset: usize| -> f32 {
+            match (format_tag, bits_per_sample) {
+                (1, 8) => (raw[offset] as f32 - 128.0) / 128.0,
+                (1, 16) => i16::from_le_bytes([raw[offset], raw[offset + 1]]) as f32 / 32768.0,
+                (1, 24) => {
+                    let b0 = raw[offset] as i32;
+                    let b1 = raw[offset + 1] as i32;
+                    let b2 = (raw[offset + 2] as i8) as i32;
+                    ((b2 << 16) | (b1 << 8) | b0) as f32 / 8_388_608.0
+                }
+                (3, 32) => f32::from_le_bytes(raw[offset..offset + 4].try_into().unwrap()).clamp(-1., 1.),
+                _ => 0.,
             }
-            (3, 32) => f32::from_le_bytes(raw[offset..offset + 4].try_into().unwrap()).clamp(-1., 1.),
-            _ => 0.,
-        }
-    };
+        };
 
-    let mut src_stereo = Vec::with_capacity(src_frames * 2);
-    for f in 0..src_frames {
-        let base = f * frame_bytes;
-        let l = read_sample(base);
-        let r = if channels == 2 { read_sample(base + bytes_per_sample) } else { l };
-        src_stereo.push(l);
-        src_stereo.push(r);
-    }
+        let mut s = Vec::with_capacity(sf * 2);
+        for f in 0..sf {
+            let base = f * frame_bytes;
+            let l = read_sample(base);
+            let r = if channels == 2 { read_sample(base + bytes_per_sample) } else { l };
+            s.push(l);
+            s.push(r);
+        }
+        (s, sf)
+    };
 
     let (stereo, frames) = if sample_rate == SAMPLE_RATE {
         (src_stereo, src_frames)
@@ -987,7 +1372,62 @@ pub fn decode_wav(bytes: &[u8]) -> Result<DecodedClip> {
 }
 
 pub fn is_audio_file(name: &str) -> bool {
-    name.to_ascii_lowercase().ends_with(".wav")
+    let low = name.to_ascii_lowercase();
+    [".wav", ".mp3", ".ogg", ".m4a", ".aac", ".flac"].iter().any(|ext| low.ends_with(ext))
+}
+
+/// Lightweight container magic check for compressed audio formats (MP3/OGG/M4A/AAC/FLAC)
+/// used when importing or bundling audio for Web/WeChat `decodeAudioData` and OS decoders.
+pub fn validate_compressed_audio(ext: &str, bytes: &[u8]) -> Result<()> {
+    ensure!(bytes.len() >= 16 && bytes.len() <= MAX_WAV_BYTES, "Invalid audio file size");
+    match ext {
+        "mp3" => {
+            let ok = &bytes[0..3] == b"ID3" || (bytes[0] == 0xFF && (bytes[1] & 0xE0) == 0xE0);
+            ensure!(ok, "Invalid MP3 header");
+        }
+        "ogg" => ensure!(&bytes[0..4] == b"OggS", "Invalid OGG container"),
+        "flac" => ensure!(&bytes[0..4] == b"fLaC", "Invalid FLAC header"),
+        "m4a" | "aac" => {
+            let ok = (bytes.len() >= 12 && &bytes[4..8] == b"ftyp")
+                || (bytes[0] == 0xFF && (bytes[1] & 0xF0) == 0xF0);
+            ensure!(ok, "Invalid AAC/M4A container");
+        }
+        _ => anyhow::bail!("Unsupported compressed audio format: {ext}"),
+    }
+    Ok(())
+}
+
+/// Decode an audio asset file on disk into 48 kHz interleaved stereo f32 PCM.
+/// - `.wav`: pure-Rust PCM / IEEE-float / 4-bit IMA-ADPCM on all platforms.
+/// - `.mp3` / `.m4a` / `.aac` / `.flac`: native OS `ExtAudioFile` decoder on macOS.
+pub fn decode_audio_file(path: &std::path::Path) -> Result<DecodedClip> {
+    let ext = path.extension().and_then(|v| v.to_str()).unwrap_or("").to_ascii_lowercase();
+    if ext == "wav" {
+        let bytes = std::fs::read(path)?;
+        return decode_wav(&bytes);
+    }
+    #[cfg(target_os = "macos")]
+    {
+        if matches!(ext.as_str(), "mp3" | "m4a" | "aac" | "flac" | "aiff" | "aif" | "caf")
+            && let Ok(cpath) = std::ffi::CString::new(path.to_string_lossy().as_bytes())
+        {
+            let mut ptr: *mut f32 = std::ptr::null_mut();
+            let mut frames: u64 = 0;
+            let rc =
+                unsafe { nova_audio_mac_decode_file(cpath.as_ptr(), SAMPLE_RATE, &mut ptr, &mut frames) };
+            if rc == 0 && !ptr.is_null() && frames > 0 {
+                let slice = unsafe { std::slice::from_raw_parts(ptr, frames as usize * 2) };
+                let stereo: Arc<[f32]> = Arc::from(slice);
+                unsafe { nova_audio_mac_free(ptr) };
+                return Ok(DecodedClip {
+                    duration: frames as f32 / SAMPLE_RATE as f32,
+                    frames: frames as usize,
+                    stereo,
+                });
+            }
+        }
+    }
+    anyhow::bail!("Unsupported native desktop audio format: .{ext}")
 }
 
 /// Thread-safe handle owned by a running `Machine`.
@@ -1075,6 +1515,11 @@ impl AudioEngine {
                     s.stop_all();
                 }
             }
+            "effect" => {
+                if let Ok(mut s) = self.state.lock() {
+                    s.set_effect(Bus::parse(a.as_str().unwrap_or("master")), b);
+                }
+            }
             _ => {}
         }
     }
@@ -1099,6 +1544,13 @@ unsafe extern "C" {
         user_data: *mut std::ffi::c_void,
     ) -> *mut std::ffi::c_void;
     fn nova_audio_mac_stop(handle: *mut std::ffi::c_void);
+    fn nova_audio_mac_decode_file(
+        path: *const std::ffi::c_char,
+        sample_rate: u32,
+        out_samples: *mut *mut f32,
+        out_frames: *mut u64,
+    ) -> std::ffi::c_int;
+    fn nova_audio_mac_free(samples: *mut f32);
 }
 
 #[cfg(target_os = "macos")]
@@ -1498,5 +1950,81 @@ mod tests {
         mixer.set_paused(true);
         mixer.render_f32(&mut buf);
         assert!(buf.iter().all(|&v| v == 0.));
+    }
+
+    #[test]
+    fn bus_dsp_lowpass_reverb_delay_and_ima_adpcm_work() -> Result<()> {
+        // 1) Lowpass filter cuts a 6 kHz tone significantly vs dry signal.
+        let mut dry = MixerState::default();
+        dry.play_sfx(
+            &json!({"wave": "sine", "freq": 6000, "freqEnd": 6000, "dur": 0.2, "gain": 0.8}),
+            &json!({}),
+        );
+        let mut dry_buf = vec![0.0_f32; 4096 * 2];
+        dry.render_f32(&mut dry_buf);
+        let dry_rms: f32 = (dry_buf.iter().map(|v| v * v).sum::<f32>() / dry_buf.len() as f32).sqrt();
+
+        let mut wet = MixerState::default();
+        wet.set_effect(Bus::Sfx, &json!({"lowpass": 400}));
+        wet.play_sfx(
+            &json!({"wave": "sine", "freq": 6000, "freqEnd": 6000, "dur": 0.2, "gain": 0.8}),
+            &json!({}),
+        );
+        let mut wet_buf = vec![0.0_f32; 4096 * 2];
+        wet.render_f32(&mut wet_buf);
+        let wet_rms: f32 = (wet_buf.iter().map(|v| v * v).sum::<f32>() / wet_buf.len() as f32).sqrt();
+        assert!(wet_rms < dry_rms * 0.15, "lowpass should strongly cut 6kHz: dry={dry_rms} wet={wet_rms}");
+
+        // 2) Reverb + delay rings out an audible tail after a short click ends.
+        let mut rv = MixerState::default();
+        rv.set_effect(
+            Bus::Master,
+            &json!({"reverb": 0.65, "reverbDecay": 0.82, "delay": 0.35, "delayTime": 0.08}),
+        );
+        rv.play_sfx(&json!({"wave": "square", "freq": 440, "dur": 0.02, "gain": 0.9}), &json!({}));
+        let mut first = vec![0.0_f32; 2400 * 2];
+        rv.render_f32(&mut first);
+        assert_eq!(rv.active_voices(), 0, "short click voice should finish within 50ms");
+        let mut tail = vec![0.0_f32; 4800 * 2];
+        rv.render_f32(&mut tail);
+        let tail_peak = tail.iter().fold(0.0_f32, |m, v| m.max(v.abs()));
+        assert!(tail_peak > 0.02, "reverb+delay must produce audible tail after voice ends: {tail_peak}");
+
+        // 3) Pure-Rust 4-bit IMA-ADPCM WAV (format_tag 0x0011) decodes cleanly.
+        let block_align: u16 = 36; // 4-byte header + 32 bytes (64 nibbles) = 65 mono samples per block
+        let mut adpcm_data = Vec::new();
+        for blk_i in 0..8usize {
+            let init_pred: i16 = if blk_i % 2 == 0 { 0 } else { 8000 };
+            adpcm_data.extend_from_slice(&init_pred.to_le_bytes());
+            adpcm_data.push(20u8); // step index
+            adpcm_data.push(0u8); // reserved
+            for k in 0..32u8 {
+                // Alternating positive/negative step nibbles produce a wave
+                let nib0 = if (k & 2) == 0 { 0x05 } else { 0x0D };
+                let nib1 = if (k & 2) == 0 { 0x04 } else { 0x0C };
+                adpcm_data.push((nib1 << 4) | nib0);
+            }
+        }
+        let data_bytes = adpcm_data.len() as u32;
+        let mut wav = Vec::new();
+        wav.extend_from_slice(b"RIFF");
+        wav.extend_from_slice(&(36 + data_bytes).to_le_bytes());
+        wav.extend_from_slice(b"WAVEfmt ");
+        wav.extend_from_slice(&16u32.to_le_bytes());
+        wav.extend_from_slice(&0x0011u16.to_le_bytes()); // IMA-ADPCM
+        wav.extend_from_slice(&1u16.to_le_bytes()); // mono
+        wav.extend_from_slice(&24_000u32.to_le_bytes());
+        wav.extend_from_slice(&(12_000u32).to_le_bytes());
+        wav.extend_from_slice(&block_align.to_le_bytes());
+        wav.extend_from_slice(&4u16.to_le_bytes()); // 4-bit
+        wav.extend_from_slice(b"data");
+        wav.extend_from_slice(&data_bytes.to_le_bytes());
+        wav.extend_from_slice(&adpcm_data);
+
+        let clip = decode_wav(&wav)?;
+        assert!(clip.frames > 900, "expected resampled IMA-ADPCM frames, got {}", clip.frames);
+        let peak = clip.stereo.iter().fold(0.0_f32, |m, v| m.max(v.abs()));
+        assert!(peak > 0.1, "decoded IMA-ADPCM peak too low: {peak}");
+        Ok(())
     }
 }

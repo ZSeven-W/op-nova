@@ -6,6 +6,7 @@ function novaAudio(host, data, decode) {
   const loading = new Map();
   const busGain = { master: 1, sfx: 1, bgm: 0.72, ui: 1 };
   const busMuted = { master: false, sfx: false, bgm: false, ui: false };
+  const busEffects = { master: null, sfx: null, bgm: null, ui: null };
   const listener = { pos: [0, 0, 0], right: [1, 0, 0] };
   let bgmTimer = null;
   let bgmSource = null;
@@ -49,9 +50,10 @@ function novaAudio(host, data, decode) {
 
   function findClip(name) {
     if (decoded.has(name)) return decoded.get(name);
-    const low = String(name).toLowerCase().replace(/\.wav$/, "");
+    const strip = (s) => String(s).toLowerCase().replace(/\.(wav|mp3|ogg|m4a|aac|flac)$/, "");
+    const low = strip(name);
     for (const [k, v] of decoded.entries()) {
-      if (k.toLowerCase().replace(/\.wav$/, "") === low) return v;
+      if (strip(k) === low) return v;
     }
     return null;
   }
@@ -94,14 +96,47 @@ function novaAudio(host, data, decode) {
     return { gain: atten, pan };
   }
 
-  function connectPan(ctx, node, pan) {
+  function connectPan(ctx, node, pan, bus = "sfx") {
+    let tail = node;
+    const fx = busEffects[bus] || busEffects.master;
+    if (fx && ctx.createBiquadFilter) {
+      if (fx.highpass > 15) {
+        const hp = ctx.createBiquadFilter();
+        hp.type = "highpass";
+        hp.frequency.value = Math.min(8000, fx.highpass);
+        tail.connect(hp);
+        tail = hp;
+      }
+      if (fx.lowpass > 20) {
+        const lp = ctx.createBiquadFilter();
+        lp.type = "lowpass";
+        lp.frequency.value = Math.min(18000, fx.lowpass);
+        tail.connect(lp);
+        tail = lp;
+      }
+    }
+    let outNode = ctx.destination;
     if (ctx.createStereoPanner) {
       const p = ctx.createStereoPanner();
       p.pan.value = Math.max(-1, Math.min(1, pan));
-      node.connect(p);
-      p.connect(ctx.destination);
+      tail.connect(p);
+      p.connect(outNode);
+      tail = p;
     } else {
-      node.connect(ctx.destination);
+      tail.connect(outNode);
+    }
+    if (fx && (fx.delay > 0.01 || fx.reverb > 0.01) && ctx.createDelay) {
+      const d = ctx.createDelay(1.0);
+      d.delayTime.value = Math.max(0.02, Math.min(0.75, fx.delayTime || (fx.reverb > 0.01 ? 0.065 : 0.24)));
+      const wet = ctx.createGain();
+      wet.gain.value = Math.min(0.7, (fx.delay || 0) + (fx.reverb || 0) * 0.45);
+      const fb = ctx.createGain();
+      fb.gain.value = Math.min(0.78, fx.delayFeedback || (fx.reverb > 0.01 ? 0.55 : 0.4));
+      tail.connect(d);
+      d.connect(fb);
+      fb.connect(d);
+      d.connect(wet);
+      wet.connect(outNode);
     }
   }
 
@@ -127,7 +162,7 @@ function novaAudio(host, data, decode) {
     whoosh: { wave: "noise", freq: 420, freqEnd: 160, dur: 0.2, gain: 0.48, noise: 0.9 },
   };
 
-  function playSynth(spec, gainTotal, pan) {
+  function playSynth(spec, gainTotal, pan, bus = "sfx") {
     const ctx = ensureContext();
     if (!ctx || gainTotal <= 0.001) return;
     const now = ctx.currentTime;
@@ -138,7 +173,7 @@ function novaAudio(host, data, decode) {
     g.gain.setValueAtTime(0.0001, now);
     g.gain.linearRampToValueAtTime(gainTotal, now + attack);
     g.gain.exponentialRampToValueAtTime(0.0001, now + dur);
-    connectPan(ctx, g, pan);
+    connectPan(ctx, g, pan, bus);
     if (wave === "noise" || (spec.noise && spec.noise > 0.65)) {
       const len = Math.max(64, Math.floor(ctx.sampleRate * dur));
       const buf = ctx.createBuffer(1, len, ctx.sampleRate);
@@ -189,6 +224,8 @@ function novaAudio(host, data, decode) {
     } else if (op === "mute") {
       busMuted[busName(a)] = !!b;
       if (bgmGainNode && ac) bgmGainNode.gain.value = effectiveGain("bgm") * 0.45;
+    } else if (op === "effect") {
+      busEffects[busName(a)] = b && typeof b === "object" ? { ...b } : null;
     } else if (op === "stopAll") {
       stopBgm(0);
     } else if (op === "bgmStop") {
@@ -211,14 +248,14 @@ function novaAudio(host, data, decode) {
           const g = ctx.createGain();
           g.gain.value = total;
           src.connect(g);
-          connectPan(ctx, g, sp.pan);
+          connectPan(ctx, g, sp.pan, bus);
           src.start();
           return;
         }
         const p = PRESETS[a.toLowerCase()] || { wave: "sine", freq: 520, freqEnd: 360, dur: 0.12, gain: 0.5 };
-        playSynth({ ...p, freq: p.freq * pitch, freqEnd: p.freqEnd * pitch }, total * p.gain, sp.pan);
+        playSynth({ ...p, freq: p.freq * pitch, freqEnd: p.freqEnd * pitch }, total * p.gain, sp.pan, bus);
       } else if (a && typeof a === "object") {
-        playSynth({ ...a, freq: (a.freq || 440) * pitch, freqEnd: (a.freqEnd || a.freq || 440) * pitch }, total, sp.pan);
+        playSynth({ ...a, freq: (a.freq || 440) * pitch, freqEnd: (a.freqEnd || a.freq || 440) * pitch }, total, sp.pan, bus);
       }
     } else if (op === "bgm") {
       const ctx = ensureContext();

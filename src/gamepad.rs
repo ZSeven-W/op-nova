@@ -243,7 +243,92 @@ mod backend {
     }
 }
 
-#[cfg(not(any(target_os = "windows", target_os = "linux")))]
+#[cfg(target_os = "macos")]
+mod backend {
+    use super::{MAX_PADS, PadState, apply_deadzone};
+    use std::ffi::{CStr, c_char, c_void};
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct NovaPadSlotC {
+        connected: u8,
+        name: [c_char; 64],
+        axes: [f32; 6],
+        buttons: [u8; 14],
+    }
+
+    impl Default for NovaPadSlotC {
+        fn default() -> Self {
+            Self { connected: 0, name: [0; 64], axes: [0.; 6], buttons: [0; 14] }
+        }
+    }
+
+    unsafe extern "C" {
+        fn nova_gamepad_mac_init() -> *mut c_void;
+        fn nova_gamepad_mac_poll(handle: *mut c_void, out_slots: *mut NovaPadSlotC, max_slots: u32);
+        fn nova_gamepad_mac_destroy(handle: *mut c_void);
+    }
+
+    pub struct NativePads {
+        handle: *mut c_void,
+    }
+
+    impl NativePads {
+        pub fn new() -> Self {
+            let handle = unsafe { nova_gamepad_mac_init() };
+            Self { handle }
+        }
+
+        pub fn poll(&mut self, pads: &mut [PadState; MAX_PADS]) {
+            if self.handle.is_null() {
+                return;
+            }
+            let mut raw = [NovaPadSlotC::default(); MAX_PADS];
+            unsafe { nova_gamepad_mac_poll(self.handle, raw.as_mut_ptr(), MAX_PADS as u32) };
+            for (idx, pad) in pads.iter_mut().enumerate() {
+                let s = &raw[idx];
+                pad.connected = s.connected != 0;
+                if !pad.connected {
+                    pad.axes = [0.; 6];
+                    pad.buttons = [false; 14];
+                    continue;
+                }
+                let name = unsafe { CStr::from_ptr(s.name.as_ptr()) }.to_string_lossy().into_owned();
+                if !name.is_empty() {
+                    pad.id = name;
+                } else if pad.id.is_empty() {
+                    pad.id = format!("macOS Gamepad {}", idx + 1);
+                }
+                pad.axes = [
+                    apply_deadzone(s.axes[0], 0.14),
+                    apply_deadzone(s.axes[1], 0.14),
+                    apply_deadzone(s.axes[2], 0.14),
+                    apply_deadzone(s.axes[3], 0.14),
+                    s.axes[4].clamp(0., 1.),
+                    s.axes[5].clamp(0., 1.),
+                ];
+                for b in 0..14 {
+                    pad.buttons[b] = s.buttons[b] != 0;
+                }
+            }
+        }
+
+        pub fn rumble(&self, _idx: usize, _low: f32, _high: f32) -> bool {
+            false
+        }
+    }
+
+    impl Drop for NativePads {
+        fn drop(&mut self) {
+            if !self.handle.is_null() {
+                unsafe { nova_gamepad_mac_destroy(self.handle) };
+                self.handle = std::ptr::null_mut();
+            }
+        }
+    }
+}
+
+#[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "macos")))]
 mod backend {
     use super::{MAX_PADS, PadState};
 

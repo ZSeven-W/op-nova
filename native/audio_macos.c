@@ -1,6 +1,8 @@
-// Minimal macOS AudioToolbox output stream pulling interleaved stereo i16 PCM
-// from the pure-Rust OP Nova mixer. Zero third-party dependencies.
+// Minimal macOS AudioToolbox output stream + ExtAudioFile compressed decoder
+// (MP3 / AAC / M4A / FLAC / AIFF / CAF) pulling interleaved stereo PCM
+// for the pure-Rust OP Nova mixer. Zero third-party dependencies.
 #include <AudioToolbox/AudioToolbox.h>
+#include <CoreFoundation/CoreFoundation.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -101,4 +103,121 @@ void nova_audio_mac_stop(void *handle) {
         ctx->queue = NULL;
     }
     free(ctx);
+}
+
+// Decode any AudioToolbox-supported compressed or uncompressed audio file
+// (MP3, AAC, M4A, FLAC, AIFF, CAF, WAV) directly to 48 kHz interleaved stereo f32.
+int nova_audio_mac_decode_file(const char *path,
+                               uint32_t sample_rate,
+                               float **out_samples,
+                               uint64_t *out_frames) {
+    if (!path || !out_samples || !out_frames || sample_rate == 0) {
+        return -1;
+    }
+    *out_samples = NULL;
+    *out_frames = 0;
+
+    CFURLRef url = CFURLCreateFromFileSystemRepresentation(
+        kCFAllocatorDefault, (const UInt8 *)path, (CFIndex)strlen(path), false);
+    if (!url) {
+        return -2;
+    }
+    ExtAudioFileRef file = NULL;
+    OSStatus st = ExtAudioFileOpenURL(url, &file);
+    CFRelease(url);
+    if (st != noErr || !file) {
+        return -3;
+    }
+
+    AudioStreamBasicDescription client;
+    memset(&client, 0, sizeof(client));
+    client.mSampleRate = (Float64)sample_rate;
+    client.mFormatID = kAudioFormatLinearPCM;
+    client.mFormatFlags = kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked;
+    client.mFramesPerPacket = 1;
+    client.mChannelsPerFrame = 2;
+    client.mBitsPerChannel = 32;
+    client.mBytesPerFrame = 2 * sizeof(float);
+    client.mBytesPerPacket = client.mBytesPerFrame;
+
+    st = ExtAudioFileSetProperty(file, kExtAudioFileProperty_ClientDataFormat,
+                                 sizeof(client), &client);
+    if (st != noErr) {
+        ExtAudioFileDispose(file);
+        return -4;
+    }
+
+    const uint64_t max_frames = (uint64_t)sample_rate * 600ULL;
+    const uint32_t chunk_frames = 4096;
+    float *chunk = (float *)malloc((size_t)chunk_frames * 2 * sizeof(float));
+    if (!chunk) {
+        ExtAudioFileDispose(file);
+        return -5;
+    }
+
+    uint64_t cap = 16384;
+    uint64_t len = 0;
+    float *buf = (float *)malloc((size_t)cap * 2 * sizeof(float));
+    if (!buf) {
+        free(chunk);
+        ExtAudioFileDispose(file);
+        return -5;
+    }
+
+    while (len < max_frames) {
+        UInt32 n = chunk_frames;
+        if (len + n > max_frames) {
+            n = (UInt32)(max_frames - len);
+        }
+        AudioBufferList abl;
+        abl.mNumberBuffers = 1;
+        abl.mBuffers[0].mNumberChannels = 2;
+        abl.mBuffers[0].mDataByteSize = n * 2 * sizeof(float);
+        abl.mBuffers[0].mData = chunk;
+
+        st = ExtAudioFileRead(file, &n, &abl);
+        if (st != noErr) {
+            free(buf);
+            free(chunk);
+            ExtAudioFileDispose(file);
+            return -6;
+        }
+        if (n == 0) {
+            break;
+        }
+        if (len + n > cap) {
+            uint64_t next_cap = cap * 2;
+            while (next_cap < len + n) {
+                next_cap *= 2;
+            }
+            if (next_cap > max_frames) {
+                next_cap = max_frames;
+            }
+            float *grown = (float *)realloc(buf, (size_t)next_cap * 2 * sizeof(float));
+            if (!grown) {
+                free(buf);
+                free(chunk);
+                ExtAudioFileDispose(file);
+                return -5;
+            }
+            buf = grown;
+            cap = next_cap;
+        }
+        memcpy(buf + len * 2, chunk, (size_t)n * 2 * sizeof(float));
+        len += n;
+    }
+
+    free(chunk);
+    ExtAudioFileDispose(file);
+    if (len == 0) {
+        free(buf);
+        return -7;
+    }
+    *out_samples = buf;
+    *out_frames = len;
+    return 0;
+}
+
+void nova_audio_mac_free(float *samples) {
+    free(samples);
 }

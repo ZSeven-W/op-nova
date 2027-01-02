@@ -141,10 +141,138 @@ impl Input {
 struct ActiveRun {
     cmd_index: usize,
     end: usize,
+    raw_ptr: usize,
+    #[cfg(target_pointer_width = "64")]
+    raw_js_str: Option<(*mut rquickjs::qjs::JSContext, rquickjs::qjs::JSValue)>,
+    #[allow(dead_code)]
     js_color: Option<Persistent<rquickjs::String<'static>>>,
 }
 
-#[derive(Default)]
+#[cfg(target_pointer_width = "64")]
+thread_local! {
+    static ACTIVE_FAST_SINK: Cell<*const RefCell<NativeSink>> = const { Cell::new(std::ptr::null()) };
+}
+
+#[cfg(target_pointer_width = "64")]
+struct FastSinkGuard {
+    prev: *const RefCell<NativeSink>,
+    sink: *const RefCell<NativeSink>,
+}
+
+#[cfg(target_pointer_width = "64")]
+impl FastSinkGuard {
+    fn enter(sink: &Rc<RefCell<NativeSink>>) -> Self {
+        let ptr = Rc::as_ptr(sink);
+        let prev = ACTIVE_FAST_SINK.with(|c| c.replace(ptr));
+        Self { prev, sink: ptr }
+    }
+}
+
+#[cfg(target_pointer_width = "64")]
+impl Drop for FastSinkGuard {
+    fn drop(&mut self) {
+        if !self.sink.is_null() {
+            // SAFETY: Guard lives strictly inside `ctx.with(...)` where `sink` is alive and single-threaded.
+            unsafe { (*self.sink).borrow_mut().flush_run() };
+        }
+        ACTIVE_FAST_SINK.with(|c| c.set(self.prev));
+    }
+}
+
+#[cfg(target_pointer_width = "64")]
+#[inline(always)]
+unsafe fn qjs_raw_f32(v: rquickjs::qjs::JSValue) -> f32 {
+    use rquickjs::qjs;
+    match v.tag as i32 {
+        qjs::JS_TAG_INT => unsafe { v.u.short_big_int as f32 },
+        qjs::JS_TAG_FLOAT64 => unsafe { v.u.float64 as f32 },
+        qjs::JS_TAG_NULL => 0.,
+        qjs::JS_TAG_BOOL => unsafe { if v.u.short_big_int != 0 { 1. } else { 0. } },
+        _ => f32::NAN,
+    }
+}
+
+#[cfg(target_pointer_width = "64")]
+#[inline(always)]
+fn qjs_undefined() -> rquickjs::qjs::JSValue {
+    use rquickjs::qjs;
+    qjs::JSValue { u: qjs::JSValueUnion { uint64: 0 }, tag: qjs::JS_TAG_UNDEFINED as i64 }
+}
+
+#[cfg(target_pointer_width = "64")]
+unsafe extern "C" fn fast_rect_cfunc(
+    ctx: *mut rquickjs::qjs::JSContext,
+    _this: rquickjs::qjs::JSValue,
+    argc: std::ffi::c_int,
+    argv: *mut rquickjs::qjs::JSValue,
+) -> rquickjs::qjs::JSValue {
+    use rquickjs::qjs;
+    let sink_ptr = ACTIVE_FAST_SINK.with(Cell::get);
+    if sink_ptr.is_null() {
+        return qjs_undefined();
+    }
+    let mut s = unsafe { (*sink_ptr).borrow_mut() };
+    s.calls += 1;
+    if s.calls > 4096 {
+        let msg = b"Frame command budget exceeded\0";
+        return unsafe { qjs::JS_ThrowRangeError(ctx, msg.as_ptr() as *const std::ffi::c_char) };
+    }
+    if argc < 5 || argv.is_null() {
+        return qjs_undefined();
+    }
+    let args = unsafe { std::slice::from_raw_parts(argv, argc as usize) };
+    let xv = unsafe { qjs_raw_f32(args[0]) };
+    let yv = unsafe { qjs_raw_f32(args[1]) };
+    let wv = unsafe { qjs_raw_f32(args[2]) };
+    let hv = unsafe { qjs_raw_f32(args[3]) };
+    let rv = if argc >= 6 && args[5].tag as i32 != qjs::JS_TAG_UNDEFINED {
+        unsafe { qjs_raw_f32(args[5]) }
+    } else {
+        0.
+    };
+    if !(xv.is_finite() && yv.is_finite() && wv.is_finite() && hv.is_finite() && rv.is_finite()) {
+        return qjs_undefined();
+    }
+    let col = args[4];
+    let is_str = col.tag as i32 == qjs::JS_TAG_STRING;
+    let col_ptr = if is_str { unsafe { col.u.ptr as usize } } else { 0 };
+    let same_color = s.active_run.as_ref().is_some_and(|run| col_ptr != 0 && run.raw_ptr == col_ptr);
+    if !same_color {
+        s.flush_run();
+        let (color_str, raw_js_str, raw_ptr) = if is_str {
+            let mut len: qjs::size_t = 0;
+            let cstr = unsafe { qjs::JS_ToCStringLen2(ctx, &mut len, col, false) };
+            let text = if !cstr.is_null() {
+                let bytes = unsafe { std::slice::from_raw_parts(cstr as *const u8, len as usize) };
+                let st = String::from_utf8_lossy(bytes).into_owned();
+                unsafe { qjs::JS_FreeCString(ctx, cstr) };
+                st
+            } else {
+                String::new()
+            };
+            let dup = unsafe { qjs::JS_DupValue(ctx, col) };
+            (text, Some((ctx, dup)), col_ptr)
+        } else {
+            (String::new(), None, 0)
+        };
+        let start = s.packed.len();
+        let cmd_index = s.commands.len();
+        s.bytes += 24 + color_str.len();
+        s.commands.push(Value::Array(vec![
+            Value::String("rects".into()),
+            Value::from(start),
+            Value::from(start + 5),
+            Value::String(color_str),
+        ]));
+        s.active_run = Some(ActiveRun { cmd_index, end: start, raw_ptr, raw_js_str, js_color: None });
+    }
+    s.packed.extend_from_slice(&[xv, yv, wv, hv, rv]);
+    if let Some(run) = s.active_run.as_mut() {
+        run.end += 5;
+    }
+    qjs_undefined()
+}
+
 struct NativeSink {
     commands: Vec<Value>,
     packed: Vec<f32>,
@@ -154,39 +282,72 @@ struct NativeSink {
     bytes: usize,
 }
 
+impl Default for NativeSink {
+    fn default() -> Self {
+        Self {
+            commands: Vec::with_capacity(256),
+            packed: Vec::with_capacity(8192),
+            active_run: None,
+            done: None,
+            calls: 0,
+            bytes: 0,
+        }
+    }
+}
+
 impl NativeSink {
     fn reset(&mut self) {
+        self.flush_run();
         self.commands.clear();
         self.packed.clear();
-        self.active_run = None;
         self.done = None;
         self.calls = 0;
         self.bytes = 0;
     }
 
     fn flush_run(&mut self) {
-        if let Some(run) = self.active_run.take()
-            && let Some(Value::Array(arr)) = self.commands.get_mut(run.cmd_index)
-        {
-            arr[2] = Value::from(run.end);
+        if let Some(run) = self.active_run.take() {
+            #[cfg(target_pointer_width = "64")]
+            if let Some((ctx, val)) = run.raw_js_str {
+                // SAFETY: `val` was obtained via `JS_DupValue(ctx, ...)` during the live `ctx.with` call.
+                unsafe { rquickjs::qjs::JS_FreeValue(ctx, val) };
+            }
+            if let Some(Value::Array(arr)) = self.commands.get_mut(run.cmd_index) {
+                arr[2] = Value::from(run.end);
+            }
         }
     }
 }
 
+#[inline(always)]
 fn js_to_f32(v: &JsValue<'_>) -> f32 {
-    match v.type_of() {
-        Type::Int => v.as_int().unwrap_or_default() as f32,
-        Type::Float => v.as_float().unwrap_or(f64::NAN) as f32,
-        Type::Null => 0.,
-        Type::Bool => {
-            if v.as_bool().unwrap_or(false) {
-                1.
-            } else {
-                0.
-            }
-        }
-        _ => f32::NAN,
+    if let Some(i) = v.as_int() {
+        return i as f32;
     }
+    if let Some(f) = v.as_float() {
+        return f as f32;
+    }
+    if v.is_null() {
+        return 0.;
+    }
+    if let Some(b) = v.as_bool() {
+        return if b { 1. } else { 0. };
+    }
+    f32::NAN
+}
+
+#[inline(always)]
+fn js_string_ptr(v: &JsValue<'_>) -> usize {
+    #[cfg(target_pointer_width = "64")]
+    {
+        if v.is_string() {
+            // SAFETY: QuickJS represents strings as pointer-tagged values on 64-bit targets.
+            // Callers retain a `Persistent<JsString>` for the lifetime of `ActiveRun` so the
+            // address cannot be recycled by GC while compared.
+            return unsafe { v.as_raw().u.ptr as usize };
+        }
+    }
+    0
 }
 
 fn js_to_json(v: &JsValue<'_>, depth: u8, bytes: &mut usize) -> rquickjs::Result<Value> {
@@ -448,8 +609,7 @@ impl Machine {
         if let Ok(files) = lib.list_audio() {
             for file in files {
                 if let Ok(path) = lib.path(&file)
-                    && let Ok(bytes) = std::fs::read(&path)
-                    && let Ok(clip) = crate::audio::decode_wav(&bytes)
+                    && let Ok(clip) = crate::audio::decode_audio_file(&path)
                 {
                     audio.load_clip(file, clip);
                 }
@@ -549,23 +709,33 @@ impl Machine {
                         s.commands.push(Value::Array(parts));
                         return Ok(());
                     }
-                    let same_color = if let Some(run) = s.active_run.as_ref()
-                        && let Some(saved) = run.js_color.as_ref()
-                        && color.is_string()
-                    {
-                        saved
-                            .clone()
-                            .restore(color.ctx())
-                            .is_ok_and(|prev| prev.as_value().strict_eq(&color))
+                    let col_ptr = js_string_ptr(&color);
+                    let same_color = if let Some(run) = s.active_run.as_ref() {
+                        if col_ptr != 0 && run.raw_ptr == col_ptr {
+                            true
+                        } else if let Some(saved) = run.js_color.as_ref()
+                            && color.is_string()
+                        {
+                            saved
+                                .clone()
+                                .restore(color.ctx())
+                                .is_ok_and(|prev| prev.as_value().strict_eq(&color))
+                        } else {
+                            false
+                        }
                     } else {
                         false
                     };
                     if !same_color {
                         s.flush_run();
-                        let (color_str, js_color) = if let Some(js_str) = color.as_string() {
-                            (js_str.to_string()?, Some(Persistent::save(color.ctx(), js_str.clone())))
+                        let (color_str, js_color, raw_ptr) = if let Some(js_str) = color.as_string() {
+                            (
+                                js_str.to_string()?,
+                                Some(Persistent::save(color.ctx(), js_str.clone())),
+                                col_ptr,
+                            )
                         } else {
-                            (String::new(), None)
+                            (String::new(), None, 0)
                         };
                         let start = s.packed.len();
                         let cmd_index = s.commands.len();
@@ -576,7 +746,14 @@ impl Machine {
                             Value::from(start + 5),
                             Value::String(color_str),
                         ]));
-                        s.active_run = Some(ActiveRun { cmd_index, end: start, js_color });
+                        s.active_run = Some(ActiveRun {
+                            cmd_index,
+                            end: start,
+                            raw_ptr,
+                            #[cfg(target_pointer_width = "64")]
+                            raw_js_str: None,
+                            js_color,
+                        });
                     }
                     s.packed.extend_from_slice(&[xv, yv, wv, hv, rv]);
                     if let Some(run) = s.active_run.as_mut() {
@@ -860,9 +1037,273 @@ impl Machine {
             .catch(&cx)
             .map_err(js_err)?;
 
+            let sprites_sink = sink.clone();
+            let sprites_fn = Function::new(
+                cx.clone(),
+                move |cx: Ctx<'_>, role: String, coords: JsValue<'_>| -> rquickjs::Result<()> {
+                    let mut s = sprites_sink.borrow_mut();
+                    let role_clean: String = role.chars().take(40).collect();
+                    let emit_one = |s: &mut NativeSink, x: f32, y: f32, w: f32, h: f32, ang: f32| {
+                        s.bytes += 36 + role_clean.len();
+                        s.commands.push(Value::Array(vec![
+                            Value::String("sprite".into()),
+                            Value::String(role_clean.clone()),
+                            Value::from(x),
+                            Value::from(y),
+                            Value::from(w),
+                            Value::from(h),
+                            Value::from(ang),
+                            Value::Bool(false),
+                        ]));
+                    };
+                    if let Some(ta) = coords
+                        .as_object()
+                        .and_then(|o| rquickjs::TypedArray::<f32>::from_object(o.clone()).ok())
+                    {
+                        let bytes = unsafe { ta.as_bytes() }.unwrap_or(&[]);
+                        let n = bytes.len() / 20;
+                        if n == 0 {
+                            return Ok(());
+                        }
+                        s.calls += n;
+                        if s.calls > 4096 {
+                            return Err(Exception::throw_range(&cx, "Frame command budget exceeded"));
+                        }
+                        s.flush_run();
+                        s.commands.reserve(n);
+                        for c in bytes[..n * 20].chunks_exact(20) {
+                            let x = f32::from_ne_bytes([c[0], c[1], c[2], c[3]]);
+                            let y = f32::from_ne_bytes([c[4], c[5], c[6], c[7]]);
+                            let w = f32::from_ne_bytes([c[8], c[9], c[10], c[11]]);
+                            let h = f32::from_ne_bytes([c[12], c[13], c[14], c[15]]);
+                            let a = f32::from_ne_bytes([c[16], c[17], c[18], c[19]]);
+                            if x.is_finite()
+                                && y.is_finite()
+                                && w.is_finite()
+                                && h.is_finite()
+                                && a.is_finite()
+                            {
+                                emit_one(&mut s, x, y, w, h, a);
+                            }
+                        }
+                    } else if let Some(arr) = coords.as_array() {
+                        let n = arr.len() / 5;
+                        if n == 0 {
+                            return Ok(());
+                        }
+                        s.calls += n;
+                        if s.calls > 4096 {
+                            return Err(Exception::throw_range(&cx, "Frame command budget exceeded"));
+                        }
+                        s.flush_run();
+                        s.commands.reserve(n);
+                        for idx in 0..n {
+                            let x = js_to_f32(&arr.get::<JsValue<'_>>(idx * 5)?);
+                            let y = js_to_f32(&arr.get::<JsValue<'_>>(idx * 5 + 1)?);
+                            let w = js_to_f32(&arr.get::<JsValue<'_>>(idx * 5 + 2)?);
+                            let h = js_to_f32(&arr.get::<JsValue<'_>>(idx * 5 + 3)?);
+                            let a = js_to_f32(&arr.get::<JsValue<'_>>(idx * 5 + 4)?);
+                            if x.is_finite()
+                                && y.is_finite()
+                                && w.is_finite()
+                                && h.is_finite()
+                                && a.is_finite()
+                            {
+                                emit_one(&mut s, x, y, w, h, a);
+                            }
+                        }
+                    }
+                    Ok(())
+                },
+            )
+            .catch(&cx)
+            .map_err(js_err)?;
+
+            let boxes_sink = sink.clone();
+            let boxes_fn = Function::new(
+                cx.clone(),
+                move |cx: Ctx<'_>, coords: JsValue<'_>, color: JsValue<'_>| -> rquickjs::Result<()> {
+                    let mut s = boxes_sink.borrow_mut();
+                    let col = if let Some(js_str) = color.as_string() {
+                        js_str.to_string()?
+                    } else {
+                        "#cbd5e1".into()
+                    };
+                    let emit_box = |s: &mut NativeSink, x: f32, y: f32, z: f32, w: f32, h: f32, d: f32| {
+                        s.bytes += 44 + col.len();
+                        s.commands.push(Value::Array(vec![
+                            Value::String("box".into()),
+                            Value::from(x),
+                            Value::from(y),
+                            Value::from(z),
+                            Value::from(w),
+                            Value::from(h),
+                            Value::from(d),
+                            Value::String(col.clone()),
+                            Value::from(0),
+                            Value::from(0),
+                            Value::from(0),
+                        ]));
+                    };
+                    if let Some(ta) = coords
+                        .as_object()
+                        .and_then(|o| rquickjs::TypedArray::<f32>::from_object(o.clone()).ok())
+                    {
+                        let bytes = unsafe { ta.as_bytes() }.unwrap_or(&[]);
+                        let n = bytes.len() / 24;
+                        if n == 0 {
+                            return Ok(());
+                        }
+                        s.calls += n;
+                        if s.calls > 4096 {
+                            return Err(Exception::throw_range(&cx, "Frame command budget exceeded"));
+                        }
+                        s.flush_run();
+                        s.commands.reserve(n);
+                        for c in bytes[..n * 24].chunks_exact(24) {
+                            let vals = [
+                                f32::from_ne_bytes([c[0], c[1], c[2], c[3]]),
+                                f32::from_ne_bytes([c[4], c[5], c[6], c[7]]),
+                                f32::from_ne_bytes([c[8], c[9], c[10], c[11]]),
+                                f32::from_ne_bytes([c[12], c[13], c[14], c[15]]),
+                                f32::from_ne_bytes([c[16], c[17], c[18], c[19]]),
+                                f32::from_ne_bytes([c[20], c[21], c[22], c[23]]),
+                            ];
+                            if vals.iter().all(|v| v.is_finite()) {
+                                emit_box(&mut s, vals[0], vals[1], vals[2], vals[3], vals[4], vals[5]);
+                            }
+                        }
+                    } else if let Some(arr) = coords.as_array() {
+                        let n = arr.len() / 6;
+                        if n == 0 {
+                            return Ok(());
+                        }
+                        s.calls += n;
+                        if s.calls > 4096 {
+                            return Err(Exception::throw_range(&cx, "Frame command budget exceeded"));
+                        }
+                        s.flush_run();
+                        s.commands.reserve(n);
+                        for idx in 0..n {
+                            let x = js_to_f32(&arr.get::<JsValue<'_>>(idx * 6)?);
+                            let y = js_to_f32(&arr.get::<JsValue<'_>>(idx * 6 + 1)?);
+                            let z = js_to_f32(&arr.get::<JsValue<'_>>(idx * 6 + 2)?);
+                            let w = js_to_f32(&arr.get::<JsValue<'_>>(idx * 6 + 3)?);
+                            let h = js_to_f32(&arr.get::<JsValue<'_>>(idx * 6 + 4)?);
+                            let d = js_to_f32(&arr.get::<JsValue<'_>>(idx * 6 + 5)?);
+                            if x.is_finite()
+                                && y.is_finite()
+                                && z.is_finite()
+                                && w.is_finite()
+                                && h.is_finite()
+                                && d.is_finite()
+                            {
+                                emit_box(&mut s, x, y, z, w, h, d);
+                            }
+                        }
+                    }
+                    Ok(())
+                },
+            )
+            .catch(&cx)
+            .map_err(js_err)?;
+
+            let spheres_sink = sink.clone();
+            let spheres_fn = Function::new(
+                cx.clone(),
+                move |cx: Ctx<'_>, coords: JsValue<'_>, color: JsValue<'_>| -> rquickjs::Result<()> {
+                    let mut s = spheres_sink.borrow_mut();
+                    let col = if let Some(js_str) = color.as_string() {
+                        js_str.to_string()?
+                    } else {
+                        "#cbd5e1".into()
+                    };
+                    let emit_sph = |s: &mut NativeSink, x: f32, y: f32, z: f32, r: f32| {
+                        s.bytes += 36 + col.len();
+                        s.commands.push(Value::Array(vec![
+                            Value::String("sphere".into()),
+                            Value::from(x),
+                            Value::from(y),
+                            Value::from(z),
+                            Value::from(r),
+                            Value::String(col.clone()),
+                        ]));
+                    };
+                    if let Some(ta) = coords
+                        .as_object()
+                        .and_then(|o| rquickjs::TypedArray::<f32>::from_object(o.clone()).ok())
+                    {
+                        let bytes = unsafe { ta.as_bytes() }.unwrap_or(&[]);
+                        let n = bytes.len() / 16;
+                        if n == 0 {
+                            return Ok(());
+                        }
+                        s.calls += n;
+                        if s.calls > 4096 {
+                            return Err(Exception::throw_range(&cx, "Frame command budget exceeded"));
+                        }
+                        s.flush_run();
+                        s.commands.reserve(n);
+                        for c in bytes[..n * 16].chunks_exact(16) {
+                            let x = f32::from_ne_bytes([c[0], c[1], c[2], c[3]]);
+                            let y = f32::from_ne_bytes([c[4], c[5], c[6], c[7]]);
+                            let z = f32::from_ne_bytes([c[8], c[9], c[10], c[11]]);
+                            let r = f32::from_ne_bytes([c[12], c[13], c[14], c[15]]);
+                            if x.is_finite() && y.is_finite() && z.is_finite() && r.is_finite() && r > 0. {
+                                emit_sph(&mut s, x, y, z, r);
+                            }
+                        }
+                    } else if let Some(arr) = coords.as_array() {
+                        let n = arr.len() / 4;
+                        if n == 0 {
+                            return Ok(());
+                        }
+                        s.calls += n;
+                        if s.calls > 4096 {
+                            return Err(Exception::throw_range(&cx, "Frame command budget exceeded"));
+                        }
+                        s.flush_run();
+                        s.commands.reserve(n);
+                        for idx in 0..n {
+                            let x = js_to_f32(&arr.get::<JsValue<'_>>(idx * 4)?);
+                            let y = js_to_f32(&arr.get::<JsValue<'_>>(idx * 4 + 1)?);
+                            let z = js_to_f32(&arr.get::<JsValue<'_>>(idx * 4 + 2)?);
+                            let r = js_to_f32(&arr.get::<JsValue<'_>>(idx * 4 + 3)?);
+                            if x.is_finite() && y.is_finite() && z.is_finite() && r.is_finite() && r > 0. {
+                                emit_sph(&mut s, x, y, z, r);
+                            }
+                        }
+                    }
+                    Ok(())
+                },
+            )
+            .catch(&cx)
+            .map_err(js_err)?;
+
+            #[cfg(target_pointer_width = "64")]
+            {
+                let _ = rect_fn;
+                let name = b"rect\0";
+                let raw_fn = unsafe {
+                    rquickjs::qjs::JS_NewCFunction2(
+                        cx.as_raw().as_ptr(),
+                        Some(fast_rect_cfunc),
+                        name.as_ptr() as *const std::ffi::c_char,
+                        6,
+                        rquickjs::qjs::JSCFunctionEnum_JS_CFUNC_generic,
+                        0,
+                    )
+                };
+                let js_rect = unsafe { JsValue::from_raw(cx.clone(), raw_fn) };
+                host.set("rect", js_rect).catch(&cx).map_err(js_err)?;
+            }
+            #[cfg(not(target_pointer_width = "64"))]
             host.set("rect", rect_fn).catch(&cx).map_err(js_err)?;
             host.set("rects", rects_fn).catch(&cx).map_err(js_err)?;
             host.set("circles", circles_fn).catch(&cx).map_err(js_err)?;
+            host.set("sprites", sprites_fn).catch(&cx).map_err(js_err)?;
+            host.set("boxes", boxes_fn).catch(&cx).map_err(js_err)?;
+            host.set("spheres", spheres_fn).catch(&cx).map_err(js_err)?;
             host.set("emit", emit_fn).catch(&cx).map_err(js_err)?;
             host.set("finish", finish_fn).catch(&cx).map_err(js_err)?;
             host.set("audio", audio_fn).catch(&cx).map_err(js_err)?;
@@ -880,6 +1321,8 @@ impl Machine {
             host.set("particles", particles_fn).catch(&cx).map_err(js_err)?;
             host.set("particlesDraw", particles_draw_fn).catch(&cx).map_err(js_err)?;
             cx.globals().set("__nova_host", host).catch(&cx).map_err(js_err)?;
+            #[cfg(target_pointer_width = "64")]
+            let _guard = FastSinkGuard::enter(&sink);
             let eval_res = cx.eval::<Function, _>(source);
             sink.borrow_mut().flush_run();
             let function = eval_res.catch(&cx).map_err(js_err)?;
@@ -963,6 +1406,8 @@ impl Machine {
             args.push_arg(down).catch(&cx).map_err(js_err)?;
             args.push_arg(hit).catch(&cx).map_err(js_err)?;
             args.push_arg(pads_js).catch(&cx).map_err(js_err)?;
+            #[cfg(target_pointer_width = "64")]
+            let _guard = FastSinkGuard::enter(&self.sink);
             let call_res = f.call_arg::<()>(args);
             self.sink.borrow_mut().flush_run();
             call_res.catch(&cx).map_err(js_err)?;
@@ -1604,6 +2049,38 @@ mod tests {
             "unexpected particle/angular output: {:?}",
             m.commands.iter().filter(|c| c[0] == "text").collect::<Vec<_>>()
         );
+        Ok(())
+    }
+
+    #[test]
+    fn audio_dsp_and_bulk_2d_3d_batching_bridge() -> Result<()> {
+        let p = Program {
+            parameters: vec![],
+            portrait: false,
+            goal: "DSP + bulk draw".into(),
+            controls: "Auto".into(),
+            systems: vec!["Audio DSP".into(), "Bulk Draw".into()],
+            code: r##"
+                const sp = new Float32Array([10, 20, 32, 32, 0.2, 60, 40, 24, 24, 0]);
+                const bx = new Float32Array([0, 0.5, 0, 1, 1, 1, 2, 0.5, 0, 1, 1, 1]);
+                const sh = new Float32Array([0, 2, 0, 0.5, 3, 2, 0, 0.6]);
+                function frame(dt, i, g) {
+                    g.audio.effect("sfx", { lowpass: 1200, reverb: 0.4, delay: 0.2 });
+                    g.sfx("laser");
+                    g.camera(0, 6, 12, 0, 0, 0, 55);
+                    g.boxes(bx, "#38bdf8");
+                    g.spheres(sh, "#f59e0b");
+                    g.sprites("hero", sp);
+                    for (let k = 0; k < 8; k++) g.rect(k * 10, 10, 8, 8, "#22c55e", 0);
+                }
+            "##
+            .into(),
+        };
+        let m = Machine::new(&p, &Default::default())?;
+        assert_eq!(m.commands.iter().filter(|c| c[0] == "box").count(), 2);
+        assert_eq!(m.commands.iter().filter(|c| c[0] == "sphere").count(), 2);
+        assert_eq!(m.commands.iter().filter(|c| c[0] == "sprite").count(), 2);
+        assert!(m.commands.iter().any(|c| c[0] == "rects" && c[1] == 0 && c[2] == 40));
         Ok(())
     }
 
