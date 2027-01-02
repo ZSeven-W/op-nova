@@ -1,7 +1,7 @@
 // Depth-tested layer between the backdrop and HUD. It uses the same logical
 // focal length and axes as gfx.project in the game bridge. Uses WebGL2 PCF
 // soft directional shadows when supported, falling back cleanly to WebGL1.
-function scene3D(canvas, decode) {
+function scene3D(canvas, decode, textures = []) {
   const opts = { alpha: true, antialias: true, preserveDrawingBuffer: true };
   let gl;
   try {
@@ -116,17 +116,21 @@ function scene3D(canvas, decode) {
       layout(location=0) in vec3 pos;
       layout(location=1) in vec3 normal;
       layout(location=2) in vec3 tint;
+      layout(location=3) in vec2 uv;
       uniform mat4 root,part;
       ${swimShader}
       uniform vec3 eye,side,up,forward,base,lEye,lSide,lUp,lFwd;
       uniform vec2 lens;
       uniform bool ortho;
       uniform float lSpan;
-      out vec3 N,C,LND;
+      out vec3 N,C,LND,VD;
+      out vec2 UV;
       out float Z;
       void main(){
         mat4 m=root*part;
         vec3 wp=worldPoint(pos);
+        VD=eye-wp;
+        UV=uv;
         vec3 q=wp-eye;
         float z=dot(q,forward);
         vec2 xy=vec2(dot(q,side),dot(q,up))*lens;
@@ -140,16 +144,21 @@ function scene3D(canvas, decode) {
       }`
       : `
       attribute vec3 pos,normal,tint;
+      attribute vec2 uv;
       uniform mat4 root,part;
       ${swimShader}
       uniform vec3 eye,side,up,forward,base;
       uniform vec2 lens;
       uniform bool ortho;
-      varying vec3 N,C;
+      varying vec3 N,C,VD;
+      varying vec2 UV;
       varying float Z;
       void main(){
         mat4 m=root*part;
-        vec3 q=worldPoint(pos)-eye;
+        vec3 wp=worldPoint(pos);
+        VD=eye-wp;
+        UV=uv;
+        vec3 q=wp-eye;
         float z=dot(q,forward);
         vec2 xy=vec2(dot(q,side),dot(q,up))*lens;
         gl_Position=ortho?vec4(xy,2.*(z-.035)/(1500.-.035)-1.,1.):vec4(xy,1.00004667*z-.07000163,z);
@@ -164,7 +173,11 @@ function scene3D(canvas, decode) {
       uniform vec3 sun,haze;
       uniform float ambient,farFog;
       uniform highp sampler2D shadowMap;
-      in vec3 N,C,LND;
+      uniform sampler2D albedoTex;
+      uniform int hasTex;
+      uniform vec4 pbr;
+      in vec3 N,C,LND,VD;
+      in vec2 UV;
       in float Z;
       out vec4 fragColor;
       float pcf(vec3 p,vec3 n,vec3 l){
@@ -178,23 +191,54 @@ function scene3D(canvas, decode) {
       }
       void main(){
         vec3 n=normalize(N),l=normalize(sun);
+        vec4 texel=hasTex>0?texture(albedoTex,UV):vec4(1.);
+        vec3 baseCol=C*texel.rgb;
         float d=max(0.,dot(n,l));
         float sh=pcf(LND,n,l);
-        vec3 c=C*(ambient+(1.1-ambient)*d*(1.-sh));
+        vec3 c;
+        if(pbr.x<=0.001&&pbr.y>=0.99&&pbr.z<=0.001){
+          c=baseCol*(ambient+(1.1-ambient)*d*(1.-sh));
+        }else{
+          vec3 v=normalize(VD);
+          vec3 h=normalize(l+v);
+          float met=clamp(pbr.x,0.,1.),rgh=clamp(pbr.y,0.06,1.);
+          float shin=mix(96.,4.,rgh*rgh);
+          float spec=pow(max(0.,dot(n,h)),shin)*(0.15+0.85*(1.-rgh))*(1.-sh);
+          float fres=pow(1.-max(0.,dot(n,v)),4.)*(0.04+0.4*met)*(1.-rgh);
+          vec3 diff=baseCol*(1.-met*0.7)*(ambient+(1.1-ambient)*d*(1.-sh));
+          vec3 specCol=mix(vec3(1.),baseCol,met)*(spec+fres);
+          c=diff+specCol+baseCol*pbr.z;
+        }
         float f=farFog>0.?smoothstep(0.32*farFog,farFog,Z):0.;
-        fragColor=vec4(mix(c,haze,f),1.);
+        fragColor=vec4(mix(c,haze,f),clamp(texel.a*pbr.w,0.,1.));
       }`
       : `
       precision mediump float;
       uniform vec3 sun,haze;
       uniform float ambient,farFog;
-      varying vec3 N,C;
+      uniform sampler2D albedoTex;
+      uniform int hasTex;
+      uniform vec4 pbr;
+      varying vec3 N,C,VD;
+      varying vec2 UV;
       varying float Z;
       void main(){
-        float d=max(0.,dot(normalize(N),normalize(sun)));
-        vec3 c=C*(ambient+(1.1-ambient)*d);
+        vec3 n=normalize(N),l=normalize(sun);
+        vec4 texel=hasTex>0?texture2D(albedoTex,UV):vec4(1.);
+        vec3 baseCol=C*texel.rgb;
+        float d=max(0.,dot(n,l));
+        vec3 c;
+        if(pbr.x<=0.001&&pbr.y>=0.99&&pbr.z<=0.001){
+          c=baseCol*(ambient+(1.1-ambient)*d);
+        }else{
+          vec3 v=normalize(VD);
+          vec3 h=normalize(l+v);
+          float met=clamp(pbr.x,0.,1.),rgh=clamp(pbr.y,0.06,1.);
+          float spec=pow(max(0.,dot(n,h)),mix(64.,4.,rgh*rgh))*(0.15+0.85*(1.-rgh));
+          c=baseCol*(1.-met*0.7)*(ambient+(1.1-ambient)*d)+mix(vec3(1.),baseCol,met)*spec+baseCol*pbr.z;
+        }
         float f=farFog>0.?smoothstep(0.32*farFog,farFog,Z):0.;
-        gl_FragColor=vec4(mix(c,haze,f),1.);
+        gl_FragColor=vec4(mix(c,haze,f),clamp(texel.a*pbr.w,0.,1.));
       }`
   );
   gl.useProgram(program);
@@ -203,6 +247,8 @@ function scene3D(canvas, decode) {
   const loc = {},
     shLoc = shadowProg ? {} : null,
     shapes = new Map(),
+    uvBufs = new Map(),
+    glTex = new Map(),
     actors = new Map();
   for (const k of [
     "root",
@@ -225,6 +271,9 @@ function scene3D(canvas, decode) {
     "lFwd",
     "lSpan",
     "shadowMap",
+    "albedoTex",
+    "hasTex",
+    "pbr",
   ])
     loc[k] = gl.getUniformLocation(program, k);
   if (shLoc) {
@@ -234,6 +283,11 @@ function scene3D(canvas, decode) {
   for (const k of ["pos", "normal", "tint"]) {
     loc[k] = gl.getAttribLocation(program, k);
     gl.enableVertexAttribArray(loc[k]);
+  }
+  loc.uv = gl.getAttribLocation(program, "uv");
+  if (loc.uv >= 0) {
+    gl.disableVertexAttribArray(loc.uv);
+    gl.vertexAttrib2f(loc.uv, 0, 0);
   }
   const unit = ([x, y, z]) => {
     const d = Math.hypot(x, y, z) || 1;
@@ -481,11 +535,34 @@ function scene3D(canvas, decode) {
     }
     return shapes.get(id);
   }
+  function uvBuffer(id) {
+    if (!uvBufs.has(id) && data.uvs && data.uvs[id]) {
+      const raw = decode(data.uvs[id]);
+      uvBufs.set(id, buffer(gl.ARRAY_BUFFER, new Uint8Array(raw)));
+    }
+    return uvBufs.get(id) || null;
+  }
+  function textureObj(id) {
+    if (!glTex.has(id) && textures && textures[id]) {
+      const t = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, t);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, textures[id]);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      glTex.set(id, t);
+    }
+    return glTex.get(id) || null;
+  }
   let active,
+    activeUv = null,
     depthPass = false;
-  function bindShape(shape) {
-    if (active === shape) return;
+  function bindShape(shape, uvId = null) {
+    const uv = uvId != null && !depthPass ? uvBuffer(uvId) : null;
+    if (active === shape && activeUv === uv) return;
     active = shape;
+    activeUv = uv;
     gl.bindBuffer(gl.ARRAY_BUFFER, shape.v);
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, shape.i);
     const stride = shape.packed ? 20 : 24;
@@ -499,15 +576,44 @@ function scene3D(canvas, decode) {
         gl.disableVertexAttribArray(loc.tint);
         gl.vertexAttrib3f(loc.tint, 1, 1, 1);
       }
+      if (loc.uv >= 0) {
+        if (uv) {
+          gl.bindBuffer(gl.ARRAY_BUFFER, uv);
+          gl.enableVertexAttribArray(loc.uv);
+          gl.vertexAttribPointer(loc.uv, 2, gl.FLOAT, false, 8, 0);
+        } else {
+          gl.disableVertexAttribArray(loc.uv);
+          gl.vertexAttrib2f(loc.uv, 0, 0);
+        }
+      }
     }
   }
-  function draw(shape, part, tone) {
-    bindShape(shape);
+  function draw(shape, part, tone, extra = null) {
+    bindShape(shape, extra && extra.uv != null ? extra.uv : null);
     if (depthPass) {
       gl.uniformMatrix4fv(shLoc.part, false, part);
     } else {
       gl.uniformMatrix4fv(loc.part, false, part);
       gl.uniform3fv(loc.base, rgb(tone));
+      const pbr = extra && extra.pbr ? extra.pbr : [0, 1, 0, 1];
+      if (loc.pbr) gl.uniform4f(loc.pbr, pbr[0], pbr[1], pbr[2], pbr[3]);
+      const tex = extra && extra.tex != null ? textureObj(extra.tex) : null;
+      if (tex && loc.albedoTex) {
+        gl.activeTexture(gl.TEXTURE1);
+        gl.bindTexture(gl.TEXTURE_2D, tex);
+        gl.uniform1i(loc.albedoTex, 1);
+        gl.uniform1i(loc.hasTex, 1);
+      } else if (loc.hasTex) {
+        gl.uniform1i(loc.hasTex, 0);
+      }
+      const translucent = pbr[3] < 0.99;
+      if (translucent) {
+        gl.enable(gl.BLEND);
+        gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+      }
+      gl.drawElements(gl.TRIANGLES, shape.count, shape.type, 0);
+      if (translucent) gl.disable(gl.BLEND);
+      return;
     }
     gl.drawElements(gl.TRIANGLES, shape.count, shape.type, 0);
   }
@@ -574,7 +680,30 @@ function scene3D(canvas, decode) {
         const sc = c[5] / model.scale;
         if (k === "swim" && model.scale === 258) gl.uniform2f(wave, c[9], model.scale);
         setRoot(matrix(c[2], c[3], c[4], sc, sc, sc, c[6], c[7], c[8]));
-        for (const p of model.mesh.parts) draw(mesh(p[0]), p[1], p[3]);
+        let animMats = null,
+          animShapes = null;
+        if (k === "model" && c.length > 9 && Array.isArray(model.anims) && model.anims.length) {
+          const sel = c[9],
+            rawT = Number(c[10]) || 0,
+            loop = c[11] !== false;
+          const clip =
+            typeof sel === "string"
+              ? model.anims.find((a) => a.name === sel || a.name.toLowerCase() === sel.toLowerCase()) || model.anims[0]
+              : model.anims[Math.max(0, Math.min(model.anims.length - 1, sel | 0))] || model.anims[0];
+          if (clip && clip.frames && clip.frames.length) {
+            const dur = clip.duration || 0;
+            const t = dur > 0 ? (loop ? ((rawT % dur) + dur) % dur : Math.max(0, Math.min(dur, rawT))) : 0;
+            const fi = dur > 0 ? Math.min(clip.frames.length - 1, Math.round((t / dur) * (clip.frames.length - 1))) : 0;
+            animMats = clip.frames[fi];
+            if (clip.shapes && clip.shapes[fi]) animShapes = clip.shapes[fi];
+          }
+        }
+        for (let pi = 0; pi < model.mesh.parts.length; pi++) {
+          const p = model.mesh.parts[pi];
+          const sid = animShapes && animShapes[pi] != null ? animShapes[pi] : p[0];
+          const mat = animMats && animMats[pi] ? animMats[pi] : p[1];
+          draw(mesh(sid), mat, p[3], p[4] || null);
+        }
         if (k === "swim") gl.uniform2f(wave, 0, 0);
         setRoot(identity);
       }
@@ -598,12 +727,14 @@ function scene3D(canvas, decode) {
     if (useShadow) {
       depthPass = true;
       active = null;
+      activeUv = null;
       gl.bindFramebuffer(gl.FRAMEBUFFER, shadowFBO);
       gl.viewport(0, 0, SHADOW_SIZE, SHADOW_SIZE);
       gl.clear(gl.DEPTH_BUFFER_BIT);
       gl.useProgram(shadowProg);
       gl.disableVertexAttribArray(loc.normal);
       gl.disableVertexAttribArray(loc.tint);
+      if (loc.uv >= 0) gl.disableVertexAttribArray(loc.uv);
       gl.uniform3fv(shLoc.lEye, lEye);
       gl.uniform3fv(shLoc.lSide, lSide);
       gl.uniform3fv(shLoc.lUp, lUp);
@@ -616,6 +747,7 @@ function scene3D(canvas, decode) {
     }
 
     active = null;
+    activeUv = null;
     gl.viewport(0, 0, canvas.width, canvas.height);
     gl.clearColor(0, 0, 0, 0);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);

@@ -5,6 +5,7 @@ mod acp;
 mod android;
 mod api;
 mod art;
+mod audio;
 mod backdrop;
 mod battle;
 mod creator;
@@ -22,11 +23,14 @@ mod library;
 mod mini;
 mod motion;
 mod native_export;
+mod nav;
 mod package;
 mod phone;
 mod phone_http;
 #[cfg(test)]
 mod phone_tests;
+mod physics2d;
+mod physics3d;
 mod platform;
 mod play;
 #[cfg(test)]
@@ -40,6 +44,7 @@ mod review;
 mod roblox;
 mod routing;
 mod samples;
+mod save;
 mod sculpt;
 mod setup;
 #[cfg(test)]

@@ -61,7 +61,7 @@ pub fn schema() -> Vec<Value> {
         ("inspect", "Read an OP Studio model and named parts", json!({"file":s}), vec!["file"]),
         (
             "import",
-            "Import a local PNG, JPEG, WebP, OP 3D, GLB or embedded glTF asset, including a Tripo result path",
+            "Import a local PNG, JPEG, WebP, WAV audio, OP 3D, GLB or embedded glTF asset, including a Tripo result path",
             json!({"path":s,"name":s}),
             vec!["path"],
         ),
@@ -172,7 +172,14 @@ pub fn call(lib: &Library, name: &str, args: &Value) -> Result<Value> {
                 _ => bail!(crate::i18n::tr("未知游戏设计操作", "Unknown design action")),
             }
         }
-        "assets" => json!({"project":lib.0,"assets":lib.list()?}),
+        "assets" => {
+            let audio = lib.list_audio()?;
+            if audio.is_empty() {
+                json!({"project":lib.0,"assets":lib.list()?})
+            } else {
+                json!({"project":lib.0,"assets":lib.list()?,"audio":audio})
+            }
+        }
         "acp" => json!({"available":crate::acp::scan(),"enabled":crate::acp::enabled()}),
         "providers" => {
             let mut errors = vec![];
@@ -193,7 +200,16 @@ pub fn call(lib: &Library, name: &str, args: &Value) -> Result<Value> {
         }
         "inspect" if crate::imported::external(s("file")?) => {
             let imported = crate::imported::load(&std::fs::read(lib.path(s("file")?)?)?)?;
-            json!({"meshes":imported.names,"triangles":imported.triangles,"clips":imported.clips})
+            json!({
+                "meshes": imported.names,
+                "triangles": imported.triangles,
+                "clips": imported.clips,
+                "clip_details": imported.clip_metas,
+                "joints": imported.joints,
+                "textured_parts": imported.textured_parts,
+                "pbr_parts": imported.pbr_parts,
+                "normal_mapped_parts": imported.normal_mapped_parts
+            })
         }
         "inspect" => json!(lib.model(s("file")?)?),
         "import" => json!({"file":lib.import(std::path::Path::new(s("path")?),args["name"].as_str())?}),

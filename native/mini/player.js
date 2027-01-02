@@ -6,7 +6,87 @@ const makeCanvas = () => (host ? host.createCanvas() : document.createElement("c
 const canvas = host ? makeCanvas() : document.getElementById("play");
 const ctx = canvas.getContext("2d");
 const images = [],
+  textures = [],
   input = { mx: W / 2, my: H / 2, dx: 0, dy: 0, fire: false, click: false, down: {}, hit: {} };
+const decode = (s) =>
+  host && host.base64ToArrayBuffer
+    ? host.base64ToArrayBuffer(s)
+    : Uint8Array.from(atob(s), (c) => c.charCodeAt(0)).buffer;
+const audio = typeof novaAudio === "function" ? novaAudio(host, data, decode) : null;
+const savePrefix = "nova_save:" + String(data.title || "game").slice(0, 32) + ":";
+const saveFallback = new Map();
+function saveReadRaw(k) {
+  try {
+    if (host && host.getStorageSync) return host.getStorageSync(k) || null;
+    if (typeof localStorage !== "undefined") return localStorage.getItem(k);
+  } catch {}
+  return saveFallback.get(k) || null;
+}
+function saveWriteRaw(k, v) {
+  try {
+    if (host && host.setStorageSync) { host.setStorageSync(k, v); return; }
+    if (typeof localStorage !== "undefined") { localStorage.setItem(k, v); return; }
+  } catch {}
+  saveFallback.set(k, v);
+}
+function saveDelRaw(k) {
+  try {
+    if (host && host.removeStorageSync) { host.removeStorageSync(k); return; }
+    if (typeof localStorage !== "undefined") { localStorage.removeItem(k); return; }
+  } catch {}
+  saveFallback.delete(k);
+}
+const saveIndexKey = savePrefix + "__keys__";
+function saveKeysList() {
+  try {
+    const raw = saveReadRaw(saveIndexKey);
+    const list = raw ? JSON.parse(raw) : [];
+    return Array.isArray(list) ? list : [];
+  } catch { return []; }
+}
+const save = {
+  set(slot, value, version = 1) {
+    const raw = JSON.stringify({ version, updated_at: Math.floor(Date.now() / 1000), data: value });
+    if (raw.length > 262144) return false;
+    const keys = saveKeysList();
+    if (!keys.includes(slot)) {
+      if (keys.length >= 16) return false;
+      keys.push(slot);
+      keys.sort();
+      saveWriteRaw(saveIndexKey, JSON.stringify(keys));
+    }
+    saveWriteRaw(savePrefix + slot, raw);
+    return true;
+  },
+  get(slot, fallback = null) {
+    const raw = saveReadRaw(savePrefix + slot);
+    if (!raw) return fallback;
+    try { return JSON.parse(raw).data; } catch { return fallback; }
+  },
+  meta(slot) {
+    const raw = saveReadRaw(savePrefix + slot);
+    if (!raw) return null;
+    try {
+      const o = JSON.parse(raw);
+      return { version: o.version || 1, updatedAt: o.updated_at || 0, bytes: raw.length };
+    } catch { return null; }
+  },
+  del(slot) {
+    const keys = saveKeysList().filter((k) => k !== slot);
+    saveWriteRaw(saveIndexKey, JSON.stringify(keys));
+    saveDelRaw(savePrefix + slot);
+    return true;
+  },
+  keys: saveKeysList,
+  clear() {
+    for (const k of saveKeysList()) saveDelRaw(savePrefix + k);
+    saveDelRaw(saveIndexKey);
+  },
+};
+const phys2d = typeof novaPhysics2d === "function" ? novaPhysics2d() : null;
+const phys3d = typeof novaPhysics3d === "function" ? novaPhysics3d() : null;
+const nav = typeof novaNav === "function" ? novaNav() : null;
+const webHost = { audio, save, phys2d, phys3d, nav };
 let surface,
   world,
   portraitRenderer,
@@ -26,10 +106,6 @@ const pad = typeof novaTouch === "function"
   ? novaTouch(padContext || ctx, (k, on, cancel) => key(k, on, virtual, cancel),
       !!host || !!(window.matchMedia && window.matchMedia("(pointer: coarse)").matches))
   : null;
-const decode = (s) =>
-  host && host.base64ToArrayBuffer
-    ? host.base64ToArrayBuffer(s)
-    : Uint8Array.from(atob(s), (c) => c.charCodeAt(0)).buffer;
 function resize() {
   const m = host ? (host.getWindowInfo ? host.getWindowInfo() : host.getSystemInfoSync()) : null;
   const w = host ? m.windowWidth : canvas.clientWidth,
@@ -82,11 +158,16 @@ function clear() {
 }
 function start() {
   clear();
+  if (audio) audio.stopAll();
+  if (phys2d) phys2d("clear", {});
+  if (phys3d) phys3d("clear", {});
+  if (nav) nav("clear", {});
   end = null;
-  step = create() || level(data, runtime, W, H);
+  step = create(webHost) || level(data, runtime, W, H);
   if (pad) pad.reset(step.touch);
 }
 function pointer(p, press, release) {
+  if (press && audio) audio.unlock();
   const rect = host ? { left: 0, top: 0 } : canvas.getBoundingClientRect();
   const x = ((p.clientX == null ? p.x : p.clientX) - rect.left - left) / scale;
   const y = ((p.clientY == null ? p.y : p.clientY) - rect.top - top) / scale;
@@ -109,6 +190,7 @@ function pointer(p, press, release) {
 let resizePending = false;
 function background(value) {
   hidden = value;
+  if (audio) audio.setPaused(hidden);
   clear();
   if (!hidden && resizePending) {
     resizePending = false;
@@ -164,6 +246,7 @@ if (host) {
   window.addEventListener("blur", clear);
   for (const type of ["keydown", "keyup"])
     window.addEventListener(type, (e) => {
+      if (type === "keydown" && audio) audio.unlock();
       if (hidden || e.altKey || e.metaKey || e.ctrlKey) return;
       const k = e.key === " " ? "space" : e.key.toLowerCase().replace(/^arrow/, "");
       if (end && type === "keydown" && (k === "enter" || k === "r")) start();
@@ -332,7 +415,7 @@ function paint(commands, dt) {
         if (!world) {
           surface = makeCanvas();
           resize();
-          world = scene3D(surface, decode);
+          world = scene3D(surface, decode, textures);
         }
         world(commands, c, dt);
         ctx.drawImage(surface, 0, 0, W, H);
@@ -385,8 +468,8 @@ function tick(now) {
   }
 }
 resize();
-Promise.all(
-  data.files.map(
+Promise.all([
+  ...data.files.map(
     (file, i) =>
       file.url &&
       new Promise((ok, bad) => {
@@ -396,8 +479,19 @@ Promise.all(
         im.onerror = () => bad(Error("无法读取 " + file.url));
         im.src = file.url;
       })
-  )
-)
+  ),
+  ...(Array.isArray(data.textures) ? data.textures : []).map(
+    (url, i) =>
+      url &&
+      new Promise((ok, bad) => {
+        const im = host ? host.createImage() : new Image();
+        textures[i] = im;
+        im.onload = () => ok();
+        im.onerror = () => bad(Error("无法读取 " + url));
+        im.src = url;
+      })
+  ),
+])
   .then(() => {
     if (!host) document.getElementById("status").hidden = true;
     start();

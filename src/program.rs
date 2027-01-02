@@ -236,11 +236,117 @@ fn js_to_json(v: &JsValue<'_>, depth: u8, bytes: &mut usize) -> rquickjs::Result
             }
             Value::Array(out)
         }
+        Type::Object => {
+            let obj = v.as_object().unwrap();
+            let mut map = serde_json::Map::new();
+            *bytes += 2;
+            for pair in obj.props::<String, JsValue<'_>>() {
+                let Ok((k, val)) = pair else { continue };
+                if matches!(val.type_of(), Type::Undefined | Type::Function | Type::Symbol) {
+                    continue;
+                }
+                *bytes += k.len() + 4;
+                map.insert(k, js_to_json(&val, depth + 1, bytes)?);
+                if *bytes > 450_000 || map.len() >= 256 {
+                    break;
+                }
+            }
+            Value::Object(map)
+        }
         _ => {
             *bytes += 5;
             Value::Null
         }
     })
+}
+
+pub(crate) fn json_to_js<'js>(cx: &Ctx<'js>, v: &Value) -> rquickjs::Result<JsValue<'js>> {
+    match v {
+        Value::Null => Ok(JsValue::new_null(cx.clone())),
+        Value::Bool(b) => Ok(JsValue::new_bool(cx.clone(), *b)),
+        Value::Number(n) => {
+            if let Some(i) = n.as_i64().filter(|&i| i >= i32::MIN as i64 && i <= i32::MAX as i64) {
+                Ok(JsValue::new_int(cx.clone(), i as i32))
+            } else {
+                Ok(JsValue::new_float(cx.clone(), n.as_f64().unwrap_or(0.)))
+            }
+        }
+        Value::String(s) => Ok(rquickjs::String::from_str(cx.clone(), s)?.into_value()),
+        Value::Array(arr) => {
+            let out = rquickjs::Array::new(cx.clone())?;
+            for (i, item) in arr.iter().enumerate() {
+                out.set(i, json_to_js(cx, item)?)?;
+            }
+            Ok(out.into_value())
+        }
+        Value::Object(map) => {
+            let obj = Object::new(cx.clone())?;
+            for (k, val) in map {
+                obj.set(k.as_str(), json_to_js(cx, val)?)?;
+            }
+            Ok(obj.into_value())
+        }
+    }
+}
+
+fn bind_save<'js>(
+    cx: &Ctx<'js>,
+    save_ref: Rc<RefCell<crate::save::SaveStore>>,
+) -> rquickjs::Result<Function<'js>> {
+    Function::new(
+        cx.clone(),
+        move |cx: Ctx<'js>,
+              op: String,
+              slot: String,
+              data: JsValue<'js>,
+              version: i32|
+              -> rquickjs::Result<JsValue<'js>> {
+            let out = match op.as_str() {
+                "set" => {
+                    let mut bytes = 0usize;
+                    let val = js_to_json(&data, 0, &mut bytes)?;
+                    let ok = save_ref.borrow_mut().set(&slot, val, version.max(1) as u32).unwrap_or(false);
+                    Value::Bool(ok)
+                }
+                "get" => save_ref.borrow().get(&slot).unwrap_or(Value::Null),
+                "meta" => save_ref
+                    .borrow()
+                    .meta(&slot)
+                    .map(|m| {
+                        serde_json::json!({
+                            "version": m.version,
+                            "updatedAt": m.updated_at,
+                            "bytes": m.bytes
+                        })
+                    })
+                    .unwrap_or(Value::Null),
+                "del" => Value::Bool(save_ref.borrow_mut().del(&slot)),
+                "keys" => Value::Array(save_ref.borrow().keys().into_iter().map(Value::String).collect()),
+                "clear" => {
+                    save_ref.borrow_mut().clear();
+                    Value::Bool(true)
+                }
+                _ => Value::Null,
+            };
+            json_to_js(&cx, &out)
+        },
+    )
+}
+
+fn bind_json_engine<'js, T: 'static>(
+    cx: &Ctx<'js>,
+    engine: Rc<RefCell<T>>,
+    call: fn(&mut T, &str, &Value) -> Value,
+) -> rquickjs::Result<Function<'js>> {
+    Function::new(
+        cx.clone(),
+        move |cx: Ctx<'js>, op: String, args: JsValue<'js>| -> rquickjs::Result<JsValue<'js>> {
+            let mut bytes = 0usize;
+            let val = js_to_json(&args, 0, &mut bytes)?;
+            let out = call(&mut engine.borrow_mut(), &op, &val);
+            json_to_js(&cx, &out)
+        },
+    )
 }
 
 pub struct Machine {
@@ -253,6 +359,14 @@ pub struct Machine {
     pub commands: Rc<Vec<Value>>,
     pub packed: Rc<Vec<f32>>,
     pub motion: crate::motion::Motion,
+    pub audio: Rc<RefCell<crate::audio::AudioEngine>>,
+    pub save: Rc<RefCell<crate::save::SaveStore>>,
+    #[allow(dead_code)]
+    pub phys2d: Rc<RefCell<crate::physics2d::World2d>>,
+    #[allow(dead_code)]
+    pub phys3d: Rc<RefCell<crate::physics3d::World3d>>,
+    #[allow(dead_code)]
+    pub nav: Rc<RefCell<crate::nav::NavEngine>>,
     pub end: Option<(bool, String)>,
     pub size: (f32, f32),
     pub input: Input,
@@ -268,6 +382,35 @@ fn js_err(err: rquickjs::CaughtError<'_>) -> anyhow::Error {
 }
 impl Machine {
     pub fn new(spec: &Program, art: &BTreeMap<String, String>) -> Result<Self> {
+        Self::create(spec, art, crate::audio::AudioEngine::headless(), crate::save::SaveStore::memory())
+    }
+    pub fn new_interactive(
+        spec: &Program,
+        art: &BTreeMap<String, String>,
+        lib: &crate::library::Library,
+        standalone: bool,
+        title: &str,
+    ) -> Result<Self> {
+        let audio = crate::audio::AudioEngine::live();
+        if let Ok(files) = lib.list_audio() {
+            for file in files {
+                if let Ok(path) = lib.path(&file)
+                    && let Ok(bytes) = std::fs::read(&path)
+                    && let Ok(clip) = crate::audio::decode_wav(&bytes)
+                {
+                    audio.load_clip(file, clip);
+                }
+            }
+        }
+        let save = crate::save::SaveStore::for_project(&lib.0, standalone, title);
+        Self::create(spec, art, audio, save)
+    }
+    fn create(
+        spec: &Program,
+        art: &BTreeMap<String, String>,
+        audio_engine: crate::audio::AudioEngine,
+        save_store: crate::save::SaveStore,
+    ) -> Result<Self> {
         spec.check()?;
         let runtime = Runtime::new().map_err(|e| anyhow::anyhow!("{e}"))?;
         runtime.set_memory_limit(24 * 1024 * 1024);
@@ -285,6 +428,11 @@ impl Machine {
         })));
         let ctx = Context::full(&runtime).map_err(|e| anyhow::anyhow!("{e}"))?;
         let sink = Rc::new(RefCell::new(NativeSink::default()));
+        let audio = Rc::new(RefCell::new(audio_engine));
+        let save = Rc::new(RefCell::new(save_store));
+        let phys2d = Rc::new(RefCell::new(crate::physics2d::World2d::default()));
+        let phys3d = Rc::new(RefCell::new(crate::physics3d::World3d::default()));
+        let nav = Rc::new(RefCell::new(crate::nav::NavEngine::default()));
         let source = spec.source(art, true)?;
         ctx.with(|cx| -> Result<()> {
             let host = Object::new(cx.clone()).catch(&cx).map_err(js_err)?;
@@ -411,9 +559,39 @@ impl Machine {
             .catch(&cx)
             .map_err(js_err)?;
 
+            let audio_ref = audio.clone();
+            let audio_fn = Function::new(
+                cx.clone(),
+                move |op: String, a: JsValue<'_>, b: JsValue<'_>| -> rquickjs::Result<()> {
+                    let mut bytes = 0usize;
+                    let va = js_to_json(&a, 0, &mut bytes)?;
+                    let vb = js_to_json(&b, 0, &mut bytes)?;
+                    audio_ref.borrow_mut().dispatch(&op, &va, &vb);
+                    Ok(())
+                },
+            )
+            .catch(&cx)
+            .map_err(js_err)?;
+
+            let save_fn = bind_save(&cx, save.clone()).catch(&cx).map_err(js_err)?;
+            let phys2d_fn = bind_json_engine(&cx, phys2d.clone(), crate::physics2d::World2d::dispatch)
+                .catch(&cx)
+                .map_err(js_err)?;
+            let phys3d_fn = bind_json_engine(&cx, phys3d.clone(), crate::physics3d::World3d::dispatch)
+                .catch(&cx)
+                .map_err(js_err)?;
+            let nav_fn = bind_json_engine(&cx, nav.clone(), crate::nav::NavEngine::dispatch)
+                .catch(&cx)
+                .map_err(js_err)?;
+
             host.set("rect", rect_fn).catch(&cx).map_err(js_err)?;
             host.set("emit", emit_fn).catch(&cx).map_err(js_err)?;
             host.set("finish", finish_fn).catch(&cx).map_err(js_err)?;
+            host.set("audio", audio_fn).catch(&cx).map_err(js_err)?;
+            host.set("save", save_fn).catch(&cx).map_err(js_err)?;
+            host.set("phys2d", phys2d_fn).catch(&cx).map_err(js_err)?;
+            host.set("phys3d", phys3d_fn).catch(&cx).map_err(js_err)?;
+            host.set("nav", nav_fn).catch(&cx).map_err(js_err)?;
             cx.globals().set("__nova_host", host).catch(&cx).map_err(js_err)?;
             let eval_res = cx.eval::<Function, _>(source);
             sink.borrow_mut().flush_run();
@@ -430,6 +608,11 @@ impl Machine {
             commands: Rc::new(vec![]),
             packed: Default::default(),
             motion: Default::default(),
+            audio,
+            save,
+            phys2d,
+            phys3d,
+            nav,
             end: None,
             input: Input { mx: spec.size().0 * 0.5, my: spec.size().1 * 0.5, ..Default::default() },
             paused: false,
@@ -547,6 +730,10 @@ impl Machine {
             restore_buffers(&self.sink, commands, packed);
             return Err(err);
         }
+        if let Some(cam) = commands.iter().find(|c| c[0] == "camera") {
+            let f = |i: usize| cam.get(i).and_then(Value::as_f64).unwrap_or(0.) as f32;
+            self.audio.borrow().set_listener([f(1), f(2), f(3)], [f(4), f(5), f(6)]);
+        }
         let mut s = self.sink.borrow_mut();
         if !packed.is_empty() || !self.packed.is_empty() {
             let frame = Rc::new(packed);
@@ -578,6 +765,7 @@ impl Machine {
     }
     pub fn pause(&mut self, pause: bool) {
         self.paused = pause;
+        self.audio.borrow().set_paused(pause);
         self.previous = Instant::now();
         self.input = Input { mx: self.input.mx, my: self.input.my, ..Default::default() };
     }
@@ -590,7 +778,8 @@ impl crate::studio::Nova {
         if let Some(s) = &mut self.session
             && let crate::play::Game::Script { program } = &s.game
         {
-            s.machine = Some(Machine::new(program, &s.art)?);
+            s.machine =
+                Some(Machine::new_interactive(program, &s.art, &self.lib, self.player_only, &s.title)?);
         }
         Ok(())
     }
@@ -684,6 +873,123 @@ mod tests {
                 &serde_json::json!(["strokeRect", 0, 0, 24, 16, "#ffffff", 0, 2])
             );
         }
+        Ok(())
+    }
+
+    #[test]
+    fn audio_save_anim_machine_and_animated_glb_bridge() -> Result<()> {
+        let spec = Program {
+            parameters: vec![],
+            portrait: false,
+            goal: "Engine systems".into(),
+            controls: "Space".into(),
+            systems: vec!["Audio Save Anim".into()],
+            code: r##"
+            let sm = null;
+            let fired = "";
+            let stepCount = 0;
+            function frame(dt, i, g) {
+                if (!sm) {
+                    sm = g.anim.machine({
+                        initial: "idle",
+                        states: {
+                            idle: { clip: "Wave", duration: 1.0, loop: true },
+                            attack: { clip: "Wave", duration: 0.4, loop: false, next: "idle", events: [{ at: 0.2, name: "strike" }] }
+                        },
+                        transitions: [
+                            { from: "idle", to: "attack", trigger: "swing", blend: 0.1 }
+                        ]
+                    });
+                }
+                if (stepCount === 0) {
+                    g.sfx("laser", { gain: 0.8 });
+                    g.bgm("arcade", { gain: 0.4 });
+                    g.save.set("hero", { hp: 95, bag: ["blade"] }, 2);
+                    g.anim.tween("fade", 0, 100, 0.2, "linear");
+                    sm.trigger("swing");
+                }
+                const evs = sm.update(0.25);
+                if (evs.length) fired = evs.join(",");
+                const loaded = g.save.get("hero");
+                const meta = g.save.meta("hero");
+                const trVal = g.anim.track([{ t: 0, v: 10 }, { t: 1, v: 30 }], 0.5);
+                g.camera(0, 3, 6, 0, 0, 0, 50);
+                g.model("rig", 0, 0, 0, 2, 0, 0, 0, sm.pose());
+                g.text(loaded.hp + ":" + meta.version + ":" + sm.state + ":" + fired + ":" + Math.round(trVal), 20, 20, 16, "#ffffff");
+                stepCount++;
+            }"##
+            .into(),
+        };
+        let mut art = BTreeMap::new();
+        art.insert("rig".into(), "rig.glb".into());
+        let mut machine = Machine::new(&spec, &art)?;
+        assert!(machine.audio.borrow().state().lock().unwrap().active_voices() >= 2);
+        let mut pcm = vec![0.0_f32; 512 * 2];
+        machine.audio.borrow().state().lock().unwrap().render_f32(&mut pcm);
+        assert!(pcm.iter().any(|v| v.abs() > 0.05));
+        assert_eq!(machine.save.borrow().keys(), vec!["hero"]);
+        assert_eq!(machine.commands.last().unwrap()[1], "95:2:attack::20");
+        machine.step(0.1)?;
+        assert_eq!(machine.commands.last().unwrap()[1], "95:2:attack:strike:20");
+
+        let glb = crate::imported::tests::animated_pbr_textured_glb();
+        let imp = std::sync::Arc::new(crate::imported::load(&glb)?);
+        let mut media = BTreeMap::new();
+        media.insert("rig".into(), crate::art::Media::Imported(imp));
+        let scene = crate::space::build(&machine.commands, &media, 16. / 9., &[])?;
+        assert_eq!(scene.objects.len(), 1);
+        assert!(scene.objects[0].mesh.texture().is_some());
+        assert!(scene.objects[0].mesh.finish().is_some());
+        Ok(())
+    }
+
+    #[test]
+    fn physics_2d_3d_and_nav_bridge_end_to_end() -> Result<()> {
+        let spec = Program {
+            parameters: vec![],
+            portrait: false,
+            goal: "Physics & Nav".into(),
+            controls: "WASD".into(),
+            systems: vec!["Physics2D Physics3D Nav".into()],
+            code: r##"
+            let init = false;
+            function frame(dt, i, g) {
+                if (!init) {
+                    init = true;
+                    g.phys2d.world({ gx: 0, gy: 500 });
+                    g.phys2d.body({ id: "floor", kind: "static", shape: "box", x: 100, y: 200, w: 200, h: 20 });
+                    g.phys2d.body({ id: "ball", kind: "dynamic", shape: "circle", x: 100, y: 100, r: 12 });
+                    g.phys3d.world({ gy: -18 });
+                    g.phys3d.body({ id: "gnd", kind: "static", shape: "plane", ny: 1, d: 0 });
+                    g.phys3d.body({ id: "hero", kind: "kinematic", shape: "capsule", x: 0, y: 0.9, z: 0, r: 0.35, h: 1.8 });
+                    g.nav.grid("m", 8, 8, 10, 0, 0);
+                    g.nav.setBlocked("m", 3, 2, true);
+                    g.nav.setBlocked("m", 3, 3, true);
+                    g.nav.flowField("m", "ff", 75, 35);
+                    g.nav.crowdCreate("c", { cell: 16, flowField: "ff", grid: "m" });
+                    g.nav.crowdAdd("c", "u1", 15, 35, 3, 80);
+                }
+                g.phys2d.step(dt);
+                const m3 = g.phys3d.moveAndSlide("hero", 0, -4, 2, dt);
+                g.nav.crowdStep("c", dt);
+                const b = g.phys2d.get("ball");
+                const path = g.nav.findPath("m", 15, 35, 75, 35, true);
+                const agents = g.nav.crowdAgents("c");
+                g.rect(0, 0, 1280, 720, "#111111");
+                g.text(Math.round(b.y) + ":" + (m3.onFloor ? 1 : 0) + ":" + path.length + ":" + Math.round(agents[0].x), 20, 20, 16, "#ffffff");
+            }"##
+            .into(),
+        };
+        let mut machine = Machine::new(&spec, &Default::default())?;
+        for _ in 0..30 {
+            machine.step(1. / 60.)?;
+        }
+        let label = machine.commands.last().unwrap()[1].as_str().unwrap();
+        let parts: Vec<i32> = label.split(':').map(|s| s.parse().unwrap()).collect();
+        assert!(parts[0] > 120 && parts[0] <= 185, "ball should fall toward floor: {label}");
+        assert_eq!(parts[1], 1, "3D hero should be on floor: {label}");
+        assert!(parts[2] >= 2, "A* path should exist: {label}");
+        assert!(parts[3] > 20, "crowd agent should move along flow field: {label}");
         Ok(())
     }
 

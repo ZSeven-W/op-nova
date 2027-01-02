@@ -203,6 +203,18 @@ impl Library {
         out.sort_by(|a, b| a.file.cmp(&b.file));
         Ok(out)
     }
+    pub fn list_audio(&self) -> Result<Vec<String>> {
+        let mut out = vec![];
+        for f in fs::read_dir(&self.0)? {
+            let f = f?;
+            let file = f.file_name().to_string_lossy().to_string();
+            if check(&file).is_ok() && f.file_type()?.is_file() && crate::audio::is_audio_file(&file) {
+                out.push(file);
+            }
+        }
+        out.sort();
+        Ok(out)
+    }
     pub fn add(&self, name: &str, ext: &str, bytes: &[u8]) -> Result<String> {
         check(name)?;
         let _lock = self.lock()?;
@@ -231,6 +243,10 @@ impl Library {
             ext @ ("glb" | "gltf") => {
                 crate::imported::load(&bytes)?;
                 self.add(n, ext, &bytes)
+            }
+            "wav" => {
+                crate::audio::decode_wav(&bytes)?;
+                self.add(n, "wav", &bytes)
             }
             _ => self.add(n, validate_image(&bytes)?, &bytes),
         }

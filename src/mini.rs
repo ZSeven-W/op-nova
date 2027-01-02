@@ -11,8 +11,14 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
 use std::{fs, path::Path};
 
+enum MiniAsset {
+    Picture(Vec<u8>),
+    Model(Vec<jian_ui::scene3d::Object3d>),
+    Imported(std::sync::Arc<crate::imported::Imported>),
+}
+
 struct Assets {
-    files: Vec<Content>,
+    files: Vec<MiniAsset>,
     roles: std::collections::BTreeMap<String, usize>,
     refs: Vec<usize>,
     imported: std::collections::BTreeSet<usize>,
@@ -27,7 +33,14 @@ fn assets(
     if let Game::Battle { rules } = game {
         let scene = portable::Scene::load(lib, &rules.title, Some(rules))?;
         return Ok(Assets {
-            files: scene.files.into_iter().map(|(_, v)| v).collect(),
+            files: scene
+                .files
+                .into_iter()
+                .map(|(_, v)| match v {
+                    Content::Picture(b) => MiniAsset::Picture(b),
+                    Content::Model(m) => MiniAsset::Model(m),
+                })
+                .collect(),
             roles: Default::default(),
             refs: scene.refs,
             imported: Default::default(),
@@ -55,11 +68,11 @@ fn assets(
         } else {
             let bytes = fs::read(lib.path(&file)?)?;
             let asset = if entry.image {
-                Content::Picture(bytes)
+                MiniAsset::Picture(bytes)
             } else if crate::imported::external(&file) {
-                Content::Model(crate::imported::load(&bytes)?.pieces)
+                MiniAsset::Imported(std::sync::Arc::new(crate::imported::load(&bytes)?))
             } else {
-                Content::Model(
+                MiniAsset::Model(
                     crate::art::scene(&lib.model(&file)?, Default::default(), 1.).objects.clone(),
                 )
             };
@@ -111,24 +124,60 @@ fn rig(armed: bool) -> Result<Value> {
     }
     Ok(json!({"parts":parts,"poses":poses}))
 }
-fn write_files(dir: &Path, data: &mut Value, assets: &Assets, limit: u64) -> Result<()> {
-    let mut pool = vec![];
+fn write_files(lib: &Library, dir: &Path, data: &mut Value, assets: &Assets, limit: u64) -> Result<()> {
+    let mut pools = portable::RichPools::new();
     let mut files = vec![];
     for (i, asset) in assets.files.iter().enumerate() {
         files.push(match asset {
-            Content::Model(parts) => {
+            MiniAsset::Model(parts) => {
                 let scale = if assets.imported.contains(&i) { 258 } else { 200 };
-                json!({"mesh":portable::compact(parts,&mut pool)?,"scale":scale})
+                json!({"mesh":portable::compact_rich(parts, &mut pools)?,"scale":scale})
             }
-            Content::Picture(_) => json!({}),
+            MiniAsset::Imported(imp) => {
+                let mut entry =
+                    json!({"mesh":portable::compact_rich(&imp.pieces, &mut pools)?,"scale":258});
+                let anims = portable::bake_anims(imp, &mut pools)?;
+                if !anims.is_null() {
+                    entry["anims"] = anims;
+                }
+                entry
+            }
+            MiniAsset::Picture(_) => json!({}),
         });
     }
     data["files"] = json!(files);
-    data["shapes"] = json!(pool.into_iter().map(|s| STANDARD.encode(s)).collect::<Vec<_>>());
+    data["shapes"] = json!(pools.shapes.into_iter().map(|s| STANDARD.encode(s)).collect::<Vec<_>>());
+    if !pools.uvs.is_empty() {
+        data["uvs"] = json!(pools.uvs.into_iter().map(|s| STANDARD.encode(s)).collect::<Vec<_>>());
+    }
+    // Bundle project WAV clips as base64 inside data.audio so strict CSP and offline file:// work.
+    if let Ok(wavs) = lib.list_audio()
+        && !wavs.is_empty()
+    {
+        let mut audio_map = serde_json::Map::new();
+        let mut audio_budget = (limit / 3).min(6 * 1024 * 1024) as usize;
+        for wav in wavs {
+            if let Ok(path) = lib.path(&wav)
+                && let Ok(bytes) = fs::read(path)
+                && bytes.len() <= audio_budget
+                && crate::audio::decode_wav(&bytes).is_ok()
+            {
+                audio_budget -= bytes.len();
+                audio_map.insert(wav, json!(STANDARD.encode(bytes)));
+            }
+        }
+        if !audio_map.is_empty() {
+            data["audio"] = Value::Object(audio_map);
+        }
+    }
+    let tex_count = pools.textures.len();
+    if tex_count > 0 {
+        data["textures"] = json!(vec![""; tex_count]);
+    }
     for max_edge in [1536, 1080, 832, 624, 480, 320] {
         let mut size = 0;
         for (i, asset) in assets.files.iter().enumerate() {
-            let Content::Picture(bytes) = asset else { continue };
+            let MiniAsset::Picture(bytes) = asset else { continue };
             let (ext, pixels) = portable::photo(bytes, true, false, max_edge)?;
             let name = format!("asset{i}.{ext}");
             if let Some(old) = data["files"][i]["url"].as_str()
@@ -140,6 +189,20 @@ fn write_files(dir: &Path, data: &mut Value, assets: &Assets, limit: u64) -> Res
             size += pixels.len() as u64;
             fs::write(dir.join(&name), pixels)?;
             data["files"][i]["url"] = json!(name);
+        }
+        for (ti, (_, png)) in pools.textures.iter().enumerate() {
+            let (ext, pixels) = portable::photo(png, true, false, max_edge.min(1024))?;
+            let name = format!("tex{ti}.{ext}");
+            if let Some(old) = data["textures"][ti].as_str()
+                && !old.is_empty()
+                && old != name
+                && dir.join(old).exists()
+            {
+                fs::remove_file(dir.join(old))?
+            }
+            size += pixels.len() as u64;
+            fs::write(dir.join(&name), pixels)?;
+            data["textures"][ti] = json!(name);
         }
         if size + serde_json::to_vec(data)?.len() as u64 + 150000 < limit {
             break;
@@ -262,7 +325,7 @@ fn build_game(
         "btoy" => 50_000_000,
         _ => 128 * mib,
     };
-    write_files(&folder, &mut data, &assets, limit)?;
+    write_files(lib, &folder, &mut data, &assets, limit)?;
     let env = if wx {
         ensure!(
             appid.is_empty()
@@ -297,9 +360,12 @@ fn build_game(
     let payload =
         serde_json::to_string(&data)?.replace('\u{2028}', "\\u2028").replace('\u{2029}', "\\u2029");
     let js = format!(
-        "(function(host, runtime, data, create){{\n'use strict';\n{}\n{}\n{}\n{}\n}})({env},{payload},function(){{return ({program});}});",
+        "(function(host, runtime, data, create){{\n'use strict';\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n}})({env},{payload},function(__nova_web_host){{return ({program});}});",
         crate::export_i18n::template(include_str!("../native/mini/scene.js")),
         crate::export_i18n::template(include_str!("../native/mini/levels.js")),
+        include_str!("../native/mini/audio.js"),
+        include_str!("../native/mini/physics.js"),
+        include_str!("../native/mini/nav.js"),
         if matches!(game, Game::Script { .. }) { include_str!("../native/mini/touch.js") } else { "" },
         crate::export_i18n::template(include_str!("../native/mini/player.js"))
     );
@@ -426,4 +492,70 @@ pub(crate) fn douyin_source(stage: &Path, portrait: bool) -> Result<()> {
         format!("const module={{exports:{{}}}};\n{runtime}\nexport default module.exports;"),
     )?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn exports_textured_pbr_animated_glb_and_wav_to_web_and_wxgame() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let lib = Library::open(tmp.path(), false)?;
+        let glb = crate::imported::tests::animated_pbr_textured_glb();
+        let glb_file = lib.add("hero", "glb", &glb)?;
+        let wav = crate::audio::encode_test_wav(24_000, 1, &vec![4000i16; 480]);
+        let _wav_file = lib.add("ping", "wav", &wav)?;
+
+        let program = crate::program::Program {
+            portrait: false,
+            goal: "Animated GLB + Audio + Save".into(),
+            controls: "Space".into(),
+            systems: vec!["3D Audio Save".into()],
+            parameters: vec![],
+            code: r##"
+            let t = 0;
+            function frame(dt, i, g) {
+                t += dt;
+                if (i.hit.space) { g.sfx("ping"); g.save.set("s1", { t }, 1); }
+                g.camera(0, 2, 5, 0, 0, 0, 50);
+                g.light(0.5, 1, 0.5, 0.4, "#102030", 50);
+                g.box(0, -0.6, 0, 6, 0.2, 6, "#223344");
+                g.model("hero", 0, 0, 0, 2, 0, 0, 0, { clip: "Wave", time: t, loop: true });
+                g.text("ok", 16, 16, 16, "#ffffff");
+            }"##
+            .into(),
+        };
+        let plan = crate::design::Plan {
+            title: "GLB Audio Export".into(),
+            pitch: "Verify v2 GLB + WAV + Save export".into(),
+            tasks: vec![crate::design::Task {
+                kind: "model".into(),
+                role: "hero".into(),
+                name: "Hero".into(),
+                brief: "Animated hero".into(),
+            }],
+            game: Some(Game::Script { program }),
+        };
+        crate::design::Design::load(&lib)?.replace(&lib, "GLB test".into(), false)?;
+        crate::design::publish(&lib, "GLB test", &plan)?;
+        crate::project::attach(&lib, &plan, 0, &glb_file)?;
+
+        for target in ["web", "wxgame"] {
+            let info = build(&lib, target, None, "")?;
+            let folder = std::path::PathBuf::from(info["folder"].as_str().unwrap());
+            let game_js = fs::read_to_string(folder.join("game.js"))?;
+            assert!(game_js.contains("\"uvs\""), "{target} missing UVs");
+            assert!(game_js.contains("\"textures\""), "{target} missing textures");
+            assert!(game_js.contains("\"anims\""), "{target} missing baked animations");
+            assert!(game_js.contains("\"pbr\""), "{target} missing PBR finish");
+            assert!(game_js.contains("\"audio\""), "{target} missing bundled WAV audio");
+            assert!(game_js.contains("novaAudio"), "{target} missing audio runtime");
+            assert!(folder.join("tex0.jpg").exists() || folder.join("tex0.png").exists());
+            if target == "wxgame" {
+                assert!(info["bytes"].as_u64().unwrap() < 4 * 1024 * 1024);
+            }
+        }
+        Ok(())
+    }
 }
