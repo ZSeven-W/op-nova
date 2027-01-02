@@ -22,6 +22,7 @@ impl Render for Field {
             art: Default::default(),
             shaders: self.0.shaders.clone(),
             profiler: self.0.profiler.clone(),
+            level: self.0.level.clone(),
         })
     }
 }

@@ -632,6 +632,10 @@
         snap:(grid)=>lvCall("snap",grid===undefined?{}:{grid}),
         select:(id)=>lvCall("select",{id}),
         editMode:(on)=>!!lvCall("editMode",on===undefined?{}:{enabled:!!on}),
+        worldPos:(id)=>lvCall("worldPos",{id}),
+        gizmo:(mode)=>lvCall("gizmo",mode===undefined?{}:{mode:String(mode)}),
+        prefabSave:(name,id)=>!!lvCall("prefabSave",{name:String(name||""),id:String(id||"")}),
+        prefabSpawn:(name,x=0,y=0,z=0)=>lvCall("prefabSpawn",{name:String(name||""),x,y,z})||[],
         draw:()=>{
             const d=levelApi.doc();
             const inp=curInput;
@@ -854,6 +858,111 @@
         },
     });
 
+    // ---------- Built-in 2D TileMap (`g.tilemap`) ----------
+    const tilemaps=new Map();
+    const tilemapApi=Object.freeze({
+        create:(id,cols,rows,tileW=32,tileH=tileW,palette=null,ox=0,oy=0)=>{
+            const key=String(id||"map0");
+            const c=Math.max(1,Math.min(512,cols|0)), r=Math.max(1,Math.min(512,rows|0));
+            const tm={
+                cols:c,rows:r,tw:Math.max(1,+tileW||32),th:Math.max(1,+tileH||32),
+                ox:+ox||0,oy:+oy||0,cells:new Uint16Array(c*r),
+                palette:palette&&typeof palette==="object"?{...palette}:{1:"#475569",2:"#22c55e",3:"#f59e0b",4:"#38bdf8"},
+                dirty:true,batches:[],
+            };
+            tilemaps.set(key,tm);
+            return key;
+        },
+        set:(id,cx,cy,tile)=>{
+            const tm=tilemaps.get(String(id||"map0"));if(!tm)return false;
+            const x=cx|0,y=cy|0;if(x<0||y<0||x>=tm.cols||y>=tm.rows)return false;
+            tm.cells[y*tm.cols+x]=Math.max(0,tile|0);tm.dirty=true;return true;
+        },
+        get:(id,cx,cy)=>{
+            const tm=tilemaps.get(String(id||"map0"));if(!tm)return 0;
+            const x=cx|0,y=cy|0;if(x<0||y<0||x>=tm.cols||y>=tm.rows)return 0;
+            return tm.cells[y*tm.cols+x];
+        },
+        fill:(id,x0,y0,w,h,tile)=>{
+            const tm=tilemaps.get(String(id||"map0"));if(!tm)return 0;
+            const v=Math.max(0,tile|0);let n=0;
+            const sx=Math.max(0,x0|0),sy=Math.max(0,y0|0),ex=Math.min(tm.cols,sx+Math.max(0,w|0)),ey=Math.min(tm.rows,sy+Math.max(0,h|0));
+            for(let y=sy;y<ey;y++)for(let x=sx;x<ex;x++){tm.cells[y*tm.cols+x]=v;n++;}
+            tm.dirty=true;return n;
+        },
+        load:(id,rowsOrStr,charMap=null)=>{
+            const tm=tilemaps.get(String(id||"map0"));if(!tm)return 0;
+            const lines=typeof rowsOrStr==="string"?rowsOrStr.replace(/\r/g,"").split("\n").filter(l=>l.length>0):Array.isArray(rowsOrStr)?rowsOrStr:[];
+            const cmap=charMap||{"#":1,"G":2,"C":3,"W":4};
+            let count=0;
+            for(let y=0;y<Math.min(tm.rows,lines.length);y++){
+                const row=lines[y];
+                for(let x=0;x<Math.min(tm.cols,row.length);x++){
+                    const ch=row[x];
+                    const v=typeof ch==="number"?(ch|0):(cmap[ch]|0);
+                    tm.cells[y*tm.cols+x]=Math.max(0,v);
+                    if(v>0)count++;
+                }
+            }
+            tm.dirty=true;return count;
+        },
+        draw:(id,camX=0,camY=0,viewW=W,viewH=H)=>{
+            const tm=tilemaps.get(String(id||"map0"));if(!tm)return 0;
+            const x0=Math.max(0,Math.floor((camX-tm.ox)/tm.tw));
+            const y0=Math.max(0,Math.floor((camY-tm.oy)/tm.th));
+            const x1=Math.min(tm.cols-1,Math.ceil((camX+viewW-tm.ox)/tm.tw));
+            const y1=Math.min(tm.rows-1,Math.ceil((camY+viewH-tm.oy)/tm.th));
+            if(x1<x0||y1<y0)return 0;
+            const groups=new Map();let drawn=0;
+            for(let y=y0;y<=y1;y++){
+                const py=tm.oy+y*tm.th-camY;
+                const rowOff=y*tm.cols;
+                for(let x=x0;x<=x1;x++){
+                    const t=tm.cells[rowOff+x];
+                    if(!t)continue;
+                    const col=tm.palette[t]||"#64748b";
+                    let arr=groups.get(col);if(!arr){arr=[];groups.set(col,arr);}
+                    arr.push(tm.ox+x*tm.tw-camX,py,tm.tw,tm.th,0);
+                    drawn++;
+                }
+            }
+            for(const [col,arr] of groups){
+                const buf=new Float32Array(arr);
+                if(native&&host&&host.rects)host.rects(buf,col);
+                else for(let k=0;k+4<buf.length;k+=5)emit("rect",buf[k],buf[k+1],buf[k+2],buf[k+3],col,0);
+            }
+            return drawn;
+        },
+        bakePhysics:(id,solidTiles=null,opts={})=>{
+            const tm=tilemaps.get(String(id||"map0"));if(!tm)return [];
+            const solids=Array.isArray(solidTiles)?new Set(solidTiles.map(n=>n|0)):null;
+            const isSolid=v=>solids?solids.has(v):v>0;
+            const prefix=String(opts.prefix||`tm_${id}_`);
+            const friction=opts.friction!=null?+opts.friction:0.6;
+            const restitution=opts.restitution!=null?+opts.restitution:0;
+            const created=[];
+            let runIdx=0;
+            for(let y=0;y<tm.rows;y++){
+                let x=0;
+                while(x<tm.cols){
+                    if(!isSolid(tm.cells[y*tm.cols+x])){x++;continue;}
+                    const sx=x;
+                    while(x<tm.cols&&isSolid(tm.cells[y*tm.cols+x]))x++;
+                    const w=(x-sx)*tm.tw, h=tm.th;
+                    const cx=tm.ox+sx*tm.tw+w*0.5, cy=tm.oy+y*tm.th+h*0.5;
+                    const bid=`${prefix}${runIdx++}`;
+                    phys2dApi.body({id:bid,kind:"static",shape:"box",x:cx,y:cy,w,h,friction,restitution,tag:"tilemap"});
+                    created.push(bid);
+                }
+            }
+            return created;
+        },
+        info:(id)=>{
+            const tm=tilemaps.get(String(id||"map0"));
+            return tm?{cols:tm.cols,rows:tm.rows,tw:tm.tw,th:tm.th,ox:tm.ox,oy:tm.oy}:null;
+        },
+    });
+
     const gfx=Object.freeze({
         width:W, height:H, has:role=>art.has(role), ray,
         camera,project,unprojectY,param,sweepCircle,loft,lod,
@@ -874,7 +983,12 @@
         prof:profApi,
         level:levelApi,
         particles:particlesApi,
+        tilemap:tilemapApi,
         material:(opts=null)=>emit("material",opts&&typeof opts==="object"?opts:null),
+        pointLight:(x,y,z,color="#fff3d6",intensity=1.4,radius=14)=>emit("pointLight",x,y,z,color,intensity,radius),
+        spotLight:(x,y,z,dx,dy,dz,color="#fff3d6",intensity=2.0,radius=18,outerDeg=32,innerDeg=18)=>emit("spotLight",x,y,z,dx,dy,dz,color,intensity,radius,outerDeg,innerDeg),
+        sky:(opts=null)=>emit("sky",opts&&typeof opts==="object"?opts:null),
+        tonemap:(mode="aces",exposure=1.0)=>emit("tonemap",String(mode||"aces"),Number(exposure)||1),
         postfx:(name,opts={})=>emit("postfx",String(name||"").slice(0,24),opts||{}),
         swim:(role,x,y,z,size,yaw=0,pitch=0,roll=0,phase=0)=>emit("swim",role,x,y,z,size,yaw,pitch,roll,phase),
         ellipsoid:(x,y,z,rx,ry,rz,color,yaw=0,pitch=0,roll=0)=>emit("ellipsoid",x,y,z,rx,ry,rz,color,yaw,pitch,roll),

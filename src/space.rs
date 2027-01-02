@@ -3,7 +3,8 @@ use crate::art::{self, Media};
 use crate::ui::program_ui::{color, number};
 use anyhow::{Result, ensure};
 use jian_ui::scene3d::{
-    Camera3d, EulerRot, Finish3d, Mat4, Mesh3d, Object3d, Quat, Reflectance3d, Scene3d, SurfaceOptics, Vec3,
+    Camera3d, EulerRot, Finish3d, Mat4, Mesh3d, Object3d, PointLight3d, Quat, Reflectance3d, Scene3d,
+    Sky3d, SurfaceOptics, Tonemap3d, Vec3,
 };
 use serde_json::Value;
 use std::{collections::BTreeMap, sync::OnceLock};
@@ -203,11 +204,24 @@ fn loft(profile: &Value) -> Result<Mesh3d> {
     })
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SurfaceEffect3d {
+    None,
+    Water,
+    Foliage,
+    Dissolve,
+    Toon,
+    Hologram,
+}
+
 #[derive(Clone)]
 struct MaterialOverride {
     finish: Finish3d,
     reflectance: Reflectance3d,
     optics: SurfaceOptics,
+    effect: SurfaceEffect3d,
+    effect_param: f32,
+    effect_time: f32,
 }
 
 fn parse_material_override(v: &Value) -> Option<MaterialOverride> {
@@ -215,7 +229,18 @@ fn parse_material_override(v: &Value) -> Option<MaterialOverride> {
     let f = |k: &str, d: f32| {
         obj.get(k).and_then(Value::as_f64).map(|x| x as f32).filter(|x| x.is_finite()).unwrap_or(d)
     };
-    let finish = Finish3d {
+    let effect = match obj.get("effect").and_then(Value::as_str).unwrap_or("").to_ascii_lowercase().as_str()
+    {
+        "water" | "ocean" | "wave" => SurfaceEffect3d::Water,
+        "foliage" | "wind" | "leaf" => SurfaceEffect3d::Foliage,
+        "dissolve" | "burn" => SurfaceEffect3d::Dissolve,
+        "toon" | "cel" => SurfaceEffect3d::Toon,
+        "hologram" | "holo" | "scan" => SurfaceEffect3d::Hologram,
+        _ => SurfaceEffect3d::None,
+    };
+    let effect_param = f("effectParam", f("param", 0.35)).clamp(0., 2.);
+    let effect_time = f("time", 0.);
+    let mut finish = Finish3d {
         metallic: f("metallic", 0.).clamp(0., 1.),
         roughness: f("roughness", 0.55).clamp(0., 1.),
         emission: f("emission", 0.).clamp(0., 1.),
@@ -223,7 +248,7 @@ fn parse_material_override(v: &Value) -> Option<MaterialOverride> {
         normal_scale: f("normalScale", 1.).clamp(0., 4.),
         normal_map: None,
     };
-    let reflectance = Reflectance3d {
+    let mut reflectance = Reflectance3d {
         specular: f("specular", 1.).clamp(0., 1.),
         clearcoat: f("clearcoat", 0.).clamp(0., 1.),
         coat_roughness: f("coatRoughness", 0.15).clamp(0., 1.),
@@ -231,15 +256,76 @@ fn parse_material_override(v: &Value) -> Option<MaterialOverride> {
         sheen_roughness: f("sheenRoughness", 0.45).clamp(0., 1.),
         anisotropy: f("anisotropy", 0.).clamp(0., 1.),
     };
-    let optics = match obj.get("optics").and_then(Value::as_str).unwrap_or("").to_ascii_lowercase().as_str()
-    {
-        "patent" => SurfaceOptics::Patent,
-        "sheer" => SurfaceOptics::Sheer,
-        "hair" => SurfaceOptics::Hair,
-        "nacre" => SurfaceOptics::Nacre,
-        _ => SurfaceOptics::Standard,
-    };
-    Some(MaterialOverride { finish, reflectance, optics })
+    let mut optics =
+        match obj.get("optics").and_then(Value::as_str).unwrap_or("").to_ascii_lowercase().as_str() {
+            "patent" => SurfaceOptics::Patent,
+            "sheer" => SurfaceOptics::Sheer,
+            "hair" => SurfaceOptics::Hair,
+            "nacre" => SurfaceOptics::Nacre,
+            _ => SurfaceOptics::Standard,
+        };
+    match effect {
+        SurfaceEffect3d::Water => {
+            finish.roughness = finish.roughness.min(0.12);
+            finish.opacity = finish.opacity.min(0.86);
+            reflectance.clearcoat = reflectance.clearcoat.max(0.85);
+            reflectance.coat_roughness = reflectance.coat_roughness.min(0.08);
+            if optics == SurfaceOptics::Standard {
+                optics = SurfaceOptics::Nacre;
+            }
+        }
+        SurfaceEffect3d::Foliage => {
+            finish.roughness = finish.roughness.max(0.68);
+            reflectance.sheen = reflectance.sheen.max(0.45);
+        }
+        SurfaceEffect3d::Toon => {
+            finish.roughness = finish.roughness.max(0.92);
+            finish.emission = finish.emission.max(0.14);
+            reflectance.specular = reflectance.specular.min(0.15);
+        }
+        SurfaceEffect3d::Hologram => {
+            let pulse = 0.55 + 0.14 * (effect_time * 4.5).sin();
+            finish.opacity = (finish.opacity * pulse).clamp(0.25, 0.85);
+            finish.emission = finish.emission.max(0.72);
+            optics = SurfaceOptics::Sheer;
+        }
+        SurfaceEffect3d::Dissolve => {
+            let cut = effect_param.clamp(0., 1.);
+            finish.opacity = (finish.opacity * (1. - cut * 0.92)).clamp(0.05, 1.);
+            finish.emission = (finish.emission + cut * 0.65).clamp(0., 1.);
+        }
+        SurfaceEffect3d::None => {}
+    }
+    Some(MaterialOverride { finish, reflectance, optics, effect, effect_param, effect_time })
+}
+
+fn apply_effect_transform(
+    mut center: Vec3,
+    mut scale: Vec3,
+    mut rot: Quat,
+    ov: Option<&MaterialOverride>,
+) -> (Vec3, Vec3, Quat) {
+    let Some(m) = ov else { return (center, scale, rot) };
+    let t = m.effect_time;
+    let p = m.effect_param;
+    match m.effect {
+        SurfaceEffect3d::Water => {
+            let amp = (0.04 * p).clamp(0., 0.35);
+            center.y += (t * 2.4 + center.x * 0.65 + center.z * 0.45).sin() * amp;
+            let tilt = (t * 1.9 + center.x * 0.5).cos() * amp * 0.35;
+            rot *= Quat::from_euler(EulerRot::YXZ, 0., tilt, -tilt * 0.6);
+        }
+        SurfaceEffect3d::Foliage => {
+            let sway = (t * 2.2 + center.x * 0.7 + center.z * 0.5).sin() * 0.05 * p.clamp(0., 1.5);
+            rot *= Quat::from_euler(EulerRot::YXZ, 0., sway * 0.4, sway);
+        }
+        SurfaceEffect3d::Dissolve => {
+            let shrink = (1. - p.clamp(0., 1.) * 0.25).max(0.1);
+            scale *= shrink;
+        }
+        _ => {}
+    }
+    (center, scale, rot)
 }
 
 fn apply_override(mut mesh: Mesh3d, ov: Option<&MaterialOverride>) -> Result<Mesh3d> {
@@ -354,6 +440,79 @@ pub fn build_eye(
         match v[0].as_str() {
             Some("material") => {
                 mat_override = parse_material_override(&v[1]);
+                if let Some(m) = mat_override.as_ref()
+                    && m.effect_time > 0.
+                {
+                    scene.time = m.effect_time;
+                }
+            }
+            Some("pointLight") => {
+                if scene.point_lights.len() < 8 {
+                    let pos = vec3(v, 1);
+                    let col = color(&v[4]);
+                    let intensity = number(&v[5]).clamp(0., 64.);
+                    let radius = number(&v[6]).clamp(0.1, 500.);
+                    scene.point_lights.push(PointLight3d::point(pos, col, intensity, radius));
+                }
+            }
+            Some("spotLight") => {
+                if scene.point_lights.len() < 8 {
+                    let pos = vec3(v, 1);
+                    let dir = vec3(v, 4).normalize_or_zero();
+                    let col = color(&v[7]);
+                    let intensity = number(&v[8]).clamp(0., 64.);
+                    let radius = number(&v[9]).clamp(0.1, 500.);
+                    let outer = number(&v[10]).clamp(2., 89.);
+                    let inner = number(&v[11]).clamp(0., outer);
+                    scene
+                        .point_lights
+                        .push(PointLight3d::spot(pos, dir, col, intensity, radius, outer, inner));
+                }
+            }
+            Some("sky") => {
+                if let Some(obj) = v[1].as_object() {
+                    let mut sky = Sky3d::default();
+                    if let Some(c) = obj.get("top") {
+                        sky.top = color(c);
+                    }
+                    if let Some(c) = obj.get("horizon") {
+                        sky.horizon = color(c);
+                    }
+                    if let Some(c) = obj.get("ground").or_else(|| obj.get("bottom")) {
+                        sky.ground = color(c);
+                    }
+                    if let Some(c) = obj.get("sunColor") {
+                        sky.sun_color = color(c);
+                    }
+                    if let Some(n) = obj.get("sunSize").and_then(Value::as_f64) {
+                        sky.sun_size = (n as f32).clamp(0.01, 0.25);
+                    }
+                    if let Some(n) = obj.get("iblIntensity").and_then(Value::as_f64) {
+                        sky.ibl_intensity = (n as f32).clamp(0., 2.5);
+                    }
+                    if let Some(n) = obj.get("exposure").and_then(Value::as_f64) {
+                        scene.exposure = (n as f32).clamp(0.1, 8.);
+                    }
+                    if let Some(tm) = obj.get("tonemap").and_then(Value::as_str) {
+                        scene.tonemap = if tm.eq_ignore_ascii_case("aces") {
+                            Tonemap3d::Aces
+                        } else {
+                            Tonemap3d::Legacy
+                        };
+                    }
+                    scene.sky = Some(sky);
+                } else {
+                    scene.sky = None;
+                }
+            }
+            Some("tonemap") => {
+                let mode = v[1].as_str().unwrap_or("aces");
+                scene.tonemap =
+                    if mode.eq_ignore_ascii_case("aces") { Tonemap3d::Aces } else { Tonemap3d::Legacy };
+                let exp = number(&v[2]);
+                if exp > 0.05 {
+                    scene.exposure = exp.clamp(0.1, 8.);
+                }
             }
             Some("camera") => {
                 let mut eye = vec3(v, 1);
@@ -414,6 +573,8 @@ pub fn build_eye(
                     continue;
                 }
                 let rot = Quat::from_euler(EulerRot::YXZ, number(&v[8]), number(&v[9]), number(&v[10]));
+                let (center, scale, rot) =
+                    apply_effect_transform(center, scale, rot, mat_override.as_ref());
                 let transform = Mat4::from_scale_rotation_translation(scale, rot, center);
                 let use_low_lod = (ball || v[0] == "ellipsoid")
                     && frustum
@@ -446,6 +607,8 @@ pub fn build_eye(
                     continue;
                 }
                 let rot = Quat::from_euler(EulerRot::YXZ, number(&v[7]), number(&v[8]), number(&v[9]));
+                let (center, scale, rot) =
+                    apply_effect_transform(center, scale, rot, mat_override.as_ref());
                 let transform = Mat4::from_scale_rotation_translation(scale, rot, center);
                 let mesh = apply_override(
                     match v[0].as_str() {
@@ -576,6 +739,29 @@ mod tests {
             scene.objects[1].mesh.indices().len() < scene.objects[0].mesh.indices().len(),
             "far sphere should use lower-poly LOD"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn multi_light_skybox_tonemap_and_surface_fx_build_scene() -> Result<()> {
+        let cmds = vec![
+            serde_json::json!(["camera", 0, 3, 10, 0, 1, 0, 60]),
+            serde_json::json!(["sky", {"top": "#102050", "horizon": "#88aacc", "bottom": "#221e1a", "iblIntensity": 0.9, "tonemap": "aces", "exposure": 1.25}]),
+            serde_json::json!(["pointLight", -3, 2, 1, "#ff8844", 3.5, 16]),
+            serde_json::json!(["spotLight", 3, 4, 2, -1, -1, 0, "#44ccff", 4.0, 20, 30, 15]),
+            serde_json::json!(["material", {"effect": "water", "effectParam": 0.8, "time": 1.5}]),
+            serde_json::json!(["box", 0, 0, 0, 8, 0.2, 8, "#2277aa", 0, 0, 0]),
+            serde_json::json!(["material", {"effect": "hologram", "time": 0.7}]),
+            serde_json::json!(["sphere", 0, 2, 0, 0.8, "#44ffee"]),
+        ];
+        let scene = build(&cmds, &BTreeMap::new(), 16. / 9., &[])?;
+        assert_eq!(scene.point_lights.len(), 2);
+        assert!(scene.sky.is_some());
+        assert_eq!(scene.tonemap, Tonemap3d::Aces);
+        assert!((scene.exposure - 1.25).abs() < 1e-4);
+        assert_eq!(scene.objects.len(), 2);
+        assert_eq!(scene.objects[0].mesh.optics(), SurfaceOptics::Nacre);
+        assert_eq!(scene.objects[1].mesh.optics(), SurfaceOptics::Sheer);
         Ok(())
     }
 }

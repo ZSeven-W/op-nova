@@ -31,6 +31,7 @@ struct Canvas {
     art: BTreeMap<String, Media>,
     shaders: Rc<std::cell::RefCell<crate::shader_dsl::ShaderLibrary>>,
     profiler: Rc<std::cell::RefCell<crate::gamepad::FrameProfiler>>,
+    level: Rc<std::cell::RefCell<crate::level_edit::LevelStore>>,
 }
 impl IntoElement for Canvas {
     type Element = Self;
@@ -533,6 +534,137 @@ impl Element for Canvas {
                 }
             }
         }
+        // F2 Visual Scene Editor overlay: grid, selection outline, interactive W/E/R Transform Gizmo & Inspector panel.
+        {
+            let lv = self.level.borrow();
+            if lv.edit_mode {
+                if lv.level.grid_snap >= 4. {
+                    let step = lv.level.grid_snap * z;
+                    let gcol = Color::rgba_u8(140, 190, 255, 0.11);
+                    let mut gx = r.origin.x + step;
+                    while gx < r.origin.x + r.size.x {
+                        p.fill_round_rect(
+                            Rect { origin: P::new(gx, r.origin.y), size: P::new(1., r.size.y) },
+                            0.,
+                            gcol,
+                        );
+                        gx += step;
+                    }
+                    let mut gy = r.origin.y + step;
+                    while gy < r.origin.y + r.size.y {
+                        p.fill_round_rect(
+                            Rect { origin: P::new(r.origin.x, gy), size: P::new(r.size.x, 1.) },
+                            0.,
+                            gcol,
+                        );
+                        gy += step;
+                    }
+                }
+                if let Some(sel_id) = lv.selected.as_deref()
+                    && let Some(ent) = lv.level.entities.iter().find(|e| e.id == sel_id)
+                {
+                    let wp = lv.world_pos(sel_id).unwrap_or([ent.x, ent.y, ent.z]);
+                    let (cx, cy, bw, bh) = match ent.kind.as_str() {
+                        "circle" => (wp[0], wp[1], ent.sx.max(12.) * 2., ent.sx.max(12.) * 2.),
+                        "sprite" => (wp[0], wp[1], ent.sx.max(16.), ent.sy.max(16.)),
+                        "rect" => {
+                            (wp[0] + ent.sx * 0.5, wp[1] + ent.sy * 0.5, ent.sx.max(12.), ent.sy.max(12.))
+                        }
+                        _ => (self.logical_width * 0.5, r.size.y * 0.5 / z.max(1e-4), 48., 48.),
+                    };
+                    let sx = r.origin.x + (cx - bw * 0.5) * z;
+                    let sy = r.origin.y + (cy - bh * 0.5) * z;
+                    let sel_r = Rect { origin: P::new(sx, sy), size: P::new(bw * z, bh * z) };
+                    p.stroke_round_rect(sel_r, 3. * z, Color::rgba_u8(56, 189, 248, 0.92), 2.);
+                    let gx = r.origin.x + cx * z;
+                    let gy = r.origin.y + cy * z;
+                    match lv.gizmo_mode {
+                        crate::level_edit::GizmoMode::Move => {
+                            let len = 46. * z;
+                            p.fill_round_rect(
+                                Rect { origin: P::new(gx, gy - 1.5 * z), size: P::new(len, 3. * z) },
+                                1.,
+                                Color::rgba_u8(248, 113, 113, 0.95),
+                            );
+                            p.fill_round_rect(
+                                Rect {
+                                    origin: P::new(gx + len - 4. * z, gy - 5. * z),
+                                    size: P::new(10. * z, 10. * z),
+                                },
+                                2. * z,
+                                Color::rgba_u8(248, 113, 113, 1.0),
+                            );
+                            p.fill_round_rect(
+                                Rect { origin: P::new(gx - 1.5 * z, gy - len), size: P::new(3. * z, len) },
+                                1.,
+                                Color::rgba_u8(74, 222, 128, 0.95),
+                            );
+                            p.fill_round_rect(
+                                Rect {
+                                    origin: P::new(gx - 5. * z, gy - len - 6. * z),
+                                    size: P::new(10. * z, 10. * z),
+                                },
+                                2. * z,
+                                Color::rgba_u8(74, 222, 128, 1.0),
+                            );
+                        }
+                        crate::level_edit::GizmoMode::Rotate => {
+                            let rad = 36. * z;
+                            p.stroke_round_rect(
+                                Rect { origin: P::new(gx - rad, gy - rad), size: P::splat(rad * 2.) },
+                                rad,
+                                Color::rgba_u8(56, 189, 248, 0.95),
+                                2.5,
+                            );
+                            let hx = gx + ent.rz.cos() * rad;
+                            let hy = gy + ent.rz.sin() * rad;
+                            p.fill_round_rect(
+                                Rect { origin: P::new(hx - 5. * z, hy - 5. * z), size: P::splat(10. * z) },
+                                5. * z,
+                                Color::rgba_u8(250, 204, 21, 1.0),
+                            );
+                        }
+                        crate::level_edit::GizmoMode::Scale => {
+                            let len = 42. * z;
+                            let col = Color::rgba_u8(251, 191, 36, 0.95);
+                            p.fill_round_rect(
+                                Rect { origin: P::new(gx, gy - 1.5 * z), size: P::new(len, 3. * z) },
+                                1.,
+                                col,
+                            );
+                            p.fill_round_rect(
+                                Rect { origin: P::new(gx - 1.5 * z, gy - len), size: P::new(3. * z, len) },
+                                1.,
+                                col,
+                            );
+                            p.fill_round_rect(
+                                Rect {
+                                    origin: P::new(gx + len - 4. * z, gy - 5. * z),
+                                    size: P::splat(10. * z),
+                                },
+                                1.,
+                                col,
+                            );
+                            p.fill_round_rect(
+                                Rect {
+                                    origin: P::new(gx - 5. * z, gy - len - 6. * z),
+                                    size: P::splat(10. * z),
+                                },
+                                1.,
+                                col,
+                            );
+                        }
+                    }
+                }
+                let iw = 274. * z;
+                let ih = 96. * z;
+                let ix = r.origin.x + r.size.x - iw - 12. * z;
+                let iy = r.origin.y + 12. * z;
+                let box_r = Rect { origin: P::new(ix, iy), size: P::new(iw, ih) };
+                p.fill_round_rect(box_r, 8. * z, Color::rgba_u8(10, 14, 26, 0.88));
+                p.stroke_round_rect(box_r, 8. * z, Color::rgba_u8(56, 189, 248, 0.45), 1.2);
+            }
+        }
         p.restore()
     }
 }
@@ -547,6 +679,7 @@ pub(super) fn game_frame(m: &crate::program::Machine, media: BTreeMap<String, Me
             art: media,
             shaders: m.shaders.clone(),
             profiler: m.profiler.clone(),
+            level: m.level.clone(),
         });
     {
         let prof = m.profiler.borrow();
@@ -569,6 +702,38 @@ pub(super) fn game_frame(m: &crate::program::Machine, media: BTreeMap<String, Me
                         .child(text(sl).size((10. * z).max(7.)).weight(500).color(c(0xaab8d8)).measured()),
                 );
             }
+        }
+    }
+    {
+        let lv = m.level.borrow();
+        if lv.edit_mode {
+            let ix = m.size.0 - 276.;
+            let header = format!(
+                "F2 SCENE · {} · Snap {} · {} ents",
+                lv.gizmo_mode.as_str().to_uppercase(),
+                lv.level.grid_snap as i32,
+                lv.level.entities.len()
+            );
+            let sel_line = if let Some(id) = lv.selected.as_deref()
+                && let Some(e) = lv.level.entities.iter().find(|x| x.id == id)
+            {
+                let pfx = if e.parent.is_empty() { String::new() } else { format!(" ←{}", e.parent) };
+                format!("{} ({}){}  [{:.0},{:.0},{:.0}]", e.id, e.kind, pfx, e.x, e.y, e.z)
+            } else {
+                "Click entity · W Move · E Rot · R Scale".into()
+            };
+            let hint = "Arrows nudge · D dup · G grid · Z/Y undo";
+            scene =
+                scene
+                    .child(pos(ix * z, 20. * z, 258. * z, 16. * z).child(
+                        text(header).size((11. * z).max(8.)).weight(680).color(c(0x38bdf8)).measured(),
+                    ))
+                    .child(pos(ix * z, 40. * z, 258. * z, 16. * z).child(
+                        text(sel_line).size((10.5 * z).max(7.5)).weight(560).color(c(0xe2e8f0)).measured(),
+                    ))
+                    .child(pos(ix * z, 60. * z, 258. * z, 15. * z).child(
+                        text(hint).size((9.5 * z).max(7.)).weight(480).color(c(0x94a3b8)).measured(),
+                    ));
         }
     }
     for t in m.commands.iter().filter(|v| v[0] == "text").take(96) {
