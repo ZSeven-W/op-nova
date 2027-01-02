@@ -342,6 +342,10 @@ mod coverage {
                 let folder = std::path::Path::new(packaged["folder"].as_str().unwrap());
                 let html = fs::read_to_string(folder.join("index.html"))?;
                 assert!(html.contains(&format!("lang=\"{}\"", lang.code())));
+                if lang != Language::Chinese {
+                    let runtime = fs::read_to_string(folder.join("runtime.js"))?;
+                    assert!(runtime.contains(example("WebGL rendering failed")), "{}", lang.code());
+                }
                 if !matches!(lang, Language::Chinese | Language::Traditional) {
                     for file in ["game.js", "runtime.js", "index.html"] {
                         let s = fs::read_to_string(folder.join(file))?;
