@@ -70,6 +70,15 @@ pub struct ScriptHint {
 }
 
 #[derive(Clone, Debug, Serialize)]
+pub struct TranspiledScriptInfo {
+    pub script: String,
+    pub output_js: String,
+    pub lines_total: usize,
+    pub lines_translated: usize,
+    pub exports: Vec<String>,
+}
+
+#[derive(Clone, Debug, Serialize)]
 pub struct ImportReport {
     pub title: String,
     pub source_dir: String,
@@ -83,6 +92,7 @@ pub struct ImportReport {
     pub assets_imported: Vec<String>,
     pub skipped_assets: Vec<String>,
     pub script_hints: Vec<ScriptHint>,
+    pub transpiled_scripts: Vec<TranspiledScriptInfo>,
 }
 
 fn unquote(s: &str) -> String {
@@ -818,6 +828,45 @@ pub fn import_godot_project(
                             pos.y
                         )
                     }
+                    Some("ConcavePolygonShape3D") => {
+                        let raw =
+                            shape_info.and_then(|(_, p)| p.get("data")).map(String::as_str).unwrap_or("");
+                        let floats: Vec<f32> = raw
+                            .split(|c: char| {
+                                !c.is_ascii_digit()
+                                    && c != '.'
+                                    && c != '-'
+                                    && c != 'e'
+                                    && c != 'E'
+                                    && c != '+'
+                            })
+                            .filter_map(|t| t.parse::<f32>().ok())
+                            .filter(|v| v.is_finite())
+                            .collect();
+                        let mut verts = Vec::new();
+                        for chunk in floats.chunks_exact(3).take(6000) {
+                            verts.push(format!(
+                                "[{:.3},{:.3},{:.3}]",
+                                chunk[0] * scale.x,
+                                chunk[1] * scale.y,
+                                chunk[2] * scale.z
+                            ));
+                        }
+                        if verts.len() >= 3 {
+                            format!(
+                                "g.phys3d.body({{id:{bid:?},kind:'static',shape:'trimesh',x:{:.3},y:{:.3},z:{:.3},verts:[{}]}});",
+                                pos.x,
+                                pos.y,
+                                pos.z,
+                                verts.join(",")
+                            )
+                        } else {
+                            format!(
+                                "g.phys3d.body({{id:{bid:?},kind:'static',shape:'box',x:{:.3},y:{:.3},z:{:.3},w:1,h:1,d:1}});",
+                                pos.x, pos.y, pos.z
+                            )
+                        }
+                    }
                     _ => {
                         let sz = shape_info
                             .and_then(|(_, p)| p.get("size"))
@@ -975,6 +1024,7 @@ pub fn import_godot_project(
 
     let title = sanitize_title(&proj.name);
     let script_hints = analyze_gdscripts(&godot_root);
+    let transpiled_scripts = transpile_project_gdscripts(&godot_root, &lib.0, is_3d);
     let code = if is_3d {
         let (eye, target, fov) = camera_cfg.unwrap_or((Vec3::new(0., 6., 12.), Vec3::ZERO, 55.));
         format!(
@@ -1108,9 +1158,304 @@ function frame(dt, i, g) {{
         assets_imported,
         skipped_assets,
         script_hints,
+        transpiled_scripts,
     };
     atomic(&lib.0.join("godot-migration-report.json"), &serde_json::to_vec_pretty(&report)?)?;
     Ok(report)
+}
+
+fn rewrite_gd_expr(expr: &str, is_3d: bool) -> String {
+    let mut s = expr.trim().to_owned();
+    // Common GDScript operators & literals
+    for (from, to) in [
+        ("Vector2.ZERO", "{x:0,y:0}"),
+        ("Vector2.ONE", "{x:1,y:1}"),
+        ("Vector2.UP", "{x:0,y:-1}"),
+        ("Vector2.DOWN", "{x:0,y:1}"),
+        ("Vector2.LEFT", "{x:-1,y:0}"),
+        ("Vector2.RIGHT", "{x:1,y:0}"),
+        ("Vector3.ZERO", "{x:0,y:0,z:0}"),
+        ("Vector3.ONE", "{x:1,y:1,z:1}"),
+        ("Vector3.UP", "{x:0,y:1,z:0}"),
+        ("Vector3.FORWARD", "{x:0,y:0,z:-1}"),
+        ("Input.is_action_pressed(", "i.action("),
+        ("Input.is_action_just_pressed(", "i.actionHit("),
+        ("Input.get_axis(", "i.axis("),
+        ("\"ui_left\"", "\"left\""),
+        ("\"ui_right\"", "\"right\""),
+        ("\"ui_up\"", "\"up\""),
+        ("\"ui_down\"", "\"down\""),
+        ("\"ui_accept\"", "\"confirm\""),
+        ("\"ui_cancel\"", "\"cancel\""),
+        (
+            "move_and_slide()",
+            if is_3d {
+                "g.phys3d.moveAndSlide(\"player\", velocity.x, velocity.y, velocity.z, dt)"
+            } else {
+                "g.phys2d.moveAndSlide(\"player\", velocity.x, velocity.y, dt)"
+            },
+        ),
+        ("deg_to_rad(", "(Math.PI/180)*("),
+        ("rad_to_deg(", "(180/Math.PI)*("),
+        ("lerpf(", "__gdLerp("),
+        ("lerp(", "__gdLerp("),
+        ("clampf(", "__gdClamp("),
+        ("clamp(", "__gdClamp("),
+        ("absf(", "Math.abs("),
+        ("abs(", "Math.abs("),
+        ("sqrt(", "Math.sqrt("),
+        ("sin(", "Math.sin("),
+        ("cos(", "Math.cos("),
+        ("atan2(", "Math.atan2("),
+        ("randf()", "Math.random()"),
+        ("PI", "Math.PI"),
+        ("TAU", "(Math.PI*2)"),
+        ("True", "true"),
+        ("False", "false"),
+        (" and ", " && "),
+        (" or ", " || "),
+    ] {
+        s = s.replace(from, to);
+    }
+    // Rewrite `Vector2(a, b)` -> `__v2(a, b)`, `Vector3(a, b, c)` -> `__v3(a, b, c)`
+    s = s.replace("Vector2(", "__v2(").replace("Vector3(", "__v3(");
+    // Rewrite `$NodeName.play(...)` -> `g.sfx("click")`
+    if s.starts_with('$') && s.contains(".play(") {
+        s = "g.sfx(\"click\")".into();
+    }
+    // Rewrite `not x` at start or after '(' / ' '
+    if let Some(rest) = s.strip_prefix("not ") {
+        s = format!("!({rest})");
+    }
+    s = s.replace(" not ", " !");
+    // Rewrite `print(...)` -> no-op comment
+    if s.starts_with("print(") {
+        s = format!("/* {s} */");
+    }
+    s
+}
+
+/// Deterministic indentation-aware GDScript -> OP Nova ES2020 JS transpiler.
+pub fn transpile_gdscript(src: &str, is_3d: bool) -> (String, usize, usize, Vec<String>) {
+    let mut out = String::from(
+        "// Auto-transpiled from GDScript to OP Nova ES2020\n\
+         const __v2 = (x = 0, y = 0) => ({ x, y });\n\
+         const __v3 = (x = 0, y = 0, z = 0) => ({ x, y, z });\n\
+         const __gdLerp = (a, b, t) => a + (b - a) * t;\n\
+         const __gdClamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));\n\
+         let position = { x: 0, y: 0, z: 0 }, velocity = { x: 0, y: 0, z: 0 };\n",
+    );
+    let mut indent_stack: Vec<usize> = vec![0];
+    let mut total_code = 0usize;
+    let mut translated = 0usize;
+    let mut exports = Vec::new();
+    let mut has_ready = false;
+    let mut has_process = false;
+    let mut has_physics = false;
+
+    for raw in src.lines() {
+        let stripped = raw.split('#').next().unwrap_or("").trim_end();
+        let trimmed = stripped.trim_start();
+        if trimmed.is_empty() {
+            continue;
+        }
+        total_code += 1;
+        let indent = raw
+            .bytes()
+            .take_while(|&b| b == b' ' || b == b'\t')
+            .fold(0usize, |acc, b| acc + if b == b'\t' { 4 } else { 1 });
+        while indent_stack.len() > 1 && indent < *indent_stack.last().unwrap() {
+            indent_stack.pop();
+            let pad = "  ".repeat(indent_stack.len() - 1);
+            out.push_str(&format!("{pad}}}\n"));
+        }
+        let pad = "  ".repeat(indent_stack.len() - 1);
+
+        if trimmed.starts_with("extends ")
+            || trimmed.starts_with("class_name ")
+            || trimmed.starts_with("signal ")
+            || trimmed.starts_with("@tool")
+            || trimmed.starts_with("pass")
+        {
+            out.push_str(&format!("{pad}// {trimmed}\n"));
+            translated += 1;
+            continue;
+        }
+
+        // @export var name[: type] [= expr]
+        let (is_export, rest_var) = if let Some(r) = trimmed.strip_prefix("@export ") {
+            (true, r.trim_start())
+        } else {
+            (false, trimmed)
+        };
+        if let Some(after) = rest_var.strip_prefix("var ").or_else(|| rest_var.strip_prefix("const ")) {
+            let kw = if rest_var.starts_with("const ") { "const" } else { "let" };
+            let (lhs, rhs) = if let Some((l, r)) = after.split_once(":=") {
+                (l.trim(), Some(r.trim()))
+            } else if let Some((l, r)) = after.split_once('=') {
+                (l.split(':').next().unwrap_or(l).trim(), Some(r.trim()))
+            } else {
+                (after.split(':').next().unwrap_or(after).trim(), None)
+            };
+            if is_export && !lhs.is_empty() {
+                exports.push(lhs.to_owned());
+            }
+            let init = rhs.map_or_else(|| "0".into(), |r| rewrite_gd_expr(r, is_3d));
+            out.push_str(&format!("{pad}{kw} {lhs} = {init};\n"));
+            translated += 1;
+            continue;
+        }
+
+        // func name(args) [-> ret]:
+        if let Some(after) = trimmed.strip_prefix("func ")
+            && let Some(lp) = after.find('(')
+            && let Some(rp) = after.find(')')
+        {
+            let fname = after[..lp].trim();
+            if fname == "_ready" {
+                has_ready = true;
+            } else if fname == "_process" {
+                has_process = true;
+            } else if fname == "_physics_process" {
+                has_physics = true;
+            }
+            let raw_args = &after[lp + 1..rp];
+            let args: Vec<String> = raw_args
+                .split(',')
+                .filter_map(|a| {
+                    let t = a.trim();
+                    if t.is_empty() {
+                        return None;
+                    }
+                    let name = t.split([':', '=']).next().unwrap_or(t).trim();
+                    Some(if name == "delta" { "dt".into() } else { name.to_owned() })
+                })
+                .collect();
+            let extra = if matches!(fname, "_ready" | "_process" | "_physics_process") {
+                if args.is_empty() { "dt, i, g".into() } else { format!("{}, i, g", args.join(", ")) }
+            } else {
+                args.join(", ")
+            };
+            out.push_str(&format!("{pad}function {fname}({extra}) {{\n"));
+            indent_stack.push(indent + 1);
+            translated += 1;
+            continue;
+        }
+
+        // if / elif / else / for
+        if let Some(cond) = trimmed.strip_prefix("if ").and_then(|s| s.strip_suffix(':')) {
+            out.push_str(&format!("{pad}if ({}) {{\n", rewrite_gd_expr(cond, is_3d)));
+            indent_stack.push(indent + 1);
+            translated += 1;
+            continue;
+        }
+        if let Some(cond) = trimmed.strip_prefix("elif ").and_then(|s| s.strip_suffix(':')) {
+            out.push_str(&format!("{pad}else if ({}) {{\n", rewrite_gd_expr(cond, is_3d)));
+            indent_stack.push(indent + 1);
+            translated += 1;
+            continue;
+        }
+        if trimmed == "else:" {
+            out.push_str(&format!("{pad}else {{\n"));
+            indent_stack.push(indent + 1);
+            translated += 1;
+            continue;
+        }
+        if let Some(after) = trimmed.strip_prefix("for ").and_then(|s| s.strip_suffix(':'))
+            && let Some((v, iter)) = after.split_once(" in ")
+        {
+            let v = v.trim();
+            let iter = iter.trim();
+            if let Some(inner) = iter.strip_prefix("range(").and_then(|s| s.strip_suffix(')')) {
+                let parts: Vec<&str> = inner.split(',').map(str::trim).collect();
+                if parts.len() == 1 {
+                    out.push_str(&format!("{pad}for (let {v} = 0; {v} < {}; {v}++) {{\n", parts[0]));
+                } else {
+                    out.push_str(&format!(
+                        "{pad}for (let {v} = {}; {v} < {}; {v}++) {{\n",
+                        parts[0], parts[1]
+                    ));
+                }
+            } else {
+                out.push_str(&format!("{pad}for (const {v} of {}) {{\n", rewrite_gd_expr(iter, is_3d)));
+            }
+            indent_stack.push(indent + 1);
+            translated += 1;
+            continue;
+        }
+
+        // return / regular statement
+        let mut stmt = rewrite_gd_expr(trimmed, is_3d);
+        stmt = stmt.replace("delta", "dt");
+        if !stmt.ends_with(';') && !stmt.ends_with('{') && !stmt.ends_with('}') && !stmt.ends_with("*/") {
+            stmt.push(';');
+        }
+        out.push_str(&format!("{pad}{stmt}\n"));
+        translated += 1;
+    }
+
+    while indent_stack.len() > 1 {
+        indent_stack.pop();
+        let pad = "  ".repeat(indent_stack.len() - 1);
+        out.push_str(&format!("{pad}}}\n"));
+    }
+
+    out.push_str("let __gdReadyDone = false;\nfunction __gdTick(dt, i, g) {\n");
+    if has_ready {
+        out.push_str("  if (!__gdReadyDone) { __gdReadyDone = true; _ready(dt, i, g); }\n");
+    }
+    if has_physics {
+        out.push_str("  _physics_process(dt, i, g);\n");
+    }
+    if has_process {
+        out.push_str("  _process(dt, i, g);\n");
+    }
+    out.push_str("}\n");
+
+    (out, total_code, translated, exports)
+}
+
+fn transpile_project_gdscripts(
+    godot_root: &Path,
+    dst_root: &Path,
+    is_3d: bool,
+) -> Vec<TranspiledScriptInfo> {
+    let mut out = Vec::new();
+    let out_dir = dst_root.join("godot-transpiled");
+    let mut stack = vec![godot_root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let Ok(rd) = fs::read_dir(&dir) else { continue };
+        for entry in rd.flatten() {
+            let p = entry.path();
+            let name = entry.file_name().to_string_lossy().to_string();
+            if name.starts_with('.') || name == "Builds" || name == "Exports" {
+                continue;
+            }
+            if p.is_dir() {
+                stack.push(p);
+            } else if p.extension().and_then(|e| e.to_str()) == Some("gd") {
+                let Ok(src) = fs::read_to_string(&p) else { continue };
+                let rel = p.strip_prefix(godot_root).unwrap_or(&p).display().to_string();
+                let (js, total, translated, exports) = transpile_gdscript(&src, is_3d);
+                let safe = sanitize_role(&rel.replace('/', "_").replace('\\', "_"));
+                let js_rel = format!("godot-transpiled/{safe}.js");
+                let _ = fs::create_dir_all(&out_dir);
+                let _ = atomic(&dst_root.join(&js_rel), js.as_bytes());
+                out.push(TranspiledScriptInfo {
+                    script: rel,
+                    output_js: js_rel,
+                    lines_total: total,
+                    lines_translated: translated,
+                    exports,
+                });
+                if out.len() >= 32 {
+                    return out;
+                }
+            }
+        }
+    }
+    out.sort_by(|a, b| a.script.cmp(&b.script));
+    out
 }
 
 pub fn looks_like_godot(path: &Path) -> bool {
@@ -1237,6 +1582,78 @@ shape = SubResource("C1")
         assert_eq!(report.dimension, "2D");
         assert!(report.portrait);
         assert_eq!(report.physics_bodies, 1);
+        Ok(())
+    }
+
+    #[test]
+    fn transpiles_gdscript_and_imports_concave_trimesh_shape() -> Result<()> {
+        let gd = r#"extends CharacterBody3D
+@export var speed: float = 8.0
+var jumped: bool = false
+
+func _ready():
+	position = Vector3(0.0, 1.0, 0.0)
+
+func _physics_process(delta):
+	var dir := Input.get_axis("ui_left", "ui_right")
+	velocity.x = dir * speed
+	if Input.is_action_just_pressed("ui_accept"):
+		jumped = true
+		$JumpSfx.play()
+	move_and_slide()
+"#;
+        let (js, total, translated, exports) = transpile_gdscript(gd, true);
+        assert_eq!(exports, vec!["speed".to_owned()]);
+        assert_eq!(total, translated);
+        assert!(js.contains("i.axis(\"left\", \"right\")"));
+        assert!(js.contains("g.phys3d.moveAndSlide"));
+        assert!(js.contains("g.sfx(\"click\")"));
+
+        // Verify transpiled JS executes cleanly inside QuickJS Machine!
+        let wrapped = format!(
+            "{js}\nfunction frame(dt, i, g) {{ __gdTick(dt, i, g); g.rect(0, 0, 100, 100, '#fff'); g.text('sp:' + speed + ':' + jumped, 10, 10, 14, '#fff'); }}"
+        );
+        let prog = Program {
+            portrait: false,
+            goal: "GD".into(),
+            controls: "AD".into(),
+            systems: vec!["GD".into()],
+            parameters: vec![],
+            code: wrapped,
+        };
+        let mut m = crate::program::Machine::new(&prog, &BTreeMap::new())?;
+        m.input.key("space", true);
+        m.step(1. / 60.)?;
+        assert!(m.commands.iter().any(|c| c[0] == "text" && c[1] == "sp:8:true"));
+
+        // Verify ConcavePolygonShape3D imports into BVH trimesh body
+        let src = tempfile::tempdir()?;
+        fs::write(
+            src.path().join("project.godot"),
+            "[application]\nconfig/name=\"Trimesh Demo\"\nrun/main_scene=\"res://m.tscn\"\n",
+        )?;
+        fs::write(src.path().join("hero.gd"), gd)?;
+        fs::write(
+            src.path().join("m.tscn"),
+            r#"[gd_scene load_steps=2 format=3]
+[sub_resource type="ConcavePolygonShape3D" id="Tri_1"]
+data = PackedVector3Array(-5, 0, -5, 5, 0, -5, 5, 0, 5, -5, 0, -5, 5, 0, 5, -5, 0, 5)
+[node name="Root" type="Node3D"]
+[node name="Terrain" type="StaticBody3D" parent="."]
+[node name="Col" type="CollisionShape3D" parent="Terrain"]
+shape = SubResource("Tri_1")
+"#,
+        )?;
+        let dst = tempfile::tempdir()?;
+        let lib = Library::open(dst.path(), false)?;
+        let rep = import_godot_project(&lib, src.path(), None)?;
+        assert_eq!(rep.transpiled_scripts.len(), 1);
+        assert!(dst.path().join(&rep.transpiled_scripts[0].output_js).is_file());
+        let plan_json = fs::read_to_string(dst.path().join("plan.json"))?;
+        assert!(
+            plan_json.contains("shape:'trimesh'"),
+            "ConcavePolygonShape3D should emit trimesh collider"
+        );
         Ok(())
     }
 }
