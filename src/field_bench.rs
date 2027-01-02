@@ -21,6 +21,7 @@ impl Render for Field {
             packed: self.0.packed.clone(),
             art: Default::default(),
             shaders: self.0.shaders.clone(),
+            profiler: self.0.profiler.clone(),
         })
     }
 }
