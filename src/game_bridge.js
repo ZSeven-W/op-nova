@@ -999,7 +999,17 @@
         terrainCreate:(id,cols,rows,cell,ox,oz,heights,colors=null,waterY=0)=>
             native&&host&&host.terrain?!!host.terrain(String(id),cols|0,rows|0,+cell||1,+ox||0,+oz||0,heights,colors||null,+waterY||0):false,
         terrainDraw:(id,color="#ffffff")=>emit("terrain",String(id),color),
-        water:(x,y,z,w,d,color="#2e96b8",time=0,opacity=0.78)=>emit("water",x,y,z,w,d,color,time,opacity),
+        grassCreate:(id,terrainId,seed=7,density=14,minH=0.26,maxH=0.52,bladeW=0.055,radius=68)=>
+            native&&host&&host.grass?!!host.grass(String(id),String(terrainId),seed|0,+density||14,+minH||0.26,+maxH||0.52,+bladeW||0.055,+radius||68):false,
+        grassDraw:(id,color="#ffffff",maxDist=68)=>emit("grass",String(id),color,+maxDist||68),
+        water:(x,y,z,w,d,color="#ffffff",time=0,opacity=0.92,terrainId="")=>
+            terrainId?emit("water",x,y,z,w,d,color,time,opacity,String(terrainId)):emit("water",x,y,z,w,d,color,time,opacity),
+        slash:(x,y,z,r,span=2.45,width=0.65,yaw=0,pitch=0,roll=0,color="#7ff0d2",opacity=0.92)=>
+            emit("slash",x,y,z,r,span,width,yaw,pitch,roll,color,opacity),
+        ribbon:(x,y,z,r,height,turns=1.6,width=0.14,phase=0,color="#9cf8de",opacity=0.72)=>
+            emit("ribbon",x,y,z,r,height,turns,width,phase,color,opacity),
+        decal:(x,y,z,r,rot=0,kind="shadow",color="#1e2a4a",opacity=0.48,terrainId="")=>
+            terrainId?emit("decal",x,y,z,r,rot,String(kind),color,opacity,String(terrainId)):emit("decal",x,y,z,r,rot,String(kind),color,opacity),
         box:(x,y,z,w,h,d,color,yaw=0,pitch=0,roll=0)=>emit("box",x,y,z,w,h,d,color,yaw,pitch,roll),
         boxes:native ? host.boxes
                      : (coords,color)=>{if(!coords||!coords.length)return;for(let k=0;k+5<coords.length;k+=6)emit("box",coords[k],coords[k+1],coords[k+2],coords[k+3],coords[k+4],coords[k+5],color,0,0,0);},
@@ -1024,7 +1034,12 @@
         circles:native ? host.circles
                     : (coords,color)=>{if(!coords||!coords.length)return;for(let k=0;k+2<coords.length;k+=3)emit("circle",coords[k],coords[k+1],coords[k+2],color);},
         strokeRect:(x,y,w,h,color,r=0,width=2)=>emit("strokeRect",x,y,w,h,color,r,width),
-        gradient:(x,y,w,h,a,b,angle=90,r=0)=>emit("gradient",x,y,w,h,a,b,angle,r),
+        gradient:(x,y,w,h,a,b,angle=90,r=0)=>
+            Array.isArray(a)?emit("gradient",x,y,w,h,a,b??90,angle??0):emit("gradient",x,y,w,h,a,b,angle,r),
+        shadow:(x,y,w,h,r=0,blur=12,color="#0a0f1a66")=>emit("shadow",x,y,w,h,r,blur,color),
+        path:(d,x,y,size=24,fill="#ffffff",stroke="",width=1.8,viewbox=24)=>
+            emit("path",String(d).slice(0,512),x,y,size,fill||"",stroke||"",width,viewbox),
+        circleFill:(x,y,r,frac,color)=>emit("circleFill",x,y,r,frac,color),
         glow:(x,y,r,color)=>emit("glow",x,y,r,color),
         panel:(x,y,w,h,accent="#B8ABFF",r=9)=>{
             emit("rect",x,y+3,w,h,"#0208185C",r);
@@ -1036,8 +1051,10 @@
         ring:(x,y,r,color,w=2)=>emit("ring",x,y,r,color,w),
         line:(x,y,u,v,color,w=2)=>emit("line",x,y,u,v,color,w),
         poly:(points,color)=>emit("poly",points.slice(0,128),color),
-        text:(label,x,y,size=18,color="#ffffff",align="left",weight=620)=>emit("text",String(label).slice(0,96),x,y,size,color,align,weight),
-        sprite:(role,x,y,w,h=w,angle=0,mirror=false)=>emit("sprite",String(role).slice(0,40),x,y,w,h,angle,!!mirror),
+        text:(label,x,y,size=18,color="#ffffff",align="left",weight=620,shadow="")=>
+            shadow?emit("text",String(label).slice(0,96),x,y,size,color,align,weight,shadow):emit("text",String(label).slice(0,96),x,y,size,color,align,weight),
+        sprite:(role,x,y,w,h=w,angle=0,mirror=false,mask="")=>
+            mask?emit("sprite",String(role).slice(0,40),x,y,w,h,angle,!!mirror,mask):emit("sprite",String(role).slice(0,40),x,y,w,h,angle,!!mirror),
         sprites:native ? host.sprites
                        : (role,coords)=>{if(!coords||!coords.length)return;const rr=String(role).slice(0,40);for(let k=0;k+4<coords.length;k+=5)emit("sprite",rr,coords[k],coords[k+1],coords[k+2],coords[k+3],coords[k+4],false);},
         finish:native

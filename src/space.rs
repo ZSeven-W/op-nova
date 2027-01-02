@@ -4,13 +4,93 @@ use crate::ui::program_ui::{color, number};
 use anyhow::{Result, ensure};
 use jian_ui::scene3d::{
     Camera3d, EulerRot, Finish3d, Mat4, Mesh3d, Object3d, PointLight3d, Quat, Reflectance3d, Scene3d,
-    Sky3d, SurfaceOptics, Texture3d, Tonemap3d, Vec3,
+    Sky3d, SurfaceOptics, Texture3d, Tonemap3d, Vec3, Wrap3d,
 };
 use serde_json::Value;
 use std::{cell::RefCell, collections::BTreeMap, sync::OnceLock};
 
+struct TerrainAsset {
+    mesh: Mesh3d,
+    cols: usize,
+    rows: usize,
+    cell: f32,
+    ox: f32,
+    oz: f32,
+    heights: Vec<f32>,
+    normals: Vec<[f32; 3]>,
+    colors: Vec<[u8; 4]>,
+    water_y: f32,
+}
+
+impl TerrainAsset {
+    fn sample(&self, wx: f32, wz: f32) -> (f32, Vec3, [f32; 3]) {
+        let fx = ((wx - self.ox) / self.cell).clamp(0., (self.cols - 1) as f32);
+        let fz = ((wz - self.oz) / self.cell).clamp(0., (self.rows - 1) as f32);
+        let x0 = (fx.floor() as usize).min(self.cols - 1);
+        let z0 = (fz.floor() as usize).min(self.rows - 1);
+        let x1 = (x0 + 1).min(self.cols - 1);
+        let z1 = (z0 + 1).min(self.rows - 1);
+        let tx = fx - x0 as f32;
+        let tz = fz - z0 as f32;
+        let i00 = z0 * self.cols + x0;
+        let i10 = z0 * self.cols + x1;
+        let i01 = z1 * self.cols + x0;
+        let i11 = z1 * self.cols + x1;
+        let bilerp = |a: f32, b: f32, c: f32, d: f32| {
+            let ab = a + (b - a) * tx;
+            let cd = c + (d - c) * tx;
+            ab + (cd - ab) * tz
+        };
+        let h = bilerp(self.heights[i00], self.heights[i10], self.heights[i01], self.heights[i11]);
+        let n = Vec3::new(
+            bilerp(self.normals[i00][0], self.normals[i10][0], self.normals[i01][0], self.normals[i11][0]),
+            bilerp(self.normals[i00][1], self.normals[i10][1], self.normals[i01][1], self.normals[i11][1]),
+            bilerp(self.normals[i00][2], self.normals[i10][2], self.normals[i01][2], self.normals[i11][2]),
+        )
+        .normalize_or_zero();
+        let n = if n == Vec3::ZERO { Vec3::Y } else { n };
+        let col = [
+            bilerp(
+                self.colors[i00][0] as f32,
+                self.colors[i10][0] as f32,
+                self.colors[i01][0] as f32,
+                self.colors[i11][0] as f32,
+            ),
+            bilerp(
+                self.colors[i00][1] as f32,
+                self.colors[i10][1] as f32,
+                self.colors[i01][1] as f32,
+                self.colors[i11][1] as f32,
+            ),
+            bilerp(
+                self.colors[i00][2] as f32,
+                self.colors[i10][2] as f32,
+                self.colors[i01][2] as f32,
+                self.colors[i11][2] as f32,
+            ),
+        ];
+        (h, n, col)
+    }
+}
+
+struct GrassChunk {
+    center: Vec3,
+    radius: f32,
+    near_mesh: Mesh3d,
+    far_mesh: Option<Mesh3d>,
+}
+
+struct GrassFieldAsset {
+    chunks: Vec<GrassChunk>,
+    flowers: Vec<(Vec3, f32, Mesh3d)>,
+}
+
+type WaterCacheKey = (String, i32, i32, i32, i32, i32);
+
 thread_local! {
-    static TERRAINS: RefCell<BTreeMap<String, Mesh3d>> = const { RefCell::new(BTreeMap::new()) };
+    static TERRAINS: RefCell<BTreeMap<String, TerrainAsset>> = const { RefCell::new(BTreeMap::new()) };
+    static GRASS_FIELDS: RefCell<BTreeMap<String, GrassFieldAsset>> = const { RefCell::new(BTreeMap::new()) };
+    static WATER_CACHE: RefCell<BTreeMap<WaterCacheKey, Mesh3d>> = const { RefCell::new(BTreeMap::new()) };
 }
 
 fn tile_hash(ix: i32, iy: i32, period: i32, seed: u32) -> f32 {
@@ -40,11 +120,11 @@ fn tile_noise(u: f32, v: f32, period: i32, seed: u32) -> f32 {
     ab + (cd - ab) * sy
 }
 
-/// Seamless 256x256 stylized painterly meadow/stone detail albedo + normal map for open-world terrain.
+/// Seamless 512x512 stylized painterly meadow/stone detail albedo + normal map for open-world terrain.
 fn terrain_detail_textures() -> &'static (Texture3d, Texture3d) {
     static TEX: OnceLock<(Texture3d, Texture3d)> = OnceLock::new();
     TEX.get_or_init(|| {
-        const S: usize = 256;
+        const S: usize = 512;
         let mut hmap = vec![0.0_f32; S * S];
         let mut albedo = vec![255u8; S * S * 4];
         for y in 0..S {
@@ -52,21 +132,20 @@ fn terrain_detail_textures() -> &'static (Texture3d, Texture3d) {
             for x in 0..S {
                 let u = x as f32 / S as f32;
                 let macro_n = tile_noise(u, v, 8, 11);
-                let med_n = tile_noise(u, v, 20, 29);
-                // Directional painterly grass-blade strokes
-                let blade_a = tile_noise(u, v, 48, 53);
+                let med_n = tile_noise(u, v, 24, 29);
+                // Crisp directional painterly meadow brushwork + fine blade texture.
+                let blade_a = tile_noise(u, v, 64, 53);
                 let blade_b =
-                    ((u * 14.0 + v * 3.0 + macro_n * 0.7) * std::f32::consts::TAU).sin() * 0.5 + 0.5;
-                let fine = tile_noise(u, v, 64, 97);
-                let h = macro_n * 0.34 + med_n * 0.30 + blade_a * 0.22 + blade_b * 0.08 + fine * 0.06;
+                    ((u * 22.0 + v * 5.0 + macro_n * 0.85) * std::f32::consts::TAU).sin() * 0.5 + 0.5;
+                let fine = tile_noise(u, v, 112, 97);
+                let h = macro_n * 0.30 + med_n * 0.28 + blade_a * 0.24 + blade_b * 0.09 + fine * 0.09;
                 hmap[y * S + x] = h;
-                // High-key modulation [0.82 .. 1.00] preserves authored biome vertex hues while adding crisp brushwork
-                let shade = 0.82 + h * 0.18;
-                let warm = (blade_a - 0.5) * 0.06;
+                let shade = 0.83 + h * 0.17;
+                let warm = (blade_a - 0.5) * 0.075 + (fine - 0.5) * 0.03;
                 let idx = (y * S + x) * 4;
                 albedo[idx] = ((shade + warm).clamp(0.76, 1.0) * 255.0) as u8;
-                albedo[idx + 1] = ((shade + warm * 0.5).clamp(0.78, 1.0) * 255.0) as u8;
-                albedo[idx + 2] = ((shade - warm * 0.6).clamp(0.75, 1.0) * 255.0) as u8;
+                albedo[idx + 1] = ((shade + warm * 0.55).clamp(0.79, 1.0) * 255.0) as u8;
+                albedo[idx + 2] = ((shade - warm * 0.65).clamp(0.75, 1.0) * 255.0) as u8;
                 albedo[idx + 3] = 255;
             }
         }
@@ -77,8 +156,8 @@ fn terrain_detail_textures() -> &'static (Texture3d, Texture3d) {
             for x in 0..S {
                 let xm = (x + S - 1) % S;
                 let xp = (x + 1) % S;
-                let dx = (hmap[y * S + xm] - hmap[y * S + xp]) * 2.4;
-                let dy = (hmap[ym * S + x] - hmap[yp * S + x]) * 2.4;
+                let dx = (hmap[y * S + xm] - hmap[y * S + xp]) * 2.8;
+                let dy = (hmap[ym * S + x] - hmap[yp * S + x]) * 2.8;
                 let n = Vec3::new(dx, dy, 1.0).normalize_or_zero();
                 let idx = (y * S + x) * 4;
                 normal[idx] = ((n.x * 0.5 + 0.5).clamp(0., 1.) * 255.0) as u8;
@@ -94,31 +173,22 @@ fn terrain_detail_textures() -> &'static (Texture3d, Texture3d) {
     })
 }
 
-/// Seamless 256x256 stylized shimmering water caustic + ripple normal map.
-fn water_detail_textures() -> &'static (Texture3d, Texture3d) {
-    static TEX: OnceLock<(Texture3d, Texture3d)> = OnceLock::new();
+/// High-frequency seamless 512x512 stylized water ripple normal map.
+fn water_normal_texture() -> &'static Texture3d {
+    static TEX: OnceLock<Texture3d> = OnceLock::new();
     TEX.get_or_init(|| {
-        const S: usize = 256;
+        const S: usize = 512;
         let mut hmap = vec![0.0_f32; S * S];
-        let mut albedo = vec![255u8; S * S * 4];
         for y in 0..S {
             let v = y as f32 / S as f32;
             for x in 0..S {
                 let u = x as f32 / S as f32;
-                let n1 = tile_noise(u, v, 8, 211);
-                let n2 = tile_noise(u, v, 16, 307);
-                let w1 = ((u * 6.0 + v * 2.0 + n1 * 0.9) * std::f32::consts::TAU).sin();
-                let w2 = ((v * 7.0 - u * 3.0 + n2 * 0.8) * std::f32::consts::TAU).cos();
-                let h = 0.5 + 0.28 * w1 + 0.22 * w2;
-                hmap[y * S + x] = h;
-                // Crisp sunlit caustic filaments along wave interference ridges
-                let ridge = (1.0 - (w1 + w2).abs().min(1.0)).powf(3.2);
-                let sparkle = (n2 * ridge).clamp(0., 1.);
-                let idx = (y * S + x) * 4;
-                albedo[idx] = ((0.76 + sparkle * 0.24).clamp(0., 1.) * 255.0) as u8;
-                albedo[idx + 1] = ((0.88 + sparkle * 0.12).clamp(0., 1.) * 255.0) as u8;
-                albedo[idx + 2] = ((0.94 + sparkle * 0.06).clamp(0., 1.) * 255.0) as u8;
-                albedo[idx + 3] = 255;
+                let n1 = tile_noise(u, v, 24, 211);
+                let n2 = tile_noise(u, v, 48, 307);
+                let n3 = tile_noise(u, v, 96, 419);
+                let w1 = ((u * 34.0 + v * 12.0 + n1 * 1.2) * std::f32::consts::TAU).sin();
+                let w2 = ((v * 40.0 - u * 16.0 + n2 * 1.0) * std::f32::consts::TAU).cos();
+                hmap[y * S + x] = 0.5 + 0.16 * w1 + 0.12 * w2 + 0.08 * (n3 - 0.5);
             }
         }
         let mut normal = vec![255u8; S * S * 4];
@@ -128,8 +198,8 @@ fn water_detail_textures() -> &'static (Texture3d, Texture3d) {
             for x in 0..S {
                 let xm = (x + S - 1) % S;
                 let xp = (x + 1) % S;
-                let dx = (hmap[y * S + xm] - hmap[y * S + xp]) * 3.4;
-                let dy = (hmap[ym * S + x] - hmap[yp * S + x]) * 3.4;
+                let dx = (hmap[y * S + xm] - hmap[y * S + xp]) * 1.75;
+                let dy = (hmap[ym * S + x] - hmap[yp * S + x]) * 1.75;
                 let n = Vec3::new(dx, dy, 1.0).normalize_or_zero();
                 let idx = (y * S + x) * 4;
                 normal[idx] = ((n.x * 0.5 + 0.5).clamp(0., 1.) * 255.0) as u8;
@@ -138,10 +208,156 @@ fn water_detail_textures() -> &'static (Texture3d, Texture3d) {
                 normal[idx + 3] = 255;
             }
         }
-        (
-            Texture3d::from_rgba8(S as u32, S as u32, albedo).expect("water albedo"),
-            Texture3d::from_rgba8(S as u32, S as u32, normal).expect("water normal"),
-        )
+        Texture3d::from_rgba8(S as u32, S as u32, normal).expect("water normal")
+    })
+}
+
+/// 1x1 white cutout-flagged texture (`cutoff = 0.01`, `unlit = false`) so 3D grass blades
+/// receive crisp sun shadows without casting noisy shadow acne or paying shadow-pass cost.
+fn grass_no_cast_texture() -> &'static Texture3d {
+    static TEX: OnceLock<Texture3d> = OnceLock::new();
+    TEX.get_or_init(|| {
+        let mut t = Texture3d::from_rgba8(1, 1, vec![255, 255, 255, 255]).expect("grass tex");
+        t.cutoff = 0.01;
+        t
+    })
+}
+
+/// Soft Gaussian radial contact-shadow decal texture (alpha fades smoothly to 0 at rim).
+fn decal_shadow_texture() -> &'static Texture3d {
+    static TEX: OnceLock<Texture3d> = OnceLock::new();
+    TEX.get_or_init(|| {
+        const S: usize = 128;
+        let mut px = vec![255u8; S * S * 4];
+        for y in 0..S {
+            let v = (y as f32 + 0.5) / S as f32 * 2.0 - 1.0;
+            for x in 0..S {
+                let u = (x as f32 + 0.5) / S as f32 * 2.0 - 1.0;
+                let r2 = u * u + v * v;
+                let a = if r2 >= 1.0 {
+                    0.0
+                } else {
+                    (-r2 * 3.1).exp() * (1.0 - smoothstep(0.62, 1.0, r2.sqrt()))
+                };
+                let idx = (y * S + x) * 4;
+                px[idx] = 255;
+                px[idx + 1] = 255;
+                px[idx + 2] = 255;
+                px[idx + 3] = (a.clamp(0., 1.) * 255.0) as u8;
+            }
+        }
+        let mut t = Texture3d::from_rgba8(S as u32, S as u32, px).expect("shadow decal");
+        t.unlit = true;
+        t.cutoff = 0.01;
+        t.wrap = [Wrap3d::Clamp; 2];
+        t
+    })
+}
+
+/// Crisp glowing arcane compass-rune ground decal texture for Statues and Elemental domains.
+fn decal_rune_texture() -> &'static Texture3d {
+    static TEX: OnceLock<Texture3d> = OnceLock::new();
+    TEX.get_or_init(|| {
+        const S: usize = 256;
+        let mut px = vec![0u8; S * S * 4];
+        for y in 0..S {
+            let v = (y as f32 + 0.5) / S as f32 * 2.0 - 1.0;
+            for x in 0..S {
+                let u = (x as f32 + 0.5) / S as f32 * 2.0 - 1.0;
+                let r = (u * u + v * v).sqrt();
+                let ang = v.atan2(u);
+                // Delicate concentric arcane rings + subtle outer glow.
+                let ring1 = (-((r - 0.88) / 0.018).powi(2)).exp();
+                let ring2 = (-((r - 0.78) / 0.012).powi(2)).exp() * 0.72;
+                let ring3 = (-((r - 0.48) / 0.014).powi(2)).exp() * 0.65;
+                // 8-point compass ticks between ring1 & ring2.
+                let tick_ang = ((ang * 8.0 / std::f32::consts::TAU).fract().abs() - 0.5).abs() * 2.0;
+                let ticks =
+                    if (0.77..=0.89).contains(&r) { smoothstep(0.86, 0.97, tick_ang) * 0.85 } else { 0.0 };
+                // 4-point inner star diamond filaments.
+                let star4 = (u.abs() + v.abs() - 0.48).abs();
+                let star_line =
+                    (-((star4) / 0.015).powi(2)).exp() * (1.0 - smoothstep(0.49, 0.53, r)) * 0.75;
+                let halo = (-((r - 0.83) / 0.11).powi(2)).exp() * 0.24;
+                let edge_fade = 1.0 - smoothstep(0.94, 1.0, r);
+                let val = ((ring1 + ring2 + ring3 + ticks + star_line + halo) * edge_fade).clamp(0., 1.);
+                let core = (ring1 * 0.7 + star_line * 0.5).clamp(0., 1.);
+                let idx = (y * S + x) * 4;
+                px[idx] = ((0.85 + 0.15 * core) * 255.0) as u8;
+                px[idx + 1] = ((0.92 + 0.08 * core) * 255.0) as u8;
+                px[idx + 2] = 255;
+                px[idx + 3] = (val * 255.0) as u8;
+            }
+        }
+        let mut t = Texture3d::from_rgba8(S as u32, S as u32, px).expect("rune decal");
+        t.unlit = true;
+        t.cutoff = 0.01;
+        t.wrap = [Wrap3d::Clamp; 2];
+        t
+    })
+}
+
+/// Crisp radial elemental burst / scorch impact decal texture.
+fn decal_scorch_texture() -> &'static Texture3d {
+    static TEX: OnceLock<Texture3d> = OnceLock::new();
+    TEX.get_or_init(|| {
+        const S: usize = 128;
+        let mut px = vec![0u8; S * S * 4];
+        for y in 0..S {
+            let v = (y as f32 + 0.5) / S as f32 * 2.0 - 1.0;
+            for x in 0..S {
+                let u = (x as f32 + 0.5) / S as f32 * 2.0 - 1.0;
+                let r = (u * u + v * v).sqrt();
+                let ang = v.atan2(u);
+                let rays = ((ang * 6.0).sin() * 0.5 + 0.5).powf(2.0) * 0.45 + 0.55;
+                let ring = (-((r - 0.62) / 0.12).powi(2)).exp() * rays;
+                let core = (-r * r * 5.0).exp() * 0.7;
+                let a = ((ring + core) * (1.0 - smoothstep(0.84, 1.0, r))).clamp(0., 1.);
+                let idx = (y * S + x) * 4;
+                px[idx] = 255;
+                px[idx + 1] = 255;
+                px[idx + 2] = 255;
+                px[idx + 3] = (a * 255.0) as u8;
+            }
+        }
+        let mut t = Texture3d::from_rgba8(S as u32, S as u32, px).expect("scorch decal");
+        t.unlit = true;
+        t.cutoff = 0.01;
+        t.wrap = [Wrap3d::Clamp; 2];
+        t
+    })
+}
+
+/// Streaky anime energy-slash & ribbon texture (white-hot leading edge + feathered energy tail).
+fn vfx_slash_texture() -> &'static Texture3d {
+    static TEX: OnceLock<Texture3d> = OnceLock::new();
+    TEX.get_or_init(|| {
+        const W: usize = 256;
+        const H: usize = 64;
+        let mut px = vec![0u8; W * H * 4];
+        for y in 0..H {
+            let v = (y as f32 + 0.5) / H as f32; // 0=outer blade edge, 1=inner trailing edge
+            for x in 0..W {
+                let u = (x as f32 + 0.5) / W as f32; // 0..1 along arc
+                let along = smoothstep(0.0, 0.26, u) * (1.0 - smoothstep(0.68, 1.0, u));
+                let streak = tile_noise(u, v, 10, 77) * 0.55 + tile_noise(u, v, 24, 131) * 0.45;
+                let blade_edge = (-((v - 0.14) / 0.11).powi(2)).exp();
+                let body =
+                    smoothstep(0.0, 0.12, v) * (1.0 - smoothstep(0.24, 0.94, v + (streak - 0.5) * 0.36));
+                let alpha = (along * (blade_edge * 0.98 + body * 0.82)).clamp(0., 1.);
+                let hot = (blade_edge * along).clamp(0., 1.);
+                let idx = (y * W + x) * 4;
+                px[idx] = ((0.76 + 0.24 * hot) * 255.0) as u8;
+                px[idx + 1] = ((0.84 + 0.16 * hot) * 255.0) as u8;
+                px[idx + 2] = 255;
+                px[idx + 3] = (alpha * 255.0) as u8;
+            }
+        }
+        let mut t = Texture3d::from_rgba8(W as u32, H as u32, px).expect("slash tex");
+        t.unlit = true;
+        t.cutoff = 0.01;
+        t.wrap = [Wrap3d::Clamp; 2];
+        t
     })
 }
 
@@ -274,6 +490,10 @@ pub fn register_terrain(
         }
     }
 
+    let stored_heights: Vec<f32> =
+        heights[..n].iter().map(|&v| if v.is_finite() { v } else { 0. }).collect();
+    let stored_normals = normals.clone();
+    let stored_colors = vcolors.clone();
     let (detail_albedo, detail_normal) = terrain_detail_textures();
     let mesh = Mesh3d::new(positions, indices)
         .map_err(anyhow::Error::msg)?
@@ -292,28 +512,394 @@ pub fn register_terrain(
             roughness: 0.88,
             emission: 0.0,
             opacity: 1.0,
-            normal_scale: 0.42,
+            normal_scale: 0.46,
             normal_map: Some(detail_normal.clone()),
         })
         .map_err(anyhow::Error::msg)?
-        .with_reflectance(Reflectance3d { specular: 0.24, ..Default::default() })
+        .with_reflectance(Reflectance3d { specular: 0.22, ..Default::default() })
         .map_err(anyhow::Error::msg)?;
 
     TERRAINS.with_borrow_mut(|map| {
         if map.len() >= 16 && !map.contains_key(id) {
             map.clear();
         }
-        map.insert(id.to_owned(), mesh);
+        map.insert(
+            id.to_owned(),
+            TerrainAsset {
+                mesh,
+                cols,
+                rows,
+                cell,
+                ox,
+                oz,
+                heights: stored_heights,
+                normals: stored_normals,
+                colors: stored_colors,
+                water_y,
+            },
+        );
     });
+    WATER_CACHE.with_borrow_mut(|c| c.clear());
     Ok(())
 }
 
 fn terrain_mesh(id: &str) -> Option<Mesh3d> {
-    TERRAINS.with_borrow(|map| map.get(id).cloned())
+    TERRAINS.with_borrow(|map| map.get(id).map(|t| t.mesh.clone()))
 }
 
-fn water_mesh(w: f32, d: f32, time: f32, opacity: f32) -> Result<Mesh3d> {
-    const SEG: usize = 24;
+fn hash_u32(mut x: u32) -> f32 {
+    x ^= x >> 16;
+    x = x.wrapping_mul(0x7feb_352d);
+    x ^= x >> 15;
+    x = x.wrapping_mul(0x846c_a68b);
+    x ^= x >> 16;
+    (x & 0x00ff_ffff) as f32 / 16_777_215.0
+}
+
+/// Register a chunked frustum-culled 3D stylized meadow grass & cross-card wildflower field
+/// directly baked from a registered heightfield terrain.
+#[allow(clippy::too_many_arguments)]
+pub fn register_grass(
+    id: &str,
+    terrain_id: &str,
+    seed: u32,
+    density: f32,
+    min_h: f32,
+    max_h: f32,
+    blade_w: f32,
+    radius_limit: f32,
+) -> Result<()> {
+    ensure!(!id.is_empty() && !terrain_id.is_empty(), "invalid grass field id");
+    let grass_tex = grass_no_cast_texture().clone();
+    let asset = TERRAINS.with_borrow(|map| -> Result<GrassFieldAsset> {
+        let terr = map.get(terrain_id).ok_or_else(|| anyhow::anyhow!("unknown terrain '{terrain_id}'"))?;
+        let world_w = (terr.cols - 1) as f32 * terr.cell;
+        let world_d = (terr.rows - 1) as f32 * terr.cell;
+        let chunk_sz = 14.0_f32;
+        let c_cols = (world_w / chunk_sz).ceil().max(1.) as usize;
+        let c_rows = (world_d / chunk_sz).ceil().max(1.) as usize;
+        let dens = density.clamp(2.0, 28.0);
+        let h_lo = min_h.clamp(0.12, 0.80);
+        let h_hi = max_h.clamp(h_lo + 0.04, 1.15);
+        let bw = blade_w.clamp(0.025, 0.14);
+        let r_lim = radius_limit.clamp(24.0, 120.0);
+        let wind_dir = Vec3::new(0.84, 0.0, 0.54).normalize();
+
+        let mut chunks = Vec::new();
+        let mut flowers = Vec::new();
+        let flower_palettes: [[u8; 3]; 4] = [
+            [255, 246, 210], // warm meadow daisy cream-gold
+            [132, 206, 255], // sky aster
+            [255, 214, 78],  // buttercup gold
+            [248, 174, 210], // soft windwheel blossom
+        ];
+
+        for cz in 0..c_rows {
+            for cx in 0..c_cols {
+                let x0 = terr.ox + cx as f32 * chunk_sz;
+                let z0 = terr.oz + cz as f32 * chunk_sz;
+                let mid_x = x0 + chunk_sz * 0.5;
+                let mid_z = z0 + chunk_sz * 0.5;
+                if mid_x * mid_x + mid_z * mid_z > (r_lim + chunk_sz).powi(2) {
+                    continue;
+                }
+                let mut pos_near = Vec::new();
+                let mut nrm_near = Vec::new();
+                let mut uv_near = Vec::new();
+                let mut col_near = Vec::new();
+                let mut idx_near = Vec::new();
+
+                let mut pos_far = Vec::new();
+                let mut nrm_far = Vec::new();
+                let mut uv_far = Vec::new();
+                let mut col_far = Vec::new();
+                let mut idx_far = Vec::new();
+
+                let mut f_pos = Vec::new();
+                let mut f_nrm = Vec::new();
+                let mut f_uv = Vec::new();
+                let mut f_col = Vec::new();
+                let mut f_idx = Vec::new();
+
+                let mut min_y = f32::INFINITY;
+                let mut max_y = f32::NEG_INFINITY;
+
+                let blades_per_chunk = ((chunk_sz * chunk_sz * dens) as usize).clamp(40, 3400);
+                for b in 0..blades_per_chunk {
+                    let s0 = seed
+                        .wrapping_mul(2_654_435_761)
+                        .wrapping_add((cx as u32).wrapping_mul(73_856_093))
+                        .wrapping_add((cz as u32).wrapping_mul(19_349_663))
+                        .wrapping_add((b as u32).wrapping_mul(83_492_791));
+                    let rx = hash_u32(s0);
+                    let rz = hash_u32(s0.wrapping_add(1));
+                    let wx = x0 + rx * chunk_sz;
+                    let wz = z0 + rz * chunk_sz;
+                    if wx * wx + wz * wz > r_lim * r_lim {
+                        continue;
+                    }
+                    let (gy, gn, gcol) = terr.sample(wx, wz);
+                    // Only grow on lush green meadow above shore & gentler slopes (strictly skips stone plazas, paths, sand & cliffs!).
+                    if gy < terr.water_y + 0.45 || gn.y < 0.80 {
+                        continue;
+                    }
+                    if gcol[1] < gcol[0] * 1.11 || gcol[1] < gcol[2] * 1.18 || gcol[1] < 92.0 {
+                        continue;
+                    }
+                    min_y = min_y.min(gy);
+                    max_y = max_y.max(gy + h_hi);
+
+                    let r_h = hash_u32(s0.wrapping_add(2));
+                    let r_a = hash_u32(s0.wrapping_add(3)) * std::f32::consts::TAU;
+                    let bh = h_lo + r_h * (h_hi - h_lo);
+                    // Subtle meadow wind wave patch brightening blade tips across rolling swells.
+                    let gust = ((wx * 0.16 + wz * 0.11).sin() * 0.5 + 0.5).max(0.0).powf(1.5);
+                    let lean_amt = bh * (0.28 + gust * 0.24);
+                    let (sa, ca) = r_a.sin_cos();
+                    let side = Vec3::new(ca, 0.0, sa) * bw;
+                    let lean = wind_dir * lean_amt + Vec3::new(-sa, 0.0, ca) * (bh * 0.12);
+
+                    let root_rgb = [
+                        (gcol[0] * 0.90).clamp(0., 255.) as u8,
+                        (gcol[1] * 0.92).clamp(0., 255.) as u8,
+                        (gcol[2] * 0.88).clamp(0., 255.) as u8,
+                        0,
+                    ];
+                    let tip_boost = 1.0 + gust * 0.10;
+                    let tip_rgb = [
+                        (gcol[0] * 1.18 * tip_boost).clamp(0., 255.) as u8,
+                        (gcol[1] * 1.14 * tip_boost).clamp(0., 255.) as u8,
+                        (gcol[2] * 0.85 * tip_boost).clamp(0., 255.) as u8,
+                        0,
+                    ];
+                    let mid_rgb = [
+                        ((root_rgb[0] as f32 + tip_rgb[0] as f32) * 0.5) as u8,
+                        ((root_rgb[1] as f32 + tip_rgb[1] as f32) * 0.5) as u8,
+                        ((root_rgb[2] as f32 + tip_rgb[2] as f32) * 0.5) as u8,
+                        0,
+                    ];
+                    let gn_arr = [gn.x, gn.y, gn.z];
+
+                    // Near LOD: curved 2-segment tapered blade (5 verts, 3 tris).
+                    let v0 = pos_near.len() as u32;
+                    let p_base = Vec3::new(wx, gy - 0.03, wz);
+                    let p_mid = p_base + Vec3::new(0., bh * 0.52, 0.) + lean * 0.36;
+                    let p_tip = p_base + Vec3::new(0., bh, 0.) + lean;
+                    pos_near.extend_from_slice(&[
+                        (p_base - side).to_array(),
+                        (p_base + side).to_array(),
+                        (p_mid - side * 0.55).to_array(),
+                        (p_mid + side * 0.55).to_array(),
+                        p_tip.to_array(),
+                    ]);
+                    nrm_near.extend_from_slice(&[gn_arr; 5]);
+                    uv_near.extend_from_slice(&[[0., 0.], [1., 0.], [0.2, 0.5], [0.8, 0.5], [0.5, 1.]]);
+                    col_near.extend_from_slice(&[root_rgb, root_rgb, mid_rgb, mid_rgb, tip_rgb]);
+                    idx_near.extend_from_slice(&[
+                        v0,
+                        v0 + 1,
+                        v0 + 2, //
+                        v0 + 1,
+                        v0 + 3,
+                        v0 + 2, //
+                        v0 + 2,
+                        v0 + 3,
+                        v0 + 4,
+                    ]);
+
+                    // Far LOD: keep 1/4 of blades, wider single-triangle tuft.
+                    if (b & 3) == 0 {
+                        let fv0 = pos_far.len() as u32;
+                        let wide = side * 2.1;
+                        pos_far.extend_from_slice(&[
+                            (p_base - wide).to_array(),
+                            (p_base + wide).to_array(),
+                            (p_tip + Vec3::new(0., bh * 0.08, 0.)).to_array(),
+                        ]);
+                        nrm_far.extend_from_slice(&[gn_arr; 3]);
+                        uv_far.extend_from_slice(&[[0., 0.], [1., 0.], [0.5, 1.]]);
+                        col_far.extend_from_slice(&[root_rgb, root_rgb, tip_rgb]);
+                        idx_far.extend_from_slice(&[fv0, fv0 + 1, fv0 + 2]);
+                    }
+                }
+
+                // Organic wildflower clusters (cross-card blossoms, 2–3 clumps per grassy chunk).
+                let clump_count = 2 + ((cx + cz) % 2);
+                for cl in 0..clump_count {
+                    let cs = seed
+                        .wrapping_mul(1_597_334_677)
+                        .wrapping_add((cx as u32).wrapping_mul(31_337))
+                        .wrapping_add((cz as u32).wrapping_mul(91_813))
+                        .wrapping_add((cl as u32).wrapping_mul(4_999));
+                    let fcx = x0 + hash_u32(cs) * chunk_sz;
+                    let fcz = z0 + hash_u32(cs.wrapping_add(1)) * chunk_sz;
+                    if fcx * fcx + fcz * fcz > (r_lim * 0.85).powi(2) {
+                        continue;
+                    }
+                    let (fgy, fgn, fgcol) = terr.sample(fcx, fcz);
+                    if fgy < terr.water_y + 0.55
+                        || fgn.y < 0.84
+                        || fgcol[1] < fgcol[0] * 1.12
+                        || fgcol[1] < fgcol[2] * 1.18
+                    {
+                        continue;
+                    }
+                    let pal = flower_palettes[(cs as usize) % flower_palettes.len()];
+                    let stem_col = [84u8, 146, 62, 0];
+                    let petal_col = [pal[0], pal[1], pal[2], 0];
+                    let petals_in_clump = 5 + ((cs >> 3) % 4) as usize;
+                    for fp in 0..petals_in_clump {
+                        let ps = cs.wrapping_add((fp as u32).wrapping_mul(7919).wrapping_add(17));
+                        let ang = hash_u32(ps) * std::f32::consts::TAU;
+                        let rad = 0.22 + hash_u32(ps.wrapping_add(1)) * 0.95;
+                        let fx = fcx + ang.cos() * rad;
+                        let fz = fcz + ang.sin() * rad;
+                        let (fy, fnrm, _) = terr.sample(fx, fz);
+                        if fy < terr.water_y + 0.45 {
+                            continue;
+                        }
+                        let fh = 0.14 + hash_u32(ps.wrapping_add(2)) * 0.11;
+                        let fw = 0.052 + hash_u32(ps.wrapping_add(3)) * 0.028;
+                        let fn_arr = [fnrm.x, fnrm.y, fnrm.z];
+                        // Two crossed blossom cards forming a delicate star wildflower.
+                        for rot_i in 0..2 {
+                            let a = ang + rot_i as f32 * std::f32::consts::FRAC_PI_2;
+                            let d = Vec3::new(a.cos(), 0., a.sin()) * fw;
+                            let base = Vec3::new(fx, fy - 0.02, fz);
+                            let mid = base + Vec3::new(0., fh * 0.68, 0.);
+                            let top = base + Vec3::new(0., fh * 1.05, 0.);
+                            let v = f_pos.len() as u32;
+                            f_pos.extend_from_slice(&[
+                                (base - d * 0.25).to_array(),
+                                (base + d * 0.25).to_array(),
+                                (mid - d).to_array(),
+                                (mid + d).to_array(),
+                                top.to_array(),
+                            ]);
+                            f_nrm.extend_from_slice(&[fn_arr; 5]);
+                            f_uv.extend_from_slice(&[[0., 0.], [1., 0.], [0., 0.7], [1., 0.7], [0.5, 1.]]);
+                            f_col.extend_from_slice(&[stem_col, stem_col, petal_col, petal_col, petal_col]);
+                            f_idx.extend_from_slice(&[
+                                v,
+                                v + 1,
+                                v + 2, //
+                                v + 1,
+                                v + 3,
+                                v + 2, //
+                                v + 2,
+                                v + 3,
+                                v + 4,
+                            ]);
+                        }
+                    }
+                }
+
+                if !idx_near.is_empty() {
+                    let cy = (min_y + max_y) * 0.5;
+                    let radius = (chunk_sz * 0.75).hypot((max_y - min_y) * 0.5);
+                    let make_mesh = |pos, nrm, uv, col, idx| -> Result<Mesh3d> {
+                        Mesh3d::new(pos, idx)
+                            .map_err(anyhow::Error::msg)?
+                            .with_normals(nrm)
+                            .map_err(anyhow::Error::msg)?
+                            .with_uvs(uv)
+                            .map_err(anyhow::Error::msg)?
+                            .with_texture(grass_tex.clone())
+                            .map_err(anyhow::Error::msg)?
+                            .with_colors(col)
+                            .map_err(anyhow::Error::msg)?
+                            .with_finish(Finish3d {
+                                metallic: 0.0,
+                                roughness: 0.78,
+                                emission: 0.0,
+                                opacity: 1.0,
+                                normal_scale: 0.0,
+                                normal_map: None,
+                            })
+                            .map_err(anyhow::Error::msg)?
+                            .with_reflectance(Reflectance3d {
+                                specular: 0.16,
+                                sheen: 0.65,
+                                sheen_roughness: 0.55,
+                                ..Default::default()
+                            })
+                            .map_err(anyhow::Error::msg)
+                    };
+                    let near_mesh = make_mesh(pos_near, nrm_near, uv_near, col_near, idx_near)?;
+                    let far_mesh = if !idx_far.is_empty() {
+                        Some(make_mesh(pos_far, nrm_far, uv_far, col_far, idx_far)?)
+                    } else {
+                        None
+                    };
+                    chunks.push(GrassChunk {
+                        center: Vec3::new(mid_x, cy, mid_z),
+                        radius,
+                        near_mesh,
+                        far_mesh,
+                    });
+                }
+                if !f_idx.is_empty() {
+                    let cy = (min_y + max_y) * 0.5;
+                    let radius = (chunk_sz * 0.75).hypot((max_y - min_y) * 0.5);
+                    let fm = Mesh3d::new(f_pos, f_idx)
+                        .map_err(anyhow::Error::msg)?
+                        .with_normals(f_nrm)
+                        .map_err(anyhow::Error::msg)?
+                        .with_uvs(f_uv)
+                        .map_err(anyhow::Error::msg)?
+                        .with_texture(grass_tex.clone())
+                        .map_err(anyhow::Error::msg)?
+                        .with_colors(f_col)
+                        .map_err(anyhow::Error::msg)?
+                        .with_finish(Finish3d {
+                            metallic: 0.0,
+                            roughness: 0.72,
+                            emission: 0.04,
+                            opacity: 1.0,
+                            normal_scale: 0.0,
+                            normal_map: None,
+                        })
+                        .map_err(anyhow::Error::msg)?
+                        .with_reflectance(Reflectance3d {
+                            specular: 0.18,
+                            sheen: 0.50,
+                            ..Default::default()
+                        })
+                        .map_err(anyhow::Error::msg)?;
+                    flowers.push((Vec3::new(mid_x, cy, mid_z), radius, fm));
+                }
+            }
+        }
+        Ok(GrassFieldAsset { chunks, flowers })
+    })?;
+
+    GRASS_FIELDS.with_borrow_mut(|map| {
+        if map.len() >= 8 && !map.contains_key(id) {
+            map.clear();
+        }
+        map.insert(id.to_owned(), asset);
+    });
+    Ok(())
+}
+
+/// Depth-aware stylized lake water cached per basin coordinates so water never rebuilds on CPU
+/// every frame, renders with `SurfaceOptics::Standard` (true sky reflection + crisp sun sparkles),
+/// and feathers smoothly to zero alpha along the shoreline with animated-feel foam bands.
+fn water_mesh(center: Vec3, w: f32, d: f32, opacity: f32, terrain_id: Option<&str>) -> Result<Mesh3d> {
+    let tid = terrain_id.unwrap_or("").to_owned();
+    let key: WaterCacheKey = (
+        tid.clone(),
+        (center.x * 10.).round() as i32,
+        (center.y * 100.).round() as i32,
+        (center.z * 10.).round() as i32,
+        (w * 10.).round() as i32,
+        (d * 10.).round() as i32,
+    );
+    if let Some(cached) = WATER_CACHE.with_borrow(|c| c.get(&key).cloned()) {
+        return Ok(cached);
+    }
+
+    const SEG: usize = 36;
     let cols = SEG + 1;
     let n = cols * cols;
     let mut positions = Vec::with_capacity(n);
@@ -321,30 +907,78 @@ fn water_mesh(w: f32, d: f32, time: f32, opacity: f32) -> Result<Mesh3d> {
     let mut uvs = Vec::with_capacity(n);
     let mut colors = Vec::with_capacity(n);
     let mut indices = Vec::with_capacity(SEG * SEG * 6);
-    let amp = 0.09_f32;
-    let fx = 0.28_f32;
-    let fz = 0.24_f32;
+
+    const TEX_S: usize = 384;
+    let mut shore_rgba = vec![255u8; TEX_S * TEX_S * 4];
+    let shallow_rgb = [134.0_f32, 232.0, 224.0];
+    let mid_rgb = [46.0_f32, 168.0, 206.0];
+    let deep_rgb = [24.0_f32, 88.0, 146.0];
+
+    let sample_depth = |wx: f32, wz: f32| -> Option<f32> {
+        TERRAINS.with_borrow(|map| {
+            let terr = if !tid.is_empty() { map.get(&tid) } else { map.values().next() }?;
+            let (gh, _, _) = terr.sample(wx, wz);
+            Some(center.y - gh)
+        })
+    };
+
+    for ty in 0..TEX_S {
+        let v = (ty as f32 + 0.5) / TEX_S as f32;
+        let wz = center.z + (v - 0.5) * d;
+        for tx in 0..TEX_S {
+            let u = (tx as f32 + 0.5) / TEX_S as f32;
+            let wx = center.x + (u - 0.5) * w;
+            let depth = sample_depth(wx, wz).unwrap_or(2.2);
+            let nz = tile_noise(u, v, 24, 613) * 0.65 + tile_noise(u, v, 56, 827) * 0.35;
+            let caustic_w = ((u * 28.0 + v * 12.0 + nz * 1.4) * std::f32::consts::TAU).sin()
+                + ((v * 32.0 - u * 14.0 + nz * 1.2) * std::f32::consts::TAU).cos();
+            let caustic = (1.0 - (caustic_w * 0.5).abs().min(1.0)).powf(3.8) * smoothstep(2.2, 0.25, depth);
+
+            let mut rgb = lerp_rgb(shallow_rgb, mid_rgb, smoothstep(0.0, 1.35, depth));
+            rgb = lerp_rgb(rgb, deep_rgb, smoothstep(1.35, 3.8, depth));
+            rgb = lerp_rgb(rgb, [225., 250., 255.], caustic * 0.24);
+
+            // Rich noisy white shoreline surf collar + secondary advancing foam wave around banks & central islet.
+            let d_jit = depth + (nz - 0.5) * 0.22;
+            let edge_foam = (1.0 - smoothstep(0.06, 0.52, d_jit)) * smoothstep(-0.10, 0.05, d_jit);
+            let wave_ring = smoothstep(0.68, 0.92, (depth * 9.5 + nz * 3.8).sin())
+                * (1.0 - smoothstep(0.28, 1.15, depth))
+                * smoothstep(0.10, 0.26, depth);
+            let foam = (edge_foam * 0.88 + wave_ring * 0.56).clamp(0., 1.);
+            rgb = lerp_rgb(rgb, [246., 252., 255.], foam);
+
+            // Feathered shoreline alpha fade (soft surf kiss on beach + wet bank).
+            let base_alpha = (0.34 + 0.62 * (1.0 - (-depth.max(0.) * 0.95).exp())).clamp(0., 0.95);
+            let shore_fade = smoothstep(-0.04, 0.30, d_jit);
+            let a = (base_alpha * shore_fade).max(edge_foam * 0.72).clamp(0., 1.);
+
+            let idx = (ty * TEX_S + tx) * 4;
+            shore_rgba[idx] = rgb[0].clamp(0., 255.) as u8;
+            shore_rgba[idx + 1] = rgb[1].clamp(0., 255.) as u8;
+            shore_rgba[idx + 2] = rgb[2].clamp(0., 255.) as u8;
+            shore_rgba[idx + 3] = (a * 255.0) as u8;
+        }
+    }
+    let mut water_tex = Texture3d::from_rgba8(TEX_S as u32, TEX_S as u32, shore_rgba).expect("water tex");
+    water_tex.cutoff = 0.01;
+    water_tex.wrap = [Wrap3d::Clamp; 2];
 
     for iz in 0..cols {
-        let vz = iz as f32 / SEG as f32 - 0.5;
-        let lz = vz * d;
+        let vz = iz as f32 / SEG as f32;
+        let lz = (vz - 0.5) * d;
         for ix in 0..cols {
-            let vx = ix as f32 / SEG as f32 - 0.5;
-            let lx = vx * w;
-            let p1 = lx * fx + time * 1.45 + lz * 0.11;
-            let p2 = lz * fz - time * 1.15 - lx * 0.09;
-            let y = (p1.sin() * 0.62 + p2.cos() * 0.38) * amp;
-            let dydx = (p1.cos() * fx * 0.62 + p2.sin() * 0.09 * 0.38) * amp;
-            let dydz = (p1.cos() * 0.11 * 0.62 - p2.sin() * fz * 0.38) * amp;
-            let nrm = Vec3::new(-dydx, 1.0, -dydz).normalize_or_zero();
-            positions.push([lx, y, lz]);
-            normals.push([nrm.x, nrm.y, nrm.z]);
-            uvs.push([lx * 0.13 + time * 0.032, lz * 0.13 - time * 0.024]);
-            let crest = ((y / amp) * 0.5 + 0.5).clamp(0., 1.);
-            let r = (196. + crest * 54.).clamp(0., 255.) as u8;
-            let g = (232. + crest * 23.).clamp(0., 255.) as u8;
-            let b = (244. + crest * 11.).clamp(0., 255.) as u8;
-            colors.push([r, g, b, 0]);
+            let vx = ix as f32 / SEG as f32;
+            let lx = (vx - 0.5) * w;
+            let wx = center.x + lx;
+            let wz = center.z + lz;
+            let depth = sample_depth(wx, wz).unwrap_or(2.2);
+            let swell = ((lx * 0.26 + lz * 0.18).sin() * 0.5 + (lz * 0.22 - lx * 0.14).cos() * 0.5)
+                * 0.022
+                * smoothstep(0.0, 0.9, depth);
+            positions.push([lx, swell, lz]);
+            normals.push([0., 1., 0.]);
+            uvs.push([vx, vz]);
+            colors.push([255, 255, 255, 0]);
         }
     }
     for iz in 0..SEG {
@@ -356,34 +990,215 @@ fn water_mesh(w: f32, d: f32, time: f32, opacity: f32) -> Result<Mesh3d> {
             indices.extend_from_slice(&[a, c, b, b, c, d_idx]);
         }
     }
-    let (water_albedo, water_normal) = water_detail_textures();
-    Mesh3d::new(positions, indices)
+
+    let water_normal = water_normal_texture();
+    let mesh = Mesh3d::new(positions, indices)
         .map_err(anyhow::Error::msg)?
         .with_normals(normals)
         .map_err(anyhow::Error::msg)?
         .with_uvs(uvs)
         .map_err(anyhow::Error::msg)?
-        .with_texture(water_albedo.clone())
+        .with_texture(water_tex)
         .map_err(anyhow::Error::msg)?
         .with_colors(colors)
         .map_err(anyhow::Error::msg)?
         .with_finish(Finish3d {
-            metallic: 0.10,
-            roughness: 0.07,
-            emission: 0.04,
-            opacity: opacity.clamp(0.25, 0.96),
-            normal_scale: 0.65,
+            metallic: 0.04,
+            roughness: 0.08,
+            emission: 0.02,
+            opacity: opacity.clamp(0.35, 0.96),
+            normal_scale: 0.34,
             normal_map: Some(water_normal.clone()),
         })
         .map_err(anyhow::Error::msg)?
         .with_reflectance(Reflectance3d {
-            specular: 1.0,
-            clearcoat: 0.94,
-            coat_roughness: 0.05,
+            specular: 0.95,
+            clearcoat: 0.86,
+            coat_roughness: 0.06,
             ..Default::default()
         })
+        .map_err(anyhow::Error::msg)?
+        .with_optics(SurfaceOptics::Standard);
+
+    WATER_CACHE.with_borrow_mut(|c| {
+        if c.len() >= 16 {
+            c.clear();
+        }
+        c.insert(key, mesh.clone());
+    });
+    Ok(mesh)
+}
+
+/// Tapered 3D anime crescent blade-arc slash mesh (`span` radians, razor-tapered ends).
+fn slash_mesh(r: f32, span: f32, width: f32, opacity: f32) -> Result<Mesh3d> {
+    const SEG: usize = 24;
+    let span = span.clamp(0.25, std::f32::consts::TAU);
+    let r_out = r.max(0.15);
+    let w_max = width.clamp(0.04, r_out * 0.92);
+    let mut pos = Vec::with_capacity((SEG + 1) * 2);
+    let mut nrm = Vec::with_capacity((SEG + 1) * 2);
+    let mut uvs = Vec::with_capacity((SEG + 1) * 2);
+    let mut idx = Vec::with_capacity(SEG * 6);
+    for i in 0..=SEG {
+        let u = i as f32 / SEG as f32;
+        let ang = (u - 0.5) * span;
+        let taper = (u * std::f32::consts::PI).sin().max(0.0).powf(0.65);
+        let r_in = (r_out - w_max * taper).max(0.02);
+        let (s, c) = ang.sin_cos();
+        // Slight upward sweep along the blade arc for dynamic anime feel.
+        let y_lift = (u - 0.5) * w_max * 0.25;
+        pos.push([c * r_out, y_lift, s * r_out]);
+        nrm.push([0., 1., 0.]);
+        uvs.push([u, 0.]);
+        pos.push([c * r_in, y_lift * 0.4, s * r_in]);
+        nrm.push([0., 1., 0.]);
+        uvs.push([u, 1.]);
+    }
+    for i in 0..SEG {
+        let a = (i * 2) as u32;
+        idx.extend_from_slice(&[a, a + 2, a + 1, a + 1, a + 2, a + 3]);
+    }
+    Mesh3d::new(pos, idx)
+        .map_err(anyhow::Error::msg)?
+        .with_normals(nrm)
+        .map_err(anyhow::Error::msg)?
+        .with_uvs(uvs)
+        .map_err(anyhow::Error::msg)?
+        .with_texture(vfx_slash_texture().clone())
+        .map_err(anyhow::Error::msg)?
+        .with_finish(Finish3d {
+            metallic: 0.0,
+            roughness: 0.5,
+            emission: 1.0,
+            opacity: opacity.clamp(0.05, 0.98),
+            normal_scale: 0.0,
+            normal_map: None,
+        })
         .map_err(anyhow::Error::msg)
-        .map(|m| m.with_optics(SurfaceOptics::Nacre))
+}
+
+/// Sleek helical rising energy / wind current ribbon mesh.
+fn ribbon_mesh(r: f32, height: f32, turns: f32, width: f32, phase: f32, opacity: f32) -> Result<Mesh3d> {
+    const SEG: usize = 36;
+    let r = r.max(0.08);
+    let h = height.max(0.15);
+    let turns = turns.clamp(0.25, 4.0);
+    let half_w = width.clamp(0.02, 1.5) * 0.5;
+    let mut pos = Vec::with_capacity((SEG + 1) * 2);
+    let mut nrm = Vec::with_capacity((SEG + 1) * 2);
+    let mut uvs = Vec::with_capacity((SEG + 1) * 2);
+    let mut idx = Vec::with_capacity(SEG * 6);
+    for i in 0..=SEG {
+        let u = i as f32 / SEG as f32;
+        let ang = phase + u * turns * std::f32::consts::TAU;
+        let taper = (u * std::f32::consts::PI).sin().max(0.0).powf(1.25);
+        let rad = r * (0.78 + 0.34 * u);
+        let (s, c) = ang.sin_cos();
+        let y = u * h;
+        let hw = half_w * taper;
+        pos.push([c * rad, y + hw, s * rad]);
+        nrm.push([c, 0.25, s]);
+        uvs.push([u, 0.]);
+        pos.push([c * rad, y - hw, s * rad]);
+        nrm.push([c, 0.25, s]);
+        uvs.push([u, 1.]);
+    }
+    for i in 0..SEG {
+        let a = (i * 2) as u32;
+        idx.extend_from_slice(&[a, a + 2, a + 1, a + 1, a + 2, a + 3]);
+    }
+    Mesh3d::new(pos, idx)
+        .map_err(anyhow::Error::msg)?
+        .with_normals(nrm)
+        .map_err(anyhow::Error::msg)?
+        .with_uvs(uvs)
+        .map_err(anyhow::Error::msg)?
+        .with_texture(vfx_slash_texture().clone())
+        .map_err(anyhow::Error::msg)?
+        .with_finish(Finish3d {
+            metallic: 0.0,
+            roughness: 0.5,
+            emission: 1.0,
+            opacity: opacity.clamp(0.05, 0.98),
+            normal_scale: 0.0,
+            normal_map: None,
+        })
+        .map_err(anyhow::Error::msg)
+}
+
+/// Terrain-conforming ground decal mesh (contact shadows, rotating arcane runes, elemental scorch).
+fn decal_mesh(
+    center: Vec3,
+    r: f32,
+    rot: f32,
+    kind: &str,
+    opacity: f32,
+    terrain_id: Option<&str>,
+) -> Result<Mesh3d> {
+    let seg: usize = if r > 1.5 { 10 } else { 4 };
+    let cols = seg + 1;
+    let r = r.max(0.08);
+    let (sr, cr) = rot.sin_cos();
+    let tid = terrain_id.unwrap_or("");
+    let mut pos = Vec::with_capacity(cols * cols);
+    let mut nrm = Vec::with_capacity(cols * cols);
+    let mut uvs = Vec::with_capacity(cols * cols);
+    let mut idx = Vec::with_capacity(seg * seg * 6);
+    let lift = if kind == "shadow" { 0.045 } else { 0.065 };
+
+    for iz in 0..cols {
+        let vz = iz as f32 / seg as f32;
+        let lz = (vz * 2.0 - 1.0) * r;
+        for ix in 0..cols {
+            let vx = ix as f32 / seg as f32;
+            let lx = (vx * 2.0 - 1.0) * r;
+            let rx = lx * cr - lz * sr;
+            let rz = lx * sr + lz * cr;
+            let wx = center.x + rx;
+            let wz = center.z + rz;
+            let (wy, wn) = TERRAINS
+                .with_borrow(|map| {
+                    let terr = if !tid.is_empty() { map.get(tid) } else { map.values().next() }?;
+                    let (h, n, _) = terr.sample(wx, wz);
+                    Some((h + lift, n))
+                })
+                .unwrap_or((center.y + lift, Vec3::Y));
+            pos.push([wx, wy, wz]);
+            nrm.push([wn.x, wn.y, wn.z]);
+            uvs.push([vx, vz]);
+        }
+    }
+    for iz in 0..seg {
+        for ix in 0..seg {
+            let a = (iz * cols + ix) as u32;
+            let b = a + 1;
+            let c = a + cols as u32;
+            let d = c + 1;
+            idx.extend_from_slice(&[a, c, b, b, c, d]);
+        }
+    }
+    let tex = match kind {
+        "rune" => decal_rune_texture().clone(),
+        "scorch" => decal_scorch_texture().clone(),
+        _ => decal_shadow_texture().clone(),
+    };
+    Mesh3d::new(pos, idx)
+        .map_err(anyhow::Error::msg)?
+        .with_normals(nrm)
+        .map_err(anyhow::Error::msg)?
+        .with_uvs(uvs)
+        .map_err(anyhow::Error::msg)?
+        .with_texture(tex)
+        .map_err(anyhow::Error::msg)?
+        .with_finish(Finish3d {
+            metallic: 0.0,
+            roughness: 0.8,
+            emission: 0.0,
+            opacity: opacity.clamp(0.02, 0.98),
+            normal_scale: 0.0,
+            normal_map: None,
+        })
+        .map_err(anyhow::Error::msg)
 }
 fn vec3(v: &Value, start: usize) -> Vec3 {
     Vec3::new(number(&v[start]), number(&v[start + 1]), number(&v[start + 2]))
@@ -872,6 +1687,9 @@ pub fn build_eye(
                     if let Some(n) = obj.get("exposure").and_then(Value::as_f64) {
                         scene.exposure = (n as f32).clamp(0.1, 8.);
                     }
+                    if let Some(n) = obj.get("time").and_then(Value::as_f64) {
+                        scene.time = n as f32;
+                    }
                     if let Some(tm) = obj.get("tonemap").and_then(Value::as_str) {
                         scene.tonemap = if tm.eq_ignore_ascii_case("aces") {
                             Tonemap3d::Aces
@@ -949,25 +1767,145 @@ pub fn build_eye(
                     }
                 }
             }
+            Some("grass") => {
+                let id = v[1].as_str().unwrap_or("");
+                let tint = if v[2].is_string() { color(&v[2]) } else { jian_ui::Color::WHITE };
+                let max_dist =
+                    v.get(3).and_then(Value::as_f64).map(|x| x as f32).unwrap_or(68.0).clamp(18., 120.);
+                GRASS_FIELDS.with_borrow(|map| {
+                    if let Some(field) = map.get(id) {
+                        for ch in &field.chunks {
+                            if let Some(fr) = &frustum {
+                                if !fr.sphere_visible(ch.center, ch.radius) {
+                                    continue;
+                                }
+                                let dist = (ch.center - fr.eye).length();
+                                if dist > max_dist + ch.radius {
+                                    continue;
+                                }
+                                let mesh = if dist > 30.0 {
+                                    ch.far_mesh.as_ref().unwrap_or(&ch.near_mesh).clone()
+                                } else {
+                                    ch.near_mesh.clone()
+                                };
+                                triangles += mesh.indices().len() / 3;
+                                scene.objects.push(Object3d::new(
+                                    scene.objects.len() as u64,
+                                    mesh,
+                                    Mat4::IDENTITY,
+                                    tint,
+                                ));
+                            } else {
+                                triangles += ch.near_mesh.indices().len() / 3;
+                                scene.objects.push(Object3d::new(
+                                    scene.objects.len() as u64,
+                                    ch.near_mesh.clone(),
+                                    Mat4::IDENTITY,
+                                    tint,
+                                ));
+                            }
+                        }
+                        for (fc, frad, fmesh) in &field.flowers {
+                            if let Some(fr) = &frustum {
+                                if !fr.sphere_visible(*fc, *frad) || (*fc - fr.eye).length() > 46.0 + *frad
+                                {
+                                    continue;
+                                }
+                            }
+                            triangles += fmesh.indices().len() / 3;
+                            scene.objects.push(Object3d::new(
+                                scene.objects.len() as u64,
+                                fmesh.clone(),
+                                Mat4::IDENTITY,
+                                tint,
+                            ));
+                        }
+                    }
+                });
+            }
             Some("water") => {
                 let center = vec3(v, 1);
                 let w = number(&v[4]);
                 let d = number(&v[5]);
                 if w > 0.1 && d > 0.1 {
-                    let tint = if v[6].is_string() {
-                        color(&v[6])
-                    } else {
-                        color(&Value::String("#2e96b8".into()))
-                    };
+                    let tint = if v[6].is_string() { color(&v[6]) } else { jian_ui::Color::WHITE };
                     let time = number(&v[7]);
-                    let opacity = v.get(8).and_then(Value::as_f64).map(|x| x as f32).unwrap_or(0.78);
-                    let mesh = apply_override(water_mesh(w, d, time, opacity)?, mat_override.as_ref())?;
+                    if time > 0. {
+                        scene.time = time;
+                    }
+                    let opacity = v.get(8).and_then(Value::as_f64).map(|x| x as f32).unwrap_or(0.92);
+                    let tid = v.get(9).and_then(Value::as_str);
+                    let mesh =
+                        apply_override(water_mesh(center, w, d, opacity, tid)?, mat_override.as_ref())?;
                     triangles += mesh.indices().len() / 3;
                     scene.objects.push(Object3d::new(
                         scene.objects.len() as u64,
                         mesh,
                         Mat4::from_translation(center),
                         tint,
+                    ));
+                }
+            }
+            Some("slash") => {
+                let center = vec3(v, 1);
+                let r = number(&v[4]);
+                let span = number(&v[5]);
+                let width = number(&v[6]);
+                let rot = Quat::from_euler(EulerRot::YXZ, number(&v[7]), number(&v[8]), number(&v[9]));
+                let col = color(&v[10]);
+                let opacity = v.get(11).and_then(Value::as_f64).map(|x| x as f32).unwrap_or(0.92);
+                if r > 0.05 && width > 0.01 {
+                    let mesh = slash_mesh(r, span, width, opacity)?;
+                    triangles += mesh.indices().len() / 3;
+                    scene.objects.push(Object3d::new(
+                        scene.objects.len() as u64,
+                        mesh,
+                        Mat4::from_rotation_translation(rot, center),
+                        col,
+                    ));
+                }
+            }
+            Some("ribbon") => {
+                let center = vec3(v, 1);
+                let r = number(&v[4]);
+                let height = number(&v[5]);
+                let turns = number(&v[6]);
+                let width = number(&v[7]);
+                let phase = number(&v[8]);
+                let col = color(&v[9]);
+                let opacity = v.get(10).and_then(Value::as_f64).map(|x| x as f32).unwrap_or(0.75);
+                if r > 0.05 && height > 0.05 {
+                    let mesh = ribbon_mesh(r, height, turns, width, phase, opacity)?;
+                    triangles += mesh.indices().len() / 3;
+                    scene.objects.push(Object3d::new(
+                        scene.objects.len() as u64,
+                        mesh,
+                        Mat4::from_translation(center),
+                        col,
+                    ));
+                }
+            }
+            Some("decal") => {
+                let center = vec3(v, 1);
+                let r = number(&v[4]);
+                let rot = number(&v[5]);
+                let kind = v[6].as_str().unwrap_or("shadow");
+                let col = color(&v[7]);
+                let opacity = v.get(8).and_then(Value::as_f64).map(|x| x as f32).unwrap_or(0.55);
+                let tid = v.get(9).and_then(Value::as_str);
+                if r > 0.05 {
+                    if let Some(fr) = &frustum
+                        && !fr.sphere_visible(center, r * 1.35)
+                    {
+                        continue;
+                    }
+                    let mesh = decal_mesh(center, r, rot, kind, opacity, tid)?;
+                    triangles += mesh.indices().len() / 3;
+                    scene.objects.push(Object3d::new(
+                        scene.objects.len() as u64,
+                        mesh,
+                        Mat4::IDENTITY,
+                        col,
                     ));
                 }
             }
@@ -1120,6 +2058,8 @@ pub fn build_eye(
             _ => (),
         }
     }
+    // World-sky scenes leave Jian's studio softbox so sky IBL, sun tint, and all 8 point lights apply cleanly.
+    scene.softbox = scene.sky.is_none();
     ensure!(
         scene.objects.len() <= 4096 && triangles <= 3_000_000,
         crate::i18n::tr("3D 场景的几何体过多", "3D scene exceeds geometry budget")
@@ -1233,7 +2173,33 @@ mod tests {
                 assert!(face.y > 0., "terrain/water triangle must face +Y, got {face:?}");
             }
         }
-        assert_eq!(scene.objects[1].mesh.optics(), SurfaceOptics::Nacre);
+        assert_eq!(scene.objects[1].mesh.optics(), SurfaceOptics::Standard);
+        Ok(())
+    }
+
+    #[test]
+    fn sky_exits_softbox_and_grass_and_vfx_primitives_build() -> Result<()> {
+        let heights = vec![
+            1.0_f32, 1.2, 1.4, 1.5, //
+            1.1, 1.3, 1.6, 1.7, //
+            1.0, 1.2, 1.5, 1.6, //
+            0.9, 1.1, 1.4, 1.5,
+        ];
+        register_terrain("grass_valley", 4, 4, 4.0, -6.0, -6.0, &heights, None, 0.0)?;
+        register_grass("meadow_test", "grass_valley", 7, 10.0, 0.28, 0.52, 0.06, 40.0)?;
+        let cmds = vec![
+            serde_json::json!(["camera", 0, 5, 12, 0, 1, 0, 58]),
+            serde_json::json!(["sky", {"top": "#1c4a98", "horizon": "#a8d4f0", "sunColor": "#fff2d8", "time": 2.5}]),
+            serde_json::json!(["terrain", "grass_valley", "#ffffff"]),
+            serde_json::json!(["grass", "meadow_test", "#ffffff", 60.0]),
+            serde_json::json!(["slash", 0, 2, 0, 2.2, 2.4, 0.65, 0.4, 0.1, 0.0, "#7ff0d2", 0.9]),
+            serde_json::json!(["ribbon", 2, 1, 0, 1.2, 4.0, 1.5, 0.14, 0.5, "#9cf8de", 0.72]),
+            serde_json::json!(["decal", 0, 1.2, 0, 2.5, 0.3, "rune", "#7ff0d2", 0.85, "grass_valley"]),
+        ];
+        let scene = build(&cmds, &BTreeMap::new(), 16. / 9., &[])?;
+        assert!(!scene.softbox, "world sky scenes must exit studio softbox");
+        assert!((scene.time - 2.5).abs() < 1e-4);
+        assert!(scene.objects.len() >= 5, "expected terrain + grass + vfx objects");
         Ok(())
     }
 }

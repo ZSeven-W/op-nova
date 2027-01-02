@@ -89,7 +89,11 @@ impl Program {
                         | "model"
                         | "modelFloor"
                         | "terrain"
+                        | "grass"
                         | "water"
+                        | "slash"
+                        | "ribbon"
+                        | "decal"
                         | "actor"
                 )
             )
@@ -1363,6 +1367,28 @@ impl Machine {
             )
             .catch(&cx)
             .map_err(js_err)?;
+            let grass_fn = Function::new(
+                cx.clone(),
+                move |_cx: Ctx<'_>, args: Rest<JsValue<'_>>| -> rquickjs::Result<bool> {
+                    if args.0.len() < 2 {
+                        return Ok(false);
+                    }
+                    let id = args.0[0].as_string().and_then(|s| s.to_string().ok()).unwrap_or_default();
+                    let tid = args.0[1].as_string().and_then(|s| s.to_string().ok()).unwrap_or_default();
+                    let seed = args.0.get(2).map(js_to_f32).unwrap_or(7.) as u32;
+                    let density = args.0.get(3).map(js_to_f32).unwrap_or(14.);
+                    let min_h = args.0.get(4).map(js_to_f32).unwrap_or(0.26);
+                    let max_h = args.0.get(5).map(js_to_f32).unwrap_or(0.52);
+                    let blade_w = args.0.get(6).map(js_to_f32).unwrap_or(0.055);
+                    let radius = args.0.get(7).map(js_to_f32).unwrap_or(68.);
+                    Ok(crate::space::register_grass(
+                        &id, &tid, seed, density, min_h, max_h, blade_w, radius,
+                    )
+                    .is_ok())
+                },
+            )
+            .catch(&cx)
+            .map_err(js_err)?;
             #[cfg(not(target_pointer_width = "64"))]
             host.set("rect", rect_fn).catch(&cx).map_err(js_err)?;
             host.set("rects", rects_fn).catch(&cx).map_err(js_err)?;
@@ -1387,6 +1413,7 @@ impl Machine {
             host.set("particles", particles_fn).catch(&cx).map_err(js_err)?;
             host.set("particlesDraw", particles_draw_fn).catch(&cx).map_err(js_err)?;
             host.set("terrain", terrain_fn).catch(&cx).map_err(js_err)?;
+            host.set("grass", grass_fn).catch(&cx).map_err(js_err)?;
             cx.globals().set("__nova_host", host).catch(&cx).map_err(js_err)?;
             #[cfg(target_pointer_width = "64")]
             let _guard = FastSinkGuard::enter(&sink);
@@ -1532,14 +1559,14 @@ impl Machine {
                     }
                 }
                 "camera" | "box" | "sphere" | "loft" | "ellipsoid" | "swim" | "cylinder" | "cone"
-                | "ring3d" | "model" | "modelFloor" | "terrain" | "water" | "light" | "pointLight"
-                | "spotLight" | "sky" | "tonemap" | "actor" | "material" | "xr" => true,
+                | "ring3d" | "model" | "modelFloor" | "terrain" | "grass" | "water" | "slash"
+                | "ribbon" | "decal" | "light" | "pointLight" | "spotLight" | "sky" | "tonemap"
+                | "actor" | "material" | "xr" => true,
                 "rect" | "strokeRect" | "line" | "sprite" => {
                     c[1].is_number() || kind == "sprite" && c[1].is_string()
                 }
-                "circle" | "ring" | "arc" | "poly" | "text" | "gradient" | "glow" | "postfx" | "shader" => {
-                    true
-                }
+                "circle" | "ring" | "arc" | "poly" | "text" | "gradient" | "glow" | "postfx" | "shader"
+                | "path" | "shadow" | "circleFill" => true,
                 _ => false,
             };
             if !valid {

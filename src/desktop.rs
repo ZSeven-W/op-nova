@@ -931,7 +931,13 @@ impl ApplicationHandler for Desktop {
 }
 
 pub fn capture(lib: Library, out: &str, small: bool, mode: Option<usize>, draft: bool) -> Result<()> {
-    let (w, h) = if small { (1100, 704) } else { (1440, 900) };
+    let (w, h) = if mode == Some(8) {
+        if small { (1152, 648) } else { (1440, 810) }
+    } else if small {
+        (1100, 704)
+    } else {
+        (1440, 900)
+    };
     let mut host = WgpuWindowHost::new_offscreen(w, h, 1.)?;
     let mut studio = Nova::new(lib)?;
     if draft {

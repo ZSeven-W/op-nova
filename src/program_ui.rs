@@ -8,8 +8,8 @@ use serde_json::Value;
 use std::{collections::BTreeMap, rc::Rc};
 
 pub(crate) fn area(w: f32, h: f32, (cw, ch): (f32, f32)) -> Rect {
-    let scale = (w / cw).min((h - 46.) / ch);
-    Rect::xywh((w - cw * scale) * 0.5, 46. + (h - 46. - ch * scale) * 0.5, cw * scale, ch * scale)
+    let scale = (w / cw).min(h / ch);
+    Rect::xywh((w - cw * scale) * 0.5, (h - ch * scale) * 0.5, cw * scale, ch * scale)
 }
 pub(crate) fn number(v: &Value) -> f32 {
     v.as_f64().unwrap_or_default().clamp(-20000., 20000.) as f32
@@ -356,13 +356,75 @@ impl Element for Canvas {
                 }
                 "gradient" if n(3) > 0. && n(4) > 0. => {
                     let dest = Rect { origin: pos(1), size: P::new(n(3), n(4)) };
-                    p.fill_round_rect_linear_gradient(
-                        dest,
-                        n(8).clamp(0., n(3).min(n(4)) * 0.5),
-                        &[(0., color(&v[5])), (1., color(&v[6]))],
-                        number(&v[7]),
-                        1.,
-                    );
+                    if let Some(arr) = v[5].as_array() {
+                        let stops: Vec<(f32, Color)> = arr
+                            .iter()
+                            .take(12)
+                            .filter_map(|item| {
+                                let pair = item.as_array()?;
+                                if pair.len() < 2 {
+                                    return None;
+                                }
+                                Some((number(&pair[0]).clamp(0., 1.), color(&pair[1])))
+                            })
+                            .collect();
+                        if stops.len() >= 2 {
+                            let angle = number(&v[6]);
+                            let rad = n(7).clamp(0., n(3).min(n(4)) * 0.5);
+                            p.fill_round_rect_linear_gradient(dest, rad, &stops, angle, 1.);
+                        }
+                    } else {
+                        p.fill_round_rect_linear_gradient(
+                            dest,
+                            n(8).clamp(0., n(3).min(n(4)) * 0.5),
+                            &[(0., color(&v[5])), (1., color(&v[6]))],
+                            number(&v[7]),
+                            1.,
+                        );
+                    }
+                }
+                "shadow" if n(3) > 0. && n(4) > 0. => {
+                    let dest = Rect { origin: pos(1), size: P::new(n(3), n(4)) };
+                    let rad = n(5).clamp(0., n(3).min(n(4)) * 0.5);
+                    let blur = n(6).clamp(0.5, 160.);
+                    p.fill_drop_shadow(dest, rad, blur, color(&v[7]));
+                }
+                "path" if n(4) > 0. => {
+                    if let Some(d) = v[1].as_str() {
+                        let sz = n(4);
+                        let top_left = pos(2) - P::splat(sz * 0.5);
+                        let viewbox =
+                            v.get(8).and_then(Value::as_f64).map(|x| x as f32).unwrap_or(24.).max(1.);
+                        if let Some(fill_s) = v[5].as_str().filter(|s| !s.is_empty()) {
+                            p.fill_svg_path(d, top_left, sz, viewbox, color(&Value::String(fill_s.into())));
+                        }
+                        if let Some(stroke_s) = v[6].as_str().filter(|s| !s.is_empty()) {
+                            p.stroke_svg_path(
+                                d,
+                                top_left,
+                                sz,
+                                color(&Value::String(stroke_s.into())),
+                                width(7),
+                            );
+                        }
+                    }
+                }
+                "circleFill" if n(3) > 0. => {
+                    let radius = n(3);
+                    let frac = number(&v[4]).clamp(0., 1.);
+                    if frac > 0.001 {
+                        let square =
+                            Rect { origin: pos(1) - P::splat(radius), size: P::splat(radius * 2.) };
+                        let fill_h = radius * 2. * frac;
+                        let fill_r = Rect {
+                            origin: P::new(square.origin.x, square.origin.y + radius * 2. - fill_h),
+                            size: P::new(radius * 2., fill_h),
+                        };
+                        p.save();
+                        p.clip_oval(square);
+                        p.fill_round_rect(fill_r, 0., color(&v[5]));
+                        p.restore();
+                    }
                 }
                 "glow" if n(3) > 0. => {
                     let radius = n(3);
@@ -418,16 +480,18 @@ impl Element for Canvas {
                 }
                 "line" => p.stroke_line(pos(1), pos(3), color(&v[5]), width(6)),
                 "arc" if n(3) > 0. => {
-                    let r = n(3);
+                    let rad = n(3);
                     let start = number(&v[4]);
                     let span = (number(&v[5]) - start).clamp(0., std::f32::consts::TAU);
-                    let count = ((r * span / 5.).ceil() as usize).clamp(2, 96);
-                    let at = |j: usize| {
-                        let a = start + span * j as f32 / count as f32;
-                        pos(1) + P::new(a.cos(), a.sin()) * r
-                    };
-                    for j in 0..count {
-                        p.stroke_line(at(j), at(j + 1), color(&v[6]), width(7));
+                    if span > 1e-4 {
+                        let count = ((rad * span / 3.2).ceil() as usize).clamp(4, 128);
+                        let mut pts = Vec::with_capacity(count + 1);
+                        let center = pos(1);
+                        for j in 0..=count {
+                            let a = start + span * j as f32 / count as f32;
+                            pts.push(center + P::new(a.cos(), a.sin()) * rad);
+                        }
+                        p.stroke_polyline(&pts, color(&v[6]), width(7));
                     }
                 }
                 "circle" | "ring" if n(3) > 0. => {
@@ -441,8 +505,17 @@ impl Element for Canvas {
                 }
                 "poly" => {
                     if let Some(list) = v[1].as_array() {
-                        let points =
-                            list.chunks_exact(2).take(64).map(|xy| pt(&xy[0], &xy[1])).collect::<Vec<_>>();
+                        let points: Vec<P> = if list.first().is_some_and(Value::is_array) {
+                            list.iter()
+                                .take(64)
+                                .filter_map(|item| {
+                                    let xy = item.as_array()?;
+                                    (xy.len() >= 2).then(|| pt(&xy[0], &xy[1]))
+                                })
+                                .collect()
+                        } else {
+                            list.chunks_exact(2).take(64).map(|xy| pt(&xy[0], &xy[1])).collect()
+                        };
                         if points.len() >= 3 {
                             p.fill_polygon(&points, color(&v[2]))
                         }
@@ -462,6 +535,18 @@ impl Element for Canvas {
                     match media {
                         Media::Photo(data, id, _) => {
                             p.save();
+                            if let Some(mask_s) = v.get(8).and_then(Value::as_str) {
+                                if mask_s == "circle" || mask_s == "oval" {
+                                    let side = size.x.min(size.y);
+                                    let oval = Rect {
+                                        origin: pos(2) - P::splat(side * 0.5),
+                                        size: P::splat(side),
+                                    };
+                                    p.clip_oval(oval);
+                                }
+                            } else if let Some(rad) = v.get(8).and_then(Value::as_f64).filter(|&x| x > 0.) {
+                                p.clip_round_rect(dest, (rad as f32 * z).min(size.x.min(size.y) * 0.5));
+                            }
                             if number(&v[6]) != 0. {
                                 p.rotate(number(&v[6]), pos(2))
                             }
@@ -736,28 +821,40 @@ pub(super) fn game_frame(m: &crate::program::Machine, media: BTreeMap<String, Me
                     ));
         }
     }
-    for t in m.commands.iter().filter(|v| v[0] == "text").take(96) {
+    for t in m.commands.iter().filter(|v| v[0] == "text").take(512) {
         let Some(label) = t[1].as_str() else { continue };
         // The small starter view should keep the HUD in proportion to the
         // world. An 8 px lower bound clips instructions in narrow previews.
         let size = (number(&t[4]) * z).clamp(if z < 0.5 { 4. } else { 8. }, 90.);
         let x = number(&t[2]) * z;
         let y = number(&t[3]) * z;
+        let weight = t[7].as_u64().unwrap_or(620).clamp(200, 900) as u16;
+        let short_label = short(label, 96);
+        let shadow_col = match t.get(8) {
+            Some(Value::String(s)) if !s.is_empty() => Some(color(&Value::String(s.clone()))),
+            Some(Value::Bool(true)) => Some(Color::rgba_u8(8, 12, 22, 0.78)),
+            _ => None,
+        };
+        if let Some(scol) = shadow_col {
+            let off = (1.15 * z).clamp(0.8, 2.5);
+            let mut sline = pos(x + off * 0.4, y - size + off, 900., size * 2.).flex_row().items_center();
+            match t[6].as_str() {
+                Some("center") => sline = sline.left(x + off * 0.4 - 450.).justify_center(),
+                Some("right") => sline = sline.left(x + off * 0.4 - 900.).justify_end(),
+                _ => (),
+            }
+            scene = scene.child(
+                sline.child(text(short_label.clone()).size(size).weight(weight).color(scol).measured()),
+            );
+        }
         let mut line = pos(x, y - size, 900., size * 2.).flex_row().items_center();
         match t[6].as_str() {
             Some("center") => line = line.left(x - 450.).justify_center(),
             Some("right") => line = line.left(x - 900.).justify_end(),
             _ => (),
         }
-        scene = scene.child(
-            line.child(
-                text(short(label, 96))
-                    .size(size)
-                    .weight(t[7].as_u64().unwrap_or(620).clamp(200, 900) as u16)
-                    .color(color(&t[5]))
-                    .measured(),
-            ),
-        );
+        scene = scene
+            .child(line.child(text(short_label).size(size).weight(weight).color(color(&t[5])).measured()));
     }
     scene
 }
@@ -778,9 +875,12 @@ impl Nova {
             }
             Ok(())
         };
-        let controls = pos(w - 191., 0., 176., 46.)
+        let controls = pos(w - 154., 10., 142., 32.)
+            .rounded(16.)
+            .bg(Color::rgba_u8(12, 16, 28, 0.42))
+            .px(6.)
             .flex_row()
-            .gap(6.)
+            .gap(4.)
             .items_center()
             .justify_end()
             .child(action(
@@ -790,35 +890,20 @@ impl Nova {
                 toggle,
             ))
             .child(action(ico_btn(ROTATE), v, "play-reset", Nova::restart_program))
-            .child(div().w(1.).h(15.).bg(c(LINE)).mx(4.))
+            .child(div().w(1.).h(12.).bg(Color::rgba_u8(255, 255, 255, 0.16)).mx(2.))
             .child(action(
-                subtle(row().h(30.).px(9.))
-                    .child(ico(CLOSE, 14., 0xbec6d9))
-                    .child(txt("Esc", 12., 0xbec6d9, 580)),
+                row()
+                    .h(26.)
+                    .px(6.)
+                    .gap(3.)
+                    .items_center()
+                    .child(ico(CLOSE, 13., 0xdbe3f4))
+                    .child(txt("Esc", 11., 0xdbe3f4, 580)),
                 v,
                 "play-stop",
                 Nova::stop_game,
             ));
-        let mut root = div()
-            .size_full()
-            .bg(c(0x0b0d16))
-            .child(scene)
-            .child(
-                pos(self.title_inset + 18., 0., w - self.title_inset - 228., 46.)
-                    .flex_row()
-                    .items_center()
-                    .gap(14.)
-                    .child(div().size(7.).rounded_full().bg(c(0xa589ff)))
-                    .child(txt(short(&session.title, 22), 15., INK, 640))
-                    .child(div().w(1.).h(14.).bg(c(0x37394a)))
-                    .child(txt(
-                        short(&program.goal, ((w - 690.) / 13.).max(20.) as usize),
-                        13.,
-                        0xabb3c9,
-                        480,
-                    )),
-            )
-            .child(controls);
+        let mut root = div().size_full().bg(c(0x0b0d16)).child(scene).child(controls);
         if m.paused || m.end.is_some() {
             let (headline, note) = match &m.end {
                 Some((ok, msg)) => (
@@ -858,7 +943,7 @@ impl Nova {
                 }
             }));
             root = root.child(
-                pos(0., 46., w, h - 46.)
+                pos(0., 0., w, h)
                     .bg(Color::rgba_u8(1, 3, 12, 0.58))
                     .block_mouse()
                     .flex_col()
