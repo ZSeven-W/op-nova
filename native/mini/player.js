@@ -83,7 +83,10 @@ const save = {
     saveDelRaw(saveIndexKey);
   },
 };
-const webHost = { audio, save };
+const phys2d = typeof novaPhysics2d === "function" ? novaPhysics2d() : null;
+const phys3d = typeof novaPhysics3d === "function" ? novaPhysics3d() : null;
+const nav = typeof novaNav === "function" ? novaNav() : null;
+const webHost = { audio, save, phys2d, phys3d, nav };
 let surface,
   world,
   portraitRenderer,
@@ -156,6 +159,9 @@ function clear() {
 function start() {
   clear();
   if (audio) audio.stopAll();
+  if (phys2d) phys2d("clear", {});
+  if (phys3d) phys3d("clear", {});
+  if (nav) nav("clear", {});
   end = null;
   step = create(webHost) || level(data, runtime, W, H);
   if (pad) pad.reset(step.touch);
