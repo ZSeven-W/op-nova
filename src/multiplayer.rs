@@ -146,16 +146,22 @@ pub(crate) fn ws_read_frame(stream: &mut TcpStream) -> std::io::Result<Option<(u
 
 struct Room {
     peers: BTreeMap<String, VecDeque<Value>>,
+    peer_rooms: BTreeMap<String, String>,
     host_id: String,
-    state: Value,
+    room_states: BTreeMap<String, Value>,
     next_peer: u64,
 }
 
 impl Room {
     fn new(host_id: String) -> Self {
         let mut peers = BTreeMap::new();
+        let mut peer_rooms = BTreeMap::new();
         peers.insert(host_id.clone(), VecDeque::new());
-        Self { peers, host_id, state: Value::Null, next_peer: 1 }
+        peer_rooms.insert(host_id.clone(), "main".into());
+        Self { peers, peer_rooms, host_id, room_states: BTreeMap::new(), next_peer: 1 }
+    }
+    fn room_of(&self, peer_id: &str) -> &str {
+        self.peer_rooms.get(peer_id).map(String::as_str).unwrap_or("main")
     }
     fn enqueue(&mut self, peer_id: &str, event: Value) {
         if let Some(q) = self.peers.get_mut(peer_id) {
@@ -165,15 +171,27 @@ impl Room {
             q.push_back(event);
         }
     }
-    fn broadcast_all(&mut self, except: Option<&str>, event: Value) {
-        let ids: Vec<String> = self.peers.keys().cloned().collect();
+    fn broadcast_room(&mut self, room_code: &str, except: Option<&str>, event: Value) {
+        let ids: Vec<String> = self
+            .peer_rooms
+            .iter()
+            .filter(|(_, r)| r.as_str() == room_code)
+            .map(|(id, _)| id.clone())
+            .collect();
         for id in ids {
             if except != Some(id.as_str()) {
                 self.enqueue(&id, event.clone());
             }
         }
     }
-    fn join(&mut self, requested: Option<&str>) -> Option<String> {
+    fn join_room(&mut self, requested: Option<&str>, room_code: Option<&str>) -> Option<String> {
+        let room_name = room_code
+            .filter(|s| {
+                (1..=24).contains(&s.len())
+                    && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+            })
+            .unwrap_or("main")
+            .to_owned();
         let id = requested
             .filter(|s| {
                 (1..=24).contains(&s.len())
@@ -190,33 +208,57 @@ impl Room {
             return None;
         }
         self.peers.entry(id.clone()).or_default();
-        if !self.state.is_null() {
-            self.enqueue(&id, json!({"type": "state", "from": self.host_id, "data": self.state}));
+        self.peer_rooms.insert(id.clone(), room_name.clone());
+        if let Some(st) = self.room_states.get(&room_name).cloned()
+            && !st.is_null()
+        {
+            self.enqueue(&id, json!({"type": "state", "from": self.host_id, "data": st}));
         }
         if !existed {
-            self.broadcast_all(Some(&id), json!({"type": "join", "from": id}));
+            self.broadcast_room(
+                &room_name,
+                Some(&id),
+                json!({"type": "join", "from": id, "room": room_name}),
+            );
         }
         Some(id)
     }
     fn leave(&mut self, id: &str) {
         if id != self.host_id && self.peers.remove(id).is_some() {
-            self.broadcast_all(None, json!({"type": "leave", "from": id}));
+            let room_name = self.peer_rooms.remove(id).unwrap_or_else(|| "main".into());
+            self.broadcast_room(&room_name, None, json!({"type": "leave", "from": id, "room": room_name}));
         }
     }
     fn handle_incoming(&mut self, from: &str, msg: &Value) {
         let kind = msg.get("type").and_then(Value::as_str).unwrap_or("broadcast");
+        let room_name = self.room_of(from).to_owned();
         match kind {
+            "ping" => {
+                let ts = msg.get("ts").cloned().unwrap_or(json!(0));
+                self.enqueue(from, json!({"type": "pong", "ts": ts}));
+            }
             "sync" if from == self.host_id => {
-                self.state = msg.get("data").cloned().unwrap_or(Value::Null);
-                self.broadcast_all(Some(from), json!({"type": "state", "from": from, "data": self.state}));
+                let st = msg.get("data").cloned().unwrap_or(Value::Null);
+                self.room_states.insert(room_name.clone(), st.clone());
+                self.broadcast_room(
+                    &room_name,
+                    Some(from),
+                    json!({"type": "state", "from": from, "data": st}),
+                );
             }
             "send" => {
-                if let Some(to) = msg.get("to").and_then(Value::as_str) {
-                    self.enqueue(to, json!({"type": "msg", "from": from, "data": msg.get("data").cloned().unwrap_or(Value::Null)}));
+                if let Some(to) = msg.get("to").and_then(Value::as_str)
+                    && self.room_of(to) == room_name
+                {
+                    self.enqueue(
+                        to,
+                        json!({"type": "msg", "from": from, "data": msg.get("data").cloned().unwrap_or(Value::Null)}),
+                    );
                 }
             }
             _ => {
-                self.broadcast_all(
+                self.broadcast_room(
+                    &room_name,
                     Some(from),
                     json!({"type": "msg", "from": from, "data": msg.get("data").cloned().unwrap_or(Value::Null)}),
                 );
@@ -226,8 +268,11 @@ impl Room {
     fn drain(&mut self, peer_id: &str) -> Vec<Value> {
         self.peers.get_mut(peer_id).map(|q| q.drain(..).collect()).unwrap_or_default()
     }
+    fn peer_list_in(&self, room_code: &str) -> Vec<String> {
+        self.peer_rooms.iter().filter(|(_, r)| r.as_str() == room_code).map(|(id, _)| id.clone()).collect()
+    }
     fn peer_list(&self) -> Vec<String> {
-        self.peers.keys().cloned().collect()
+        self.peer_list_in("main")
     }
 }
 
@@ -296,14 +341,14 @@ impl MultiplayerServer {
     }
     pub fn sync_state(&self, data: Value) {
         let mut r = self.room.lock().unwrap_or_else(|e| e.into_inner());
-        r.state = data.clone();
+        r.room_states.insert("main".into(), data.clone());
         let h = r.host_id.clone();
-        r.broadcast_all(Some(&h), json!({"type": "state", "from": h, "data": data}));
+        r.broadcast_room("main", Some(&h), json!({"type": "state", "from": h, "data": data}));
     }
     pub fn broadcast(&self, data: Value) {
         let mut r = self.room.lock().unwrap_or_else(|e| e.into_inner());
         let h = r.host_id.clone();
-        r.broadcast_all(Some(&h), json!({"type": "msg", "from": h, "data": data}));
+        r.broadcast_room("main", Some(&h), json!({"type": "msg", "from": h, "data": data}));
     }
     pub fn send(&self, to: &str, data: Value) {
         let mut r = self.room.lock().unwrap_or_else(|e| e.into_inner());
@@ -316,7 +361,13 @@ impl MultiplayerServer {
         r.drain(&h)
     }
     pub fn state(&self) -> Value {
-        self.room.lock().unwrap_or_else(|e| e.into_inner()).state.clone()
+        self.room
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .room_states
+            .get("main")
+            .cloned()
+            .unwrap_or(Value::Null)
     }
 }
 
@@ -356,14 +407,27 @@ fn serve_connection(mut stream: TcpStream, room: Arc<Mutex<Room>>, stop: Arc<Ato
             .and_then(|h| std::str::from_utf8(h.value).ok())
     };
 
-    // RFC 6455 WebSocket upgrade on /ws or /ws?id=...
+    // RFC 6455 WebSocket upgrade on /ws or /ws?id=...&room=...
     if path.starts_with("/ws") && hdr("upgrade").is_some_and(|v| v.eq_ignore_ascii_case("websocket")) {
         let Some(ws_key) = hdr("sec-websocket-key") else { return };
-        let req_id = path.split("id=").nth(1).map(|s| s.split('&').next().unwrap_or(""));
-        let Some(peer_id) = room.lock().unwrap_or_else(|e| e.into_inner()).join(req_id) else {
+        let q = path.split_once('?').map(|(_, q)| q).unwrap_or("");
+        let mut req_id: Option<&str> = None;
+        let mut req_room: Option<&str> = None;
+        for part in q.split('&') {
+            if let Some((k, v)) = part.split_once('=') {
+                if k == "id" {
+                    req_id = Some(v);
+                } else if k == "room" {
+                    req_room = Some(v);
+                }
+            }
+        }
+        let Some(peer_id) = room.lock().unwrap_or_else(|e| e.into_inner()).join_room(req_id, req_room)
+        else {
             let _ = write!(stream, "HTTP/1.1 429 Too Many Requests\r\nContent-Length: 0\r\n\r\n");
             return;
         };
+        let peer_room = room.lock().unwrap_or_else(|e| e.into_inner()).room_of(&peer_id).to_owned();
         let accept = ws_accept_key(ws_key);
         let resp = format!(
             "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\n\r\n"
@@ -375,9 +439,14 @@ fn serve_connection(mut stream: TcpStream, room: Arc<Mutex<Room>>, stop: Arc<Ato
         let _ = ws_write_frame(
             &mut stream,
             1,
-            json!({"type": "welcome", "id": peer_id, "peers": room.lock().unwrap_or_else(|e| e.into_inner()).peer_list()})
-                .to_string()
-                .as_bytes(),
+            json!({
+                "type": "welcome",
+                "id": peer_id,
+                "room": peer_room,
+                "peers": room.lock().unwrap_or_else(|e| e.into_inner()).peer_list_in(&peer_room)
+            })
+            .to_string()
+            .as_bytes(),
             false,
         );
         let _ = stream.set_read_timeout(Some(Duration::from_millis(15)));
@@ -433,9 +502,12 @@ fn serve_connection(mut stream: TcpStream, room: Arc<Mutex<Room>>, stop: Arc<Ato
     let reply = match path {
         "/net/join" => {
             let req_id = payload.get("id").and_then(Value::as_str);
+            let req_room = payload.get("room").and_then(Value::as_str);
             let mut r = room.lock().unwrap_or_else(|e| e.into_inner());
-            if let Some(id) = r.join(req_id) {
-                json!({"ok": true, "id": id, "peers": r.peer_list(), "state": r.state})
+            if let Some(id) = r.join_room(req_id, req_room) {
+                let rn = r.room_of(&id).to_owned();
+                let st = r.room_states.get(&rn).cloned().unwrap_or(Value::Null);
+                json!({"ok": true, "id": id, "room": rn, "peers": r.peer_list_in(&rn), "state": st})
             } else {
                 json!({"ok": false, "error": "full"})
             }
@@ -463,17 +535,28 @@ fn serve_connection(mut stream: TcpStream, room: Arc<Mutex<Room>>, stop: Arc<Ato
     );
 }
 
-/// Native WebSocket peer client (for desktop-to-desktop LAN play and automated tests).
+/// Native WebSocket peer client (for desktop-to-desktop LAN/relay play and automated tests).
 pub struct WsClient {
     pub id: String,
+    pub room: String,
     stream: TcpStream,
     inbox: VecDeque<Value>,
     state: Value,
     peers: Vec<String>,
+    started: Instant,
+    pub rtt_ms: f32,
+    pub jitter_ms: f32,
+    pub tx_count: u64,
+    pub rx_count: u64,
 }
 
 impl WsClient {
+    #[allow(dead_code)]
     pub fn connect(ws_url: &str, requested_id: Option<&str>) -> Result<Self> {
+        Self::connect_room(ws_url, requested_id, None)
+    }
+
+    pub fn connect_room(ws_url: &str, requested_id: Option<&str>, room: Option<&str>) -> Result<Self> {
         let stripped = ws_url.strip_prefix("ws://").context("ws:// URL required")?;
         let (host, path) = stripped.split_once('/').unwrap_or((stripped, "ws"));
         let mut stream = TcpStream::connect(host).context("connect multiplayer server")?;
@@ -482,9 +565,18 @@ impl WsClient {
         let mut key_bytes = [0u8; 16];
         getrandom::fill(&mut key_bytes).map_err(|e| anyhow::anyhow!("{e}"))?;
         let key = STANDARD.encode(key_bytes);
-        let full_path = match requested_id {
-            Some(id) if !id.is_empty() => format!("/{path}?id={id}"),
-            _ => format!("/{path}"),
+        let mut params = Vec::new();
+        if let Some(id) = requested_id.filter(|s| !s.is_empty()) {
+            params.push(format!("id={id}"));
+        }
+        if let Some(rm) = room.filter(|s| !s.is_empty()) {
+            params.push(format!("room={rm}"));
+        }
+        let full_path = if params.is_empty() {
+            format!("/{path}")
+        } else {
+            let sep = if path.contains('?') { "&" } else { "?" };
+            format!("/{path}{sep}{}", params.join("&"))
         };
         write!(
             stream,
@@ -507,27 +599,76 @@ impl WsClient {
         };
         let welcome: Value = serde_json::from_slice(&bytes)?;
         let id = welcome.get("id").and_then(Value::as_str).unwrap_or("p").to_owned();
+        let joined_room = welcome.get("room").and_then(Value::as_str).unwrap_or("main").to_owned();
         let peers = welcome
             .get("peers")
             .and_then(Value::as_array)
             .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect())
             .unwrap_or_default();
         stream.set_read_timeout(Some(Duration::from_millis(2)))?;
-        Ok(Self { id, stream, inbox: VecDeque::new(), state: Value::Null, peers })
+        Ok(Self {
+            id,
+            room: joined_room,
+            stream,
+            inbox: VecDeque::new(),
+            state: Value::Null,
+            peers,
+            started: Instant::now(),
+            rtt_ms: 0.,
+            jitter_ms: 0.,
+            tx_count: 0,
+            rx_count: 0,
+        })
     }
 
     pub fn send_json(&mut self, msg: &Value) -> Result<()> {
         ws_write_frame(&mut self.stream, 1, msg.to_string().as_bytes(), true)?;
+        self.tx_count += 1;
         Ok(())
+    }
+
+    pub fn send_ping(&mut self) -> Result<()> {
+        let ts = self.started.elapsed().as_secs_f64() * 1000.0;
+        self.send_json(&json!({"type": "ping", "ts": ts}))
     }
 
     pub fn poll(&mut self) -> Vec<Value> {
         for _ in 0..32 {
             match ws_read_frame(&mut self.stream) {
                 Ok(Some((1, bytes))) => {
+                    self.rx_count += 1;
                     if let Ok(ev) = serde_json::from_slice::<Value>(&bytes) {
-                        if ev.get("type").and_then(Value::as_str) == Some("state") {
-                            self.state = ev.get("data").cloned().unwrap_or(Value::Null);
+                        match ev.get("type").and_then(Value::as_str) {
+                            Some("pong") => {
+                                if let Some(sent) = ev.get("ts").and_then(Value::as_f64) {
+                                    let now_ms = self.started.elapsed().as_secs_f64() * 1000.0;
+                                    let sample = (now_ms - sent).max(0.) as f32;
+                                    self.jitter_ms =
+                                        self.jitter_ms * 0.75 + (sample - self.rtt_ms).abs() * 0.25;
+                                    self.rtt_ms = if self.rtt_ms == 0. {
+                                        sample
+                                    } else {
+                                        self.rtt_ms * 0.7 + sample * 0.3
+                                    };
+                                }
+                                continue;
+                            }
+                            Some("state") => {
+                                self.state = ev.get("data").cloned().unwrap_or(Value::Null);
+                            }
+                            Some("join") => {
+                                if let Some(who) = ev.get("from").and_then(Value::as_str)
+                                    && !self.peers.iter().any(|p| p == who)
+                                {
+                                    self.peers.push(who.to_owned());
+                                }
+                            }
+                            Some("leave") => {
+                                if let Some(who) = ev.get("from").and_then(Value::as_str) {
+                                    self.peers.retain(|p| p != who);
+                                }
+                            }
+                            _ => {}
                         }
                         self.inbox.push_back(ev);
                     }
@@ -575,23 +716,31 @@ impl NetSession {
             "connect" => {
                 let url = args.get("url").and_then(Value::as_str).unwrap_or("");
                 let req_id = args.get("id").and_then(Value::as_str);
+                let req_room = args.get("room").and_then(Value::as_str);
                 self.server = None;
-                match WsClient::connect(url, req_id) {
+                match WsClient::connect_room(url, req_id, req_room) {
                     Ok(cli) => {
-                        let out = json!({"ok": true, "id": cli.id, "isHost": false, "peers": cli.peers});
+                        let out = json!({"ok": true, "id": cli.id, "room": cli.room, "isHost": false, "peers": cli.peers});
                         self.client = Some(cli);
                         out
                     }
                     Err(e) => json!({"ok": false, "error": e.to_string()}),
                 }
             }
+            "ping" => {
+                if let Some(c) = &mut self.client {
+                    json!(c.send_ping().is_ok())
+                } else {
+                    json!(false)
+                }
+            }
             "status" => {
                 if let Some(s) = &self.server {
-                    json!({"connected": true, "id": s.host_id, "isHost": true, "url": s.url, "wsUrl": s.ws_url, "peers": s.peers()})
+                    json!({"connected": true, "id": s.host_id, "room": "main", "isHost": true, "url": s.url, "wsUrl": s.ws_url, "peers": s.peers(), "rttMs": 0.0, "jitterMs": 0.0})
                 } else if let Some(c) = &self.client {
-                    json!({"connected": true, "id": c.id, "isHost": false, "peers": c.peers})
+                    json!({"connected": true, "id": c.id, "room": c.room, "isHost": false, "peers": c.peers, "rttMs": c.rtt_ms, "jitterMs": c.jitter_ms, "txCount": c.tx_count, "rxCount": c.rx_count})
                 } else {
-                    json!({"connected": false, "id": null, "isHost": false, "peers": []})
+                    json!({"connected": false, "id": null, "room": null, "isHost": false, "peers": [], "rttMs": 0.0, "jitterMs": 0.0})
                 }
             }
             "sync" => {
@@ -717,6 +866,42 @@ mod tests {
         }
         assert_eq!(c1_re.state["wave"], 4);
         assert_eq!(c1_re.state["score"], 250);
+        Ok(())
+    }
+
+    #[test]
+    fn room_isolation_and_rtt_ping_pong_telemetry() -> Result<()> {
+        let srv = MultiplayerServer::start(Ipv4Addr::LOCALHOST, Duration::from_secs(15))?;
+        let mut a1 = WsClient::connect_room(&srv.ws_url, Some("a1"), Some("ALPHA"))?;
+        let mut a2 = WsClient::connect_room(&srv.ws_url, Some("a2"), Some("ALPHA"))?;
+        let mut b1 = WsClient::connect_room(&srv.ws_url, Some("b1"), Some("BETA"))?;
+        assert_eq!(a1.room, "ALPHA");
+        assert_eq!(b1.room, "BETA");
+
+        a1.send_ping()?;
+        a1.send_json(&json!({"type": "broadcast", "data": {"secret": "alpha_only"}}))?;
+        let mut a2_got = false;
+        let mut b1_leaked = false;
+        for _ in 0..20 {
+            a1.poll();
+            for ev in a2.poll() {
+                if ev["data"]["secret"] == "alpha_only" {
+                    a2_got = true;
+                }
+            }
+            for ev in b1.poll() {
+                if ev["data"]["secret"] == "alpha_only" {
+                    b1_leaked = true;
+                }
+            }
+            if a2_got && a1.rx_count > 0 {
+                break;
+            }
+            thread::sleep(Duration::from_millis(12));
+        }
+        assert!(a2_got, "same-room peer did not receive broadcast");
+        assert!(!b1_leaked, "cross-room broadcast leaked into BETA");
+        assert!(a1.rtt_ms >= 0.0 && a1.rx_count >= 1);
         Ok(())
     }
 }
