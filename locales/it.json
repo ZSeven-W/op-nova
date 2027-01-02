@@ -409,6 +409,7 @@
   "Image references unsupported": "Immagini non supportate",
   "Image-{0}": "Immagini-{0}",
   "Images up to 64 MiB, movies up to 1 GiB": "Immagini fino a 64 MB, film fino a 1 GB",
+  "Import .op, GLB, embedded glTF, PNG, JPEG or WebP": "Importa un file .op, GLB, glTF con dati incorporati, PNG, JPEG o WebP",
   "Import image, .op, GLB or glTF…": "Immagini importati, .op, GLB o glTF…",
   "Import model or image": "Modello o immagine di importazione",
   "Import models and images into Spark, then paste the prompt to keep editing.": "Importa modelli e immagini in Spark e incolla il prompt per continuare a modificare.",

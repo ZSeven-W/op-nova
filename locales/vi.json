@@ -409,6 +409,7 @@
   "Image references unsupported": "Không hỗ trợ ảnh",
   "Image-{0}": "Hình ảnh-{0}",
   "Images up to 64 MiB, movies up to 1 GiB": "Hình ảnh lên đến 64 MiB, phim lên đến 1 GiB",
+  "Import .op, GLB, embedded glTF, PNG, JPEG or WebP": "Nhập tệp .op, GLB, glTF có dữ liệu nhúng, PNG, JPEG hoặc WebP",
   "Import image, .op, GLB or glTF…": "Hình ảnh nhập khẩu, .op, GLB hoặc glTF…",
   "Import model or image": "Mô hình hoặc hình ảnh nhập khẩu",
   "Import models and images into Spark, then paste the prompt to keep editing.": "Nhập mô hình và ảnh vào Spark, sau đó dán mô tả để chỉnh sửa tiếp.",

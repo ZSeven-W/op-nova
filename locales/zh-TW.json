@@ -409,6 +409,7 @@
   "Image references unsupported": "不支援參考圖片",
   "Image-{0}": "生成圖-{0}",
   "Images up to 64 MiB, movies up to 1 GiB": "圖片上限 64 MiB，影片上限 1 GiB",
+  "Import .op, GLB, embedded glTF, PNG, JPEG or WebP": "匯入 .op、GLB、內嵌資料的 glTF、PNG、JPEG 或 WebP",
   "Import image, .op, GLB or glTF…": "匯入圖片、.op、GLB 或 glTF…",
   "Import model or image": "匯入模型或圖片",
   "Import models and images into Spark, then paste the prompt to keep editing.": "將模型和圖片匯入 Spark，貼上創意後繼續編輯。",
