@@ -591,6 +591,33 @@ impl ApplicationHandler for Desktop {
                         return;
                     }
                 }
+                WindowEvent::MouseInput { state, button: winit::event::MouseButton::Right, .. } => {
+                    let down = *state == ElementState::Pressed;
+                    host.update_entity(view, |s, _| {
+                        if let Some(m) = s.machine_mut() {
+                            let play = r.contains(self.cursor) && !m.paused && m.end.is_none();
+                            if !down || play {
+                                m.input.rmb = down;
+                            }
+                        }
+                    });
+                    return;
+                }
+                WindowEvent::MouseWheel { delta, .. } => {
+                    let dy = match delta {
+                        winit::event::MouseScrollDelta::LineDelta(_, y) => *y,
+                        winit::event::MouseScrollDelta::PixelDelta(pos) => (pos.y as f32) / 36.0,
+                    };
+                    host.update_entity(view, |s, _| {
+                        if let Some(m) = s.machine_mut()
+                            && r.contains(self.cursor)
+                            && !m.paused
+                            && m.end.is_none()
+                        {
+                            m.input.wheel += dy;
+                        }
+                    });
+                }
                 _ => (),
             }
         }
@@ -904,7 +931,13 @@ impl ApplicationHandler for Desktop {
 }
 
 pub fn capture(lib: Library, out: &str, small: bool, mode: Option<usize>, draft: bool) -> Result<()> {
-    let (w, h) = if small { (1100, 704) } else { (1440, 900) };
+    let (w, h) = if mode == Some(8) {
+        if small { (1152, 648) } else { (1440, 810) }
+    } else if small {
+        (1100, 704)
+    } else {
+        (1440, 900)
+    };
     let mut host = WgpuWindowHost::new_offscreen(w, h, 1.)?;
     let mut studio = Nova::new(lib)?;
     if draft {

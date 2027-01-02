@@ -19,6 +19,7 @@ mod export_i18n;
 mod feedback;
 mod feedback_report;
 mod gamepad;
+mod gltf_normalize;
 mod godot_import;
 mod imported;
 mod level_edit;
