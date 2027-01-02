@@ -123,12 +123,13 @@ function scene3D(canvas, decode, textures = []) {
       uniform vec2 lens;
       uniform bool ortho;
       uniform float lSpan;
-      out vec3 N,C,LND,VD;
+      out vec3 N,C,LND,VD,WP;
       out vec2 UV;
       out float Z;
       void main(){
         mat4 m=root*part;
         vec3 wp=worldPoint(pos);
+        WP=wp;
         VD=eye-wp;
         UV=uv;
         vec3 q=wp-eye;
@@ -176,10 +177,14 @@ function scene3D(canvas, decode, textures = []) {
       uniform sampler2D albedoTex;
       uniform int hasTex;
       uniform vec4 pbr;
-      in vec3 N,C,LND,VD;
+      uniform vec4 uLp[4],uLc[4],uLd[4];
+      uniform int uLn;
+      uniform vec2 uTm;
+      in vec3 N,C,LND,VD,WP;
       in vec2 UV;
       in float Z;
       out vec4 fragColor;
+      vec3 aces(vec3 x){return clamp((x*(2.51*x+0.03))/(x*(2.43*x+0.59)+0.14),0.,1.);}
       float pcf(vec3 p,vec3 n,vec3 l){
         if(p.z<0.||p.z>1.||p.x<0.002||p.x>0.998||p.y<0.002||p.y>0.998)return 0.;
         float bias=max(0.003*(1.-dot(n,l)),0.001);
@@ -209,6 +214,24 @@ function scene3D(canvas, decode, textures = []) {
           vec3 specCol=mix(vec3(1.),baseCol,met)*(spec+fres);
           c=diff+specCol+baseCol*pbr.z;
         }
+        for(int i=0;i<4;i++){
+          if(i>=uLn)break;
+          vec3 toL=uLp[i].xyz-WP;
+          float dist=length(toL);
+          float rad=max(uLp[i].w,0.01);
+          if(dist<rad){
+            vec3 ld=toL/max(dist,0.001);
+            float ndl=max(0.,dot(n,ld));
+            float t=1.-dist/rad;
+            float att=t*t*uLc[i].w;
+            if(uLd[i].w>0.){
+              float cone=dot(-ld,uLd[i].xyz);
+              att*=smoothstep(uLd[i].w,min(0.999,uLd[i].w+0.12),cone);
+            }
+            c+=baseCol*uLc[i].rgb*ndl*att;
+          }
+        }
+        if(uTm.x>0.5){c=aces(c*uTm.y);}
         float f=farFog>0.?smoothstep(0.32*farFog,farFog,Z):0.;
         fragColor=vec4(mix(c,haze,f),clamp(texel.a*pbr.w,0.,1.));
       }`
@@ -274,8 +297,13 @@ function scene3D(canvas, decode, textures = []) {
     "albedoTex",
     "hasTex",
     "pbr",
+    "uLn",
+    "uTm",
   ])
     loc[k] = gl.getUniformLocation(program, k);
+  loc.uLp = gl.getUniformLocation(program, "uLp");
+  loc.uLc = gl.getUniformLocation(program, "uLc");
+  loc.uLd = gl.getUniformLocation(program, "uLd");
   if (shLoc) {
     for (const k of ["root", "part", "swim", "lEye", "lSide", "lUp", "lFwd", "lSpan"])
       shLoc[k] = gl.getUniformLocation(shadowProg, k);
@@ -758,6 +786,39 @@ function scene3D(canvas, decode, textures = []) {
     gl.clearColor(0, 0, 0, 0);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     gl.useProgram(program);
+    if (loc.uLn) {
+      const lp = new Float32Array(16), lc = new Float32Array(16), ld = new Float32Array(16);
+      let ln = 0;
+      let tmOn = 0, tmExp = 1;
+      for (const c of commands) {
+        if (c[0] === "pointLight" && ln < 4) {
+          const col = rgb(c[4] || "#ffffff");
+          lp.set([+c[1] || 0, +c[2] || 0, +c[3] || 0, Math.max(0.1, +c[6] || 14)], ln * 4);
+          lc.set([col[0], col[1], col[2], Math.max(0, +c[5] || 1.4)], ln * 4);
+          ld.set([0, -1, 0, 0], ln * 4);
+          ln++;
+        } else if (c[0] === "spotLight" && ln < 4) {
+          const col = rgb(c[7] || "#ffffff");
+          const dir = unit([+c[4] || 0, +c[5] || -1, +c[6] || 0]);
+          const outerCos = Math.cos((Math.max(2, Math.min(89, +c[10] || 32)) * Math.PI) / 180);
+          lp.set([+c[1] || 0, +c[2] || 0, +c[3] || 0, Math.max(0.1, +c[9] || 18)], ln * 4);
+          lc.set([col[0], col[1], col[2], Math.max(0, +c[8] || 2.0)], ln * 4);
+          ld.set([dir[0], dir[1], dir[2], outerCos], ln * 4);
+          ln++;
+        } else if (c[0] === "sky" && c[1] && typeof c[1] === "object") {
+          if (String(c[1].tonemap || "").toLowerCase() === "aces") tmOn = 1;
+          if (+c[1].exposure > 0.05) tmExp = +c[1].exposure;
+        } else if (c[0] === "tonemap") {
+          tmOn = String(c[1] || "").toLowerCase() === "aces" ? 1 : 0;
+          if (+c[2] > 0.05) tmExp = +c[2];
+        }
+      }
+      gl.uniform1i(loc.uLn, ln);
+      if (loc.uLp) gl.uniform4fv(loc.uLp, lp);
+      if (loc.uLc) gl.uniform4fv(loc.uLc, lc);
+      if (loc.uLd) gl.uniform4fv(loc.uLd, ld);
+      if (loc.uTm) gl.uniform2f(loc.uTm, tmOn, tmExp);
+    }
     gl.uniform3fv(loc.forward, forward);
     gl.uniform3fv(loc.side, side);
     gl.uniform3fv(loc.up, cross(side, forward));

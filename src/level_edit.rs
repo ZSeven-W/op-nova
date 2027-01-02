@@ -5,6 +5,7 @@ use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
+    collections::BTreeMap,
     fs,
     path::{Path, PathBuf},
 };
@@ -44,6 +45,8 @@ pub struct LevelEntity {
     pub role: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub tag: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub parent: String,
     #[serde(default, skip_serializing_if = "Value::is_null")]
     pub props: Value,
 }
@@ -66,6 +69,8 @@ pub struct LevelDoc {
     pub grid_snap: f32,
     #[serde(default)]
     pub entities: Vec<LevelEntity>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub prefabs: BTreeMap<String, Vec<LevelEntity>>,
 }
 
 fn default_version() -> u32 {
@@ -74,7 +79,32 @@ fn default_version() -> u32 {
 
 impl Default for LevelDoc {
     fn default() -> Self {
-        Self { version: 1, grid_snap: 0., entities: Vec::new() }
+        Self { version: 1, grid_snap: 0., entities: Vec::new(), prefabs: BTreeMap::new() }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum GizmoMode {
+    #[default]
+    Move,
+    Rotate,
+    Scale,
+}
+
+impl GizmoMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Move => "move",
+            Self::Rotate => "rotate",
+            Self::Scale => "scale",
+        }
+    }
+    pub fn parse(s: &str) -> Self {
+        match s.to_ascii_lowercase().as_str() {
+            "rotate" | "rot" | "e" => Self::Rotate,
+            "scale" | "r" => Self::Scale,
+            _ => Self::Move,
+        }
     }
 }
 
@@ -86,6 +116,7 @@ pub struct LevelStore {
     next_id: u64,
     pub edit_mode: bool,
     pub selected: Option<String>,
+    pub gizmo_mode: GizmoMode,
 }
 
 impl Default for LevelStore {
@@ -112,6 +143,7 @@ impl LevelStore {
             next_id: 1,
             edit_mode: false,
             selected: None,
+            gizmo_mode: GizmoMode::Move,
         }
     }
 
@@ -130,6 +162,7 @@ impl LevelStore {
             next_id,
             edit_mode: false,
             selected: None,
+            gizmo_mode: GizmoMode::Move,
         }
     }
 
@@ -187,6 +220,7 @@ impl LevelStore {
             color: spec.get("color").and_then(Value::as_str).unwrap_or("#7cc4ff").to_owned(),
             role: spec.get("role").and_then(Value::as_str).unwrap_or("").to_owned(),
             tag: spec.get("tag").and_then(Value::as_str).unwrap_or("").to_owned(),
+            parent: spec.get("parent").and_then(Value::as_str).unwrap_or("").chars().take(32).collect(),
             props: spec.get("props").cloned().unwrap_or(Value::Null),
         };
         self.level.entities.push(ent.clone());
@@ -251,6 +285,9 @@ impl LevelStore {
         if let Some(s) = patch.get("tag").and_then(Value::as_str) {
             e.tag = s.to_owned();
         }
+        if let Some(s) = patch.get("parent").and_then(Value::as_str) {
+            e.parent = s.chars().take(32).collect();
+        }
         if let Some(p) = patch.get("props") {
             e.props = p.clone();
         }
@@ -307,12 +344,106 @@ impl LevelStore {
         let _ = self.save_disk();
     }
 
+    pub fn world_pos(&self, id: &str) -> Option<[f32; 3]> {
+        let mut cur = self.level.entities.iter().find(|e| e.id == id)?;
+        let mut pos = [cur.x, cur.y, cur.z];
+        let mut depth = 0usize;
+        while !cur.parent.is_empty() && depth < 16 {
+            let Some(p) = self.level.entities.iter().find(|e| e.id == cur.parent) else { break };
+            if p.id == id {
+                break;
+            }
+            pos[0] += p.x;
+            pos[1] += p.y;
+            pos[2] += p.z;
+            cur = p;
+            depth += 1;
+        }
+        Some(pos)
+    }
+
+    pub fn prefab_save(&mut self, name: &str, root_id: &str) -> bool {
+        let key: String = name.trim().chars().take(32).collect();
+        if key.is_empty() {
+            return false;
+        }
+        let Some(root) = self.level.entities.iter().find(|e| e.id == root_id).cloned() else {
+            return false;
+        };
+        let mut group = vec![root.clone()];
+        let mut frontier = vec![root.id.clone()];
+        while let Some(pid) = frontier.pop() {
+            for e in &self.level.entities {
+                if e.parent == pid && !group.iter().any(|g| g.id == e.id) {
+                    group.push(e.clone());
+                    frontier.push(e.id.clone());
+                }
+            }
+        }
+        // Normalize root coordinates to origin so prefab spawns cleanly at any target point.
+        let (ox, oy, oz) = (root.x, root.y, root.z);
+        group[0].x = 0.;
+        group[0].y = 0.;
+        group[0].z = 0.;
+        group[0].parent.clear();
+        for item in group.iter_mut().skip(1) {
+            if item.parent.is_empty() {
+                item.x -= ox;
+                item.y -= oy;
+                item.z -= oz;
+            }
+        }
+        self.snapshot_undo();
+        self.level.prefabs.insert(key, group);
+        let _ = self.save_disk();
+        true
+    }
+
+    pub fn prefab_spawn(&mut self, name: &str, x: f32, y: f32, z: f32) -> Result<Vec<LevelEntity>> {
+        let Some(template) = self.level.prefabs.get(name).cloned() else {
+            return Ok(Vec::new());
+        };
+        ensure!(self.level.entities.len() + template.len() <= MAX_ENTITIES, "Entity limit reached");
+        self.snapshot_undo();
+        let g = self.level.grid_snap;
+        let mut id_map = BTreeMap::<String, String>::new();
+        for item in &template {
+            let mut nid = format!("ent_{}", self.next_id);
+            self.next_id += 1;
+            while self.level.entities.iter().any(|e| e.id == nid) || id_map.values().any(|v| v == &nid) {
+                nid = format!("ent_{}", self.next_id);
+                self.next_id += 1;
+            }
+            id_map.insert(item.id.clone(), nid);
+        }
+        let mut spawned = Vec::with_capacity(template.len());
+        for (idx, mut item) in template.into_iter().enumerate() {
+            item.id = id_map.get(&item.id).cloned().unwrap_or(item.id);
+            if idx == 0 {
+                item.x = snap_val(x, g);
+                item.y = snap_val(y, g);
+                item.z = snap_val(z, g);
+                item.parent.clear();
+            } else if let Some(mapped_parent) = id_map.get(&item.parent) {
+                item.parent = mapped_parent.clone();
+            }
+            self.level.entities.push(item.clone());
+            spawned.push(item);
+        }
+        if let Some(first) = spawned.first() {
+            self.selected = Some(first.id.clone());
+        }
+        let _ = self.save_disk();
+        Ok(spawned)
+    }
+
     pub fn pick_2d(&self, mx: f32, my: f32) -> Option<String> {
         for e in self.level.entities.iter().rev() {
+            let wp = self.world_pos(&e.id).unwrap_or([e.x, e.y, e.z]);
             let hit = match e.kind.as_str() {
-                "circle" => (mx - e.x).hypot(my - e.y) <= e.sx.max(12.),
-                "sprite" => (mx - e.x).abs() <= e.sx * 0.5 && (my - e.y).abs() <= e.sy * 0.5,
-                _ => mx >= e.x && mx <= e.x + e.sx && my >= e.y && my <= e.y + e.sy,
+                "circle" => (mx - wp[0]).hypot(my - wp[1]) <= e.sx.max(12.),
+                "sprite" => (mx - wp[0]).abs() <= e.sx * 0.5 && (my - wp[1]).abs() <= e.sy * 0.5,
+                _ => mx >= wp[0] && mx <= wp[0] + e.sx && my >= wp[1] && my <= wp[1] + e.sy,
             };
             if hit {
                 return Some(e.id.clone());
@@ -331,8 +462,10 @@ impl LevelStore {
                 "gridSnap": self.level.grid_snap,
                 "editMode": self.edit_mode,
                 "selected": self.selected,
+                "gizmo": self.gizmo_mode.as_str(),
                 "undoDepth": self.undo.len(),
                 "redoDepth": self.redo.len(),
+                "prefabs": self.level.prefabs.keys().collect::<Vec<_>>(),
                 "entities": self.level.entities,
             }),
             "get" => {
@@ -392,6 +525,31 @@ impl LevelStore {
                 let my = num_opt(args, "y").unwrap_or(0.);
                 json!(self.pick_2d(mx, my))
             }
+            "worldPos" => {
+                let id = args.get("id").and_then(Value::as_str).unwrap_or("");
+                self.world_pos(id).map(|p| json!({"x": p[0], "y": p[1], "z": p[2]})).unwrap_or(Value::Null)
+            }
+            "gizmo" => {
+                if let Some(m) = args.get("mode").and_then(Value::as_str) {
+                    self.gizmo_mode = GizmoMode::parse(m);
+                }
+                json!(self.gizmo_mode.as_str())
+            }
+            "prefabSave" => {
+                let name = args.get("name").and_then(Value::as_str).unwrap_or("");
+                let id = args.get("id").and_then(Value::as_str).unwrap_or("");
+                json!(self.prefab_save(name, id))
+            }
+            "prefabSpawn" => {
+                let name = args.get("name").and_then(Value::as_str).unwrap_or("");
+                let x = num_opt(args, "x").unwrap_or(0.);
+                let y = num_opt(args, "y").unwrap_or(0.);
+                let z = num_opt(args, "z").unwrap_or(0.);
+                self.prefab_spawn(name, x, y, z)
+                    .ok()
+                    .and_then(|v| serde_json::to_value(v).ok())
+                    .unwrap_or_else(|| json!([]))
+            }
             "clear" => {
                 self.snapshot_undo();
                 self.level.entities.clear();
@@ -441,6 +599,24 @@ mod tests {
         assert_eq!(reloaded.level.entities.len(), 2);
         assert_eq!(reloaded.level.entities[0].id, e1.id);
         assert_eq!(reloaded.level.entities[1].id, e2.id);
+        Ok(())
+    }
+
+    #[test]
+    fn level_hierarchy_world_pos_and_prefabs_work() -> Result<()> {
+        let mut st = LevelStore::memory();
+        let ship = st.add(&json!({"id": "ship", "kind": "box", "x": 10, "y": 2, "z": 5}))?;
+        let turret = st.add(
+            &json!({"id": "turret", "kind": "cylinder", "parent": "ship", "x": 1.5, "y": 1.0, "z": -0.5}),
+        )?;
+        assert_eq!(st.world_pos(&ship.id), Some([10., 2., 5.]));
+        assert_eq!(st.world_pos(&turret.id), Some([11.5, 3., 4.5]));
+
+        assert!(st.prefab_save("gunship", "ship"));
+        let spawned = st.prefab_spawn("gunship", 40., 0., 12.)?;
+        assert_eq!(spawned.len(), 2);
+        assert_eq!(spawned[1].parent, spawned[0].id);
+        assert_eq!(st.world_pos(&spawned[1].id), Some([41.5, 1.0, 11.5]));
         Ok(())
     }
 }

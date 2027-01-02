@@ -1461,7 +1461,8 @@ impl Machine {
                     }
                 }
                 "camera" | "box" | "sphere" | "loft" | "ellipsoid" | "swim" | "cylinder" | "cone"
-                | "ring3d" | "model" | "light" | "actor" | "material" | "xr" => true,
+                | "ring3d" | "model" | "light" | "pointLight" | "spotLight" | "sky" | "tonemap"
+                | "actor" | "material" | "xr" => true,
                 "rect" | "strokeRect" | "line" | "sprite" => {
                     c[1].is_number() || kind == "sprite" && c[1].is_string()
                 }
@@ -2082,6 +2083,48 @@ mod tests {
         assert_eq!(m.commands.iter().filter(|c| c[0] == "sphere").count(), 2);
         assert_eq!(m.commands.iter().filter(|c| c[0] == "sprite").count(), 2);
         assert!(m.commands.iter().any(|c| c[0] == "rects" && c[1] == 0 && c[2] == 40));
+        Ok(())
+    }
+
+    #[test]
+    fn tilemap_bake_physics_and_3d_lighting_sky_bridge() -> Result<()> {
+        let p = Program {
+            parameters: vec![],
+            portrait: false,
+            goal: "Tilemap + 3D sky & lights".into(),
+            controls: "Auto".into(),
+            systems: vec!["TileMap".into(), "3D Lights".into()],
+            code: r##"
+                let baked = [];
+                function frame(dt, i, g) {
+                    if (!baked.length) {
+                        g.phys2d.world({ gy: 0 });
+                        g.tilemap.create("lvl", 6, 3, 32, 32, { 1: "#334155", 2: "#22c55e" });
+                        g.tilemap.load("lvl", '######\n#....#\n#GGG.#');
+                        baked = g.tilemap.bakePhysics("lvl", [1, 2]);
+                    }
+                    g.camera(0, 4, 10, 0, 1, 0, 60);
+                    g.sky({ top: "#102050", horizon: "#77aacc", iblIntensity: 0.85, tonemap: "aces", exposure: 1.1 });
+                    g.pointLight(2, 2, 1, "#ff9944", 3.0, 14);
+                    g.spotLight(-2, 4, 2, 1, -1, 0, "#44ddff", 4.0, 18, 30, 16);
+                    g.material({ effect: "water", time: 1.2 });
+                    g.box(0, 0, 0, 8, 0.2, 8, "#2277aa");
+                    const drawn = g.tilemap.draw("lvl");
+                    g.text(`tm:${drawn}:baked:${baked.length}`, 10, 20, 14, "#ffffff");
+                }
+            "##
+            .into(),
+        };
+        let m = Machine::new(&p, &Default::default())?;
+        assert!(m.commands.iter().any(|c| c[0] == "sky"));
+        assert!(m.commands.iter().any(|c| c[0] == "pointLight"));
+        assert!(m.commands.iter().any(|c| c[0] == "spotLight"));
+        // Row 0 = 6 solid tiles (1 run), Row 1 = 2 separate runs, Row 2 = `#GGG` + `#` (2 runs) -> 13 tiles, 5 baked static bodies!
+        assert!(
+            m.commands.iter().any(|c| c[0] == "text" && c[1].as_str() == Some("tm:13:baked:5")),
+            "unexpected tilemap summary: {:?}",
+            m.commands.iter().filter(|c| c[0] == "text").collect::<Vec<_>>()
+        );
         Ok(())
     }
 

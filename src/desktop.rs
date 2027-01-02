@@ -490,6 +490,61 @@ impl ApplicationHandler for Desktop {
                                 if down && !event.repeat {
                                     m.pause(!m.paused)
                                 }
+                            } else if down && m.level.borrow().edit_mode {
+                                let mut lv = m.level.borrow_mut();
+                                let sel = lv.selected.clone();
+                                match code.as_str() {
+                                    "w" if !event.repeat => lv.gizmo_mode = crate::level_edit::GizmoMode::Move,
+                                    "e" if !event.repeat => lv.gizmo_mode = crate::level_edit::GizmoMode::Rotate,
+                                    "r" if !event.repeat => lv.gizmo_mode = crate::level_edit::GizmoMode::Scale,
+                                    "g" if !event.repeat => {
+                                        let next = if lv.level.grid_snap > 0. { 0. } else { 16. };
+                                        lv.set_snap(next);
+                                    }
+                                    "z" if !event.repeat => {
+                                        lv.undo();
+                                    }
+                                    "y" if !event.repeat => {
+                                        lv.redo();
+                                    }
+                                    "d" if !event.repeat => {
+                                        if let Some(id) = sel.as_deref() {
+                                            let _ = lv.duplicate(id, 24., 0., 0.);
+                                        }
+                                    }
+                                    "left" | "right" | "up" | "down" => {
+                                        if let Some(id) = sel.as_deref() {
+                                            let step = lv.level.grid_snap.max(8.);
+                                            let (dx, dy) = match code.as_str() {
+                                                "left" => (-step, 0.),
+                                                "right" => (step, 0.),
+                                                "up" => (0., -step),
+                                                _ => (0., step),
+                                            };
+                                            match lv.gizmo_mode {
+                                                crate::level_edit::GizmoMode::Move => {
+                                                    lv.update(id, &serde_json::json!({"dx": dx, "dy": dy}));
+                                                }
+                                                crate::level_edit::GizmoMode::Rotate => {
+                                                    let cur = lv.level.entities.iter().find(|e| e.id == id).map(|e| e.rz).unwrap_or(0.);
+                                                    let delta = if dx != 0. { dx.signum() * 0.2618 } else { dy.signum() * 0.2618 };
+                                                    lv.update(id, &serde_json::json!({"rz": cur + delta}));
+                                                }
+                                                crate::level_edit::GizmoMode::Scale => {
+                                                    if let Some((sx, sy)) = lv.level.entities.iter().find(|e| e.id == id).map(|e| (e.sx, e.sy)) {
+                                                        lv.update(id, &serde_json::json!({"sx": (sx + dx).max(1.), "sy": (sy - dy).max(1.)}));
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                    _ => {
+                                        drop(lv);
+                                        if !code.is_empty() && !m.paused {
+                                            m.input.key(&code, down);
+                                        }
+                                    }
+                                }
                             } else if !code.is_empty() && !m.paused {
                                 m.input.key(&code, down);
                             }

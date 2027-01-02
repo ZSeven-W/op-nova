@@ -3,8 +3,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 oprev=c0f8433121b75c0845e28c46d870f8fe5f5beb6e
-# Keep Nova's UI on the published Jian snapshot while Studio still pins 0.2.x.
-jianrev=9f041f14a302621ff3158643c58d7cfd6ad02aff
+# Keep Nova's UI on the latest Jian 3D lighting/skybox/IBL/fused-pass snapshot.
+jianrev=ddc0d5a9a6b18ed20c6d1a82b6be1ad97b85a550
 pins="$oprev $jianrev"
 dest=".deps/op"
 if [[ -f "$dest/docs/examples/linked-panel.op" && -f "$dest/vendor/jian/crates/jian-ui/Cargo.toml" &&
