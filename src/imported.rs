@@ -9,6 +9,15 @@ use jian_ui::scene3d::{
 };
 use serde::Serialize;
 use serde_json::Value;
+use std::sync::Mutex;
+
+const POSE_CACHE_MAX: usize = 48;
+
+#[derive(Default)]
+struct PoseCache {
+    entries: std::collections::BTreeMap<(bool, usize, u32), Vec<Object3d>>,
+    order: std::collections::VecDeque<(bool, usize, u32)>,
+}
 
 #[derive(Clone, Debug, Serialize)]
 pub struct ClipMeta {
@@ -27,7 +36,9 @@ struct PartMaterial {
 pub struct Imported {
     pub model: Model3d,
     pub fit: Mat4,
+    pub floor_fit: Mat4,
     pub pieces: Vec<Object3d>,
+    pub floor_pieces: Vec<Object3d>,
     pub names: Vec<String>,
     pub triangles: usize,
     pub clips: usize,
@@ -38,6 +49,7 @@ pub struct Imported {
     pub normal_mapped_parts: usize,
     materials: Vec<PartMaterial>,
     pub swimming: std::sync::OnceLock<Vec<Object3d>>,
+    pose_cache: Mutex<PoseCache>,
 }
 
 pub fn external(name: &str) -> bool {
@@ -71,9 +83,9 @@ fn split_gltf(bytes: &[u8]) -> Option<(Value, Option<&[u8]>)> {
     serde_json::from_slice::<Value>(bytes).ok().map(|j| (j, None))
 }
 
-fn decode_gltf_image(doc: &Value, bin: Option<&[u8]>, image_idx: usize) -> Option<Texture3d> {
+fn decode_gltf_image_raw(doc: &Value, bin: Option<&[u8]>, image_idx: usize) -> Option<Vec<u8>> {
     let img = doc.get("images")?.as_array()?.get(image_idx)?;
-    let raw: Vec<u8> = if let Some(view_idx) = img.get("bufferView").and_then(Value::as_u64) {
+    if let Some(view_idx) = img.get("bufferView").and_then(Value::as_u64) {
         let view = doc.get("bufferViews")?.as_array()?.get(view_idx as usize)?;
         let offset = view.get("byteOffset").and_then(Value::as_u64).unwrap_or(0) as usize;
         let len = view.get("byteLength")?.as_u64()? as usize;
@@ -81,23 +93,53 @@ fn decode_gltf_image(doc: &Value, bin: Option<&[u8]>, image_idx: usize) -> Optio
         if buf_idx == 0
             && let Some(b) = bin
         {
-            b.get(offset..offset.checked_add(len)?)?.to_vec()
+            Some(b.get(offset..offset.checked_add(len)?)?.to_vec())
         } else {
             let uri = doc.get("buffers")?.as_array()?.get(buf_idx)?.get("uri")?.as_str()?;
             let data = uri.strip_prefix("data:")?.split_once(',')?.1;
             let decoded = STANDARD.decode(data).ok()?;
-            decoded.get(offset..offset.checked_add(len)?)?.to_vec()
+            Some(decoded.get(offset..offset.checked_add(len)?)?.to_vec())
         }
     } else if let Some(uri) = img.get("uri").and_then(Value::as_str) {
         let (prefix, content) = uri.strip_prefix("data:")?.split_once(',')?;
         if !prefix.ends_with(";base64") {
             return None;
         }
-        STANDARD.decode(content).ok()?
+        STANDARD.decode(content).ok()
     } else {
-        return None;
-    };
+        None
+    }
+}
+
+fn decode_gltf_image(doc: &Value, bin: Option<&[u8]>, image_idx: usize) -> Option<Texture3d> {
+    let raw = decode_gltf_image_raw(doc, bin, image_idx)?;
     Texture3d::streamed(raw, decode_texture).ok()
+}
+
+/// Sample average `(roughness, metallic)` from a glTF 2.0 `metallicRoughnessTexture`
+/// (green channel = roughness, blue channel = metallic).
+fn sample_metallic_roughness(doc: &Value, bin: Option<&[u8]>, image_idx: usize) -> Option<(f32, f32)> {
+    let raw = decode_gltf_image_raw(doc, bin, image_idx)?;
+    let img = image::load_from_memory(&raw).ok()?.to_rgba8();
+    let pixels = img.as_raw();
+    let total = pixels.len() / 4;
+    if total == 0 {
+        return None;
+    }
+    let step = (total / 4096).max(1);
+    let mut g_sum = 0u64;
+    let mut b_sum = 0u64;
+    let mut count = 0u64;
+    for i in (0..total).step_by(step) {
+        g_sum += pixels[i * 4 + 1] as u64;
+        b_sum += pixels[i * 4 + 2] as u64;
+        count += 1;
+    }
+    if count == 0 {
+        return None;
+    }
+    let denom = (count * 255) as f32;
+    Some(((g_sum as f32 / denom).clamp(0.08, 1.0), (b_sum as f32 / denom).clamp(0.0, 1.0)))
 }
 
 /// Walk the glTF active scene in the exact same order as `jian_ui::scene3d::Model3d`
@@ -162,6 +204,7 @@ fn extract_materials(bytes: &[u8], part_count: usize) -> Vec<PartMaterial> {
     }
 
     let mut normal_cache = std::collections::BTreeMap::<usize, Option<Texture3d>>::new();
+    let mut rm_cache = std::collections::BTreeMap::<usize, Option<(f32, f32)>>::new();
     let mut out = Vec::with_capacity(part_count);
 
     for (ni, node) in nodes.iter().enumerate() {
@@ -193,18 +236,36 @@ fn extract_materials(bytes: &[u8], part_count: usize) -> Vec<PartMaterial> {
                 let pbr = m.get("pbrMetallicRoughness");
                 let has_metallic = pbr.and_then(|p| p.get("metallicFactor")).is_some();
                 let has_roughness = pbr.and_then(|p| p.get("roughnessFactor")).is_some();
-                let metallic = pbr
+                let rm_sample = pbr
+                    .and_then(|p| p.get("metallicRoughnessTexture"))
+                    .and_then(|t| t.get("index"))
+                    .and_then(Value::as_u64)
+                    .and_then(|ti| textures?.get(ti as usize))
+                    .and_then(|t| t.get("source"))
+                    .and_then(Value::as_u64)
+                    .and_then(|si| {
+                        *rm_cache
+                            .entry(si as usize)
+                            .or_insert_with(|| sample_metallic_roughness(&doc, bin, si as usize))
+                    });
+                let default_m = if rm_sample.is_some() { 1.0 } else { 0.0 };
+                let default_r = if rm_sample.is_some() { 1.0 } else { 0.75 };
+                let mut metallic = pbr
                     .and_then(|p| p.get("metallicFactor"))
                     .and_then(Value::as_f64)
                     .map(|v| v as f32)
-                    .unwrap_or(if pbr.is_some() { 0.0 } else { 0.0 })
+                    .unwrap_or(default_m)
                     .clamp(0., 1.);
-                let roughness = pbr
+                let mut roughness = pbr
                     .and_then(|p| p.get("roughnessFactor"))
                     .and_then(Value::as_f64)
                     .map(|v| v as f32)
-                    .unwrap_or(0.75)
+                    .unwrap_or(default_r)
                     .clamp(0., 1.);
+                if let Some((tex_r, tex_m)) = rm_sample {
+                    roughness = (roughness * tex_r).clamp(0.08, 1.0);
+                    metallic = (metallic * tex_m).clamp(0.0, 1.0);
+                }
                 let emission = m
                     .get("emissiveFactor")
                     .and_then(Value::as_array)
@@ -268,6 +329,7 @@ fn extract_materials(bytes: &[u8], part_count: usize) -> Vec<PartMaterial> {
 
                 let has_any_pbr = has_metallic
                     || has_roughness
+                    || rm_sample.is_some()
                     || emission > 0.
                     || opacity < 0.999
                     || normal_map.is_some()
@@ -360,20 +422,73 @@ impl Imported {
         seconds: f32,
         looping: bool,
     ) -> Result<Vec<Object3d>> {
+        self.pose_clip_with_fit(self.fit, clip_name, clip_index, seconds, looping)
+    }
+
+    /// Evaluate an animated pose normalized with ground-contact bottom pivot (`y = 0` at feet/base,
+    /// vertical span = `258.0` units so `scale = height_meters / 258.0`).
+    pub fn pose_clip_floor(
+        &self,
+        clip_name: Option<&str>,
+        clip_index: Option<usize>,
+        seconds: f32,
+        looping: bool,
+    ) -> Result<Vec<Object3d>> {
+        self.pose_clip_with_fit(self.floor_fit, clip_name, clip_index, seconds, looping)
+    }
+
+    fn pose_clip_with_fit(
+        &self,
+        fit: Mat4,
+        clip_name: Option<&str>,
+        clip_index: Option<usize>,
+        seconds: f32,
+        looping: bool,
+    ) -> Result<Vec<Object3d>> {
+        let floor_mode = fit == self.floor_fit;
         let Some(idx) = self.resolve_clip(clip_name, clip_index) else {
-            return Ok(self.pieces.clone());
+            return Ok(if floor_mode { self.floor_pieces.clone() } else { self.pieces.clone() });
         };
         let playback = if looping { Playback3d::Loop } else { Playback3d::Once };
         let t = if seconds.is_finite() { seconds } else { 0. };
-        let mut posed = self.model.pose(0, self.fit, Some(idx), t, playback).map_err(anyhow::Error::msg)?;
+        let dur = self.clip_metas.get(idx).map(|c| c.duration).unwrap_or(0.);
+        let wrapped =
+            if dur > 1e-4 { if looping { t.rem_euclid(dur) } else { t.clamp(0., dur) } } else { 0. };
+        let hz = if dur > 8.0 { 12.0_f32 } else { 24.0_f32 };
+        let bucket = (wrapped * hz).round() as u32;
+        let key = (floor_mode, idx, bucket);
+        if let Ok(cache) = self.pose_cache.lock()
+            && let Some(hit) = cache.entries.get(&key)
+        {
+            return Ok(hit.clone());
+        }
+        let quantized_t = if dur > 1e-4 { (bucket as f32 / hz).min(dur) } else { 0. };
+        let mut posed =
+            self.model.pose(0, fit, Some(idx), quantized_t, playback).map_err(anyhow::Error::msg)?;
         for ((o, name), mat) in posed.iter_mut().zip(&self.names).zip(&self.materials) {
             apply_material(o, name, mat)?;
+        }
+        if let Ok(mut cache) = self.pose_cache.lock() {
+            if !cache.entries.contains_key(&key) {
+                while cache.order.len() >= POSE_CACHE_MAX {
+                    if let Some(old) = cache.order.pop_front() {
+                        cache.entries.remove(&old);
+                    }
+                }
+                cache.order.push_back(key);
+                cache.entries.insert(key, posed.clone());
+            }
         }
         Ok(posed)
     }
 }
 
 pub fn load(bytes: &[u8]) -> Result<Imported> {
+    let normalized = crate::gltf_normalize::normalize_glb(bytes).context(tr(
+        "请使用自包含、未压缩的 GLB 或 glTF 2.0",
+        "Use a self-contained, uncompressed GLB or glTF 2.0 file",
+    ))?;
+    let bytes = normalized.as_ref();
     let model = Model3d::from_bytes(bytes).map_err(anyhow::Error::msg).context(tr(
         "请使用自包含、未压缩的 GLB 或 glTF 2.0",
         "Use a self-contained, uncompressed GLB or glTF 2.0 file",
@@ -402,10 +517,18 @@ pub fn load(bytes: &[u8]) -> Result<Imported> {
         tr("空模型或尺寸无效", "Empty model or invalid size")
     );
     let fit = Mat4::from_scale(Vec3::splat(258. / size)) * Mat4::from_translation(-(low + high) * 0.5);
+    let height_span = (high.y - low.y).max(size * 0.1).max(1e-4);
+    let floor_fit = Mat4::from_scale(Vec3::splat(258. / height_span))
+        * Mat4::from_translation(Vec3::new(-(low.x + high.x) * 0.5, -low.y, -(low.z + high.z) * 0.5));
     let names: Vec<String> = model.part_names().map(str::to_owned).collect();
     let materials = extract_materials(bytes, pieces.len());
+    let mut floor_pieces = pieces.clone();
     for ((o, name), mat) in pieces.iter_mut().zip(&names).zip(&materials) {
         o.transform = fit * o.transform;
+        apply_material(o, name, mat)?;
+    }
+    for ((o, name), mat) in floor_pieces.iter_mut().zip(&names).zip(&materials) {
+        o.transform = floor_fit * o.transform;
         apply_material(o, name, mat)?;
     }
     let clip_metas = model
@@ -432,8 +555,11 @@ pub fn load(bytes: &[u8]) -> Result<Imported> {
         normal_mapped_parts,
         model,
         fit,
+        floor_fit,
         pieces,
+        floor_pieces,
         swimming: Default::default(),
+        pose_cache: Mutex::new(PoseCache::default()),
         triangles,
         names,
         materials,

@@ -591,6 +591,33 @@ impl ApplicationHandler for Desktop {
                         return;
                     }
                 }
+                WindowEvent::MouseInput { state, button: winit::event::MouseButton::Right, .. } => {
+                    let down = *state == ElementState::Pressed;
+                    host.update_entity(view, |s, _| {
+                        if let Some(m) = s.machine_mut() {
+                            let play = r.contains(self.cursor) && !m.paused && m.end.is_none();
+                            if !down || play {
+                                m.input.rmb = down;
+                            }
+                        }
+                    });
+                    return;
+                }
+                WindowEvent::MouseWheel { delta, .. } => {
+                    let dy = match delta {
+                        winit::event::MouseScrollDelta::LineDelta(_, y) => *y,
+                        winit::event::MouseScrollDelta::PixelDelta(pos) => (pos.y as f32) / 36.0,
+                    };
+                    host.update_entity(view, |s, _| {
+                        if let Some(m) = s.machine_mut()
+                            && r.contains(self.cursor)
+                            && !m.paused
+                            && m.end.is_none()
+                        {
+                            m.input.wheel += dy;
+                        }
+                    });
+                }
                 _ => (),
             }
         }

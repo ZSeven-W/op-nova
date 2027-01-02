@@ -4,10 +4,387 @@ use crate::ui::program_ui::{color, number};
 use anyhow::{Result, ensure};
 use jian_ui::scene3d::{
     Camera3d, EulerRot, Finish3d, Mat4, Mesh3d, Object3d, PointLight3d, Quat, Reflectance3d, Scene3d,
-    Sky3d, SurfaceOptics, Tonemap3d, Vec3,
+    Sky3d, SurfaceOptics, Texture3d, Tonemap3d, Vec3,
 };
 use serde_json::Value;
-use std::{collections::BTreeMap, sync::OnceLock};
+use std::{cell::RefCell, collections::BTreeMap, sync::OnceLock};
+
+thread_local! {
+    static TERRAINS: RefCell<BTreeMap<String, Mesh3d>> = const { RefCell::new(BTreeMap::new()) };
+}
+
+fn tile_hash(ix: i32, iy: i32, period: i32, seed: u32) -> f32 {
+    let x = ix.rem_euclid(period) as u32;
+    let y = iy.rem_euclid(period) as u32;
+    let mut h =
+        x.wrapping_mul(374_761_393) ^ y.wrapping_mul(668_265_263) ^ seed.wrapping_mul(2_246_822_519);
+    h = (h ^ (h >> 13)).wrapping_mul(1_274_126_177);
+    ((h ^ (h >> 16)) & 0xffff) as f32 / 65535.0
+}
+
+fn tile_noise(u: f32, v: f32, period: i32, seed: u32) -> f32 {
+    let fx = u * period as f32;
+    let fy = v * period as f32;
+    let ix = fx.floor() as i32;
+    let iy = fy.floor() as i32;
+    let tx = fx - ix as f32;
+    let ty = fy - iy as f32;
+    let sx = tx * tx * (3. - 2. * tx);
+    let sy = ty * ty * (3. - 2. * ty);
+    let a = tile_hash(ix, iy, period, seed);
+    let b = tile_hash(ix + 1, iy, period, seed);
+    let c = tile_hash(ix, iy + 1, period, seed);
+    let d = tile_hash(ix + 1, iy + 1, period, seed);
+    let ab = a + (b - a) * sx;
+    let cd = c + (d - c) * sx;
+    ab + (cd - ab) * sy
+}
+
+/// Seamless 256x256 stylized painterly meadow/stone detail albedo + normal map for open-world terrain.
+fn terrain_detail_textures() -> &'static (Texture3d, Texture3d) {
+    static TEX: OnceLock<(Texture3d, Texture3d)> = OnceLock::new();
+    TEX.get_or_init(|| {
+        const S: usize = 256;
+        let mut hmap = vec![0.0_f32; S * S];
+        let mut albedo = vec![255u8; S * S * 4];
+        for y in 0..S {
+            let v = y as f32 / S as f32;
+            for x in 0..S {
+                let u = x as f32 / S as f32;
+                let macro_n = tile_noise(u, v, 8, 11);
+                let med_n = tile_noise(u, v, 20, 29);
+                // Directional painterly grass-blade strokes
+                let blade_a = tile_noise(u, v, 48, 53);
+                let blade_b =
+                    ((u * 14.0 + v * 3.0 + macro_n * 0.7) * std::f32::consts::TAU).sin() * 0.5 + 0.5;
+                let fine = tile_noise(u, v, 64, 97);
+                let h = macro_n * 0.34 + med_n * 0.30 + blade_a * 0.22 + blade_b * 0.08 + fine * 0.06;
+                hmap[y * S + x] = h;
+                // High-key modulation [0.82 .. 1.00] preserves authored biome vertex hues while adding crisp brushwork
+                let shade = 0.82 + h * 0.18;
+                let warm = (blade_a - 0.5) * 0.06;
+                let idx = (y * S + x) * 4;
+                albedo[idx] = ((shade + warm).clamp(0.76, 1.0) * 255.0) as u8;
+                albedo[idx + 1] = ((shade + warm * 0.5).clamp(0.78, 1.0) * 255.0) as u8;
+                albedo[idx + 2] = ((shade - warm * 0.6).clamp(0.75, 1.0) * 255.0) as u8;
+                albedo[idx + 3] = 255;
+            }
+        }
+        let mut normal = vec![255u8; S * S * 4];
+        for y in 0..S {
+            let ym = (y + S - 1) % S;
+            let yp = (y + 1) % S;
+            for x in 0..S {
+                let xm = (x + S - 1) % S;
+                let xp = (x + 1) % S;
+                let dx = (hmap[y * S + xm] - hmap[y * S + xp]) * 2.4;
+                let dy = (hmap[ym * S + x] - hmap[yp * S + x]) * 2.4;
+                let n = Vec3::new(dx, dy, 1.0).normalize_or_zero();
+                let idx = (y * S + x) * 4;
+                normal[idx] = ((n.x * 0.5 + 0.5).clamp(0., 1.) * 255.0) as u8;
+                normal[idx + 1] = ((n.y * 0.5 + 0.5).clamp(0., 1.) * 255.0) as u8;
+                normal[idx + 2] = ((n.z * 0.5 + 0.5).clamp(0., 1.) * 255.0) as u8;
+                normal[idx + 3] = 255;
+            }
+        }
+        (
+            Texture3d::from_rgba8(S as u32, S as u32, albedo).expect("terrain albedo"),
+            Texture3d::from_rgba8(S as u32, S as u32, normal).expect("terrain normal"),
+        )
+    })
+}
+
+/// Seamless 256x256 stylized shimmering water caustic + ripple normal map.
+fn water_detail_textures() -> &'static (Texture3d, Texture3d) {
+    static TEX: OnceLock<(Texture3d, Texture3d)> = OnceLock::new();
+    TEX.get_or_init(|| {
+        const S: usize = 256;
+        let mut hmap = vec![0.0_f32; S * S];
+        let mut albedo = vec![255u8; S * S * 4];
+        for y in 0..S {
+            let v = y as f32 / S as f32;
+            for x in 0..S {
+                let u = x as f32 / S as f32;
+                let n1 = tile_noise(u, v, 8, 211);
+                let n2 = tile_noise(u, v, 16, 307);
+                let w1 = ((u * 6.0 + v * 2.0 + n1 * 0.9) * std::f32::consts::TAU).sin();
+                let w2 = ((v * 7.0 - u * 3.0 + n2 * 0.8) * std::f32::consts::TAU).cos();
+                let h = 0.5 + 0.28 * w1 + 0.22 * w2;
+                hmap[y * S + x] = h;
+                // Crisp sunlit caustic filaments along wave interference ridges
+                let ridge = (1.0 - (w1 + w2).abs().min(1.0)).powf(3.2);
+                let sparkle = (n2 * ridge).clamp(0., 1.);
+                let idx = (y * S + x) * 4;
+                albedo[idx] = ((0.76 + sparkle * 0.24).clamp(0., 1.) * 255.0) as u8;
+                albedo[idx + 1] = ((0.88 + sparkle * 0.12).clamp(0., 1.) * 255.0) as u8;
+                albedo[idx + 2] = ((0.94 + sparkle * 0.06).clamp(0., 1.) * 255.0) as u8;
+                albedo[idx + 3] = 255;
+            }
+        }
+        let mut normal = vec![255u8; S * S * 4];
+        for y in 0..S {
+            let ym = (y + S - 1) % S;
+            let yp = (y + 1) % S;
+            for x in 0..S {
+                let xm = (x + S - 1) % S;
+                let xp = (x + 1) % S;
+                let dx = (hmap[y * S + xm] - hmap[y * S + xp]) * 3.4;
+                let dy = (hmap[ym * S + x] - hmap[yp * S + x]) * 3.4;
+                let n = Vec3::new(dx, dy, 1.0).normalize_or_zero();
+                let idx = (y * S + x) * 4;
+                normal[idx] = ((n.x * 0.5 + 0.5).clamp(0., 1.) * 255.0) as u8;
+                normal[idx + 1] = ((n.y * 0.5 + 0.5).clamp(0., 1.) * 255.0) as u8;
+                normal[idx + 2] = ((n.z * 0.5 + 0.5).clamp(0., 1.) * 255.0) as u8;
+                normal[idx + 3] = 255;
+            }
+        }
+        (
+            Texture3d::from_rgba8(S as u32, S as u32, albedo).expect("water albedo"),
+            Texture3d::from_rgba8(S as u32, S as u32, normal).expect("water normal"),
+        )
+    })
+}
+
+fn lerp_rgb(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
+    let u = t.clamp(0., 1.);
+    [a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u, a[2] + (b[2] - a[2]) * u]
+}
+
+fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
+    let t = ((x - e0) / (e1 - e0).max(1e-5)).clamp(0., 1.);
+    t * t * (3. - 2. * t)
+}
+
+/// Register a cached heightfield terrain mesh once from JS (`Float32Array` heights + optional RGBA colors).
+/// Uses upward `+Y` winding, smooth central-difference normals, biome vertex colors (4th byte = 0 so
+/// Jian's strand channel stays disabled), and curvature-based ambient occlusion.
+#[allow(clippy::too_many_arguments)]
+pub fn register_terrain(
+    id: &str,
+    cols: usize,
+    rows: usize,
+    cell: f32,
+    ox: f32,
+    oz: f32,
+    heights: &[f32],
+    colors: Option<&[[u8; 4]]>,
+    water_y: f32,
+) -> Result<()> {
+    ensure!(
+        !id.is_empty()
+            && (2..=193).contains(&cols)
+            && (2..=193).contains(&rows)
+            && cell.is_finite()
+            && cell > 0.01
+            && ox.is_finite()
+            && oz.is_finite()
+            && heights.len() >= cols * rows,
+        "invalid terrain parameters"
+    );
+    let n = cols * rows;
+    let h_at = |x: usize, z: usize| -> f32 {
+        let v = heights[z * cols + x];
+        if v.is_finite() { v } else { 0. }
+    };
+    let mut positions = Vec::with_capacity(n);
+    let mut normals = Vec::with_capacity(n);
+    let mut uvs = Vec::with_capacity(n);
+    let mut vcolors = Vec::with_capacity(n);
+    let mut occlusion = Vec::with_capacity(n);
+    let mut indices = Vec::with_capacity((cols - 1) * (rows - 1) * 6);
+    let custom_colors = colors.filter(|c| c.len() >= n);
+
+    for z in 0..rows {
+        let zm = z.saturating_sub(1);
+        let zp = (z + 1).min(rows - 1);
+        for x in 0..cols {
+            let xm = x.saturating_sub(1);
+            let xp = (x + 1).min(cols - 1);
+            let h = h_at(x, z);
+            let wx = ox + x as f32 * cell;
+            let wz = oz + z as f32 * cell;
+            positions.push([wx, h, wz]);
+            uvs.push([wx * 0.24, wz * 0.24]);
+
+            let hl = h_at(xm, z);
+            let hr = h_at(xp, z);
+            let hu = h_at(x, zm);
+            let hd = h_at(x, zp);
+            let dx_span = if xm == xp { cell } else { (xp - xm) as f32 * cell };
+            let dz_span = if zm == zp { cell } else { (zp - zm) as f32 * cell };
+            let nrm = Vec3::new((hl - hr) / dx_span, 1.0, (hu - hd) / dz_span).normalize_or_zero();
+            let nrm = if nrm == Vec3::ZERO { Vec3::Y } else { nrm };
+            normals.push([nrm.x, nrm.y, nrm.z]);
+
+            let avg = (hl + hr + hu + hd) * 0.25;
+            let curv = (h - avg) / cell;
+            let ao = (0.94 + curv * 0.32).clamp(0.72, 1.0);
+            occlusion.push(ao);
+
+            let rgba = if let Some(cc) = custom_colors {
+                let c = cc[z * cols + x];
+                // Keep 4th byte 0 (Jian treats color[3] as strand/fur density, not alpha).
+                [c[0], c[1], c[2], 0]
+            } else {
+                let slope = 1. - nrm.y.clamp(0., 1.);
+                let wave = ((wx * 0.10).sin() * (wz * 0.12).cos() + (wx * 0.042 - wz * 0.052).sin()) * 0.5;
+                let meadow_a = [68., 146., 58.];
+                let meadow_b = [110., 176., 66.];
+                let sunlit_meadow = [134., 184., 74.];
+                let highland = [114., 162., 76.];
+                let sand = [194., 178., 132.];
+                let bed = [56., 108., 118.];
+                let cliff = [136., 132., 122.];
+                let dark_rock = [86., 86., 84.];
+
+                let mut rgb = lerp_rgb(meadow_a, meadow_b, 0.5 + wave * 0.5);
+                let sun_patch = smoothstep(0.15, 0.78, (wx * 0.032 + wz * 0.028).sin() * 0.5 + 0.5);
+                rgb = lerp_rgb(rgb, sunlit_meadow, sun_patch * 0.35);
+                let high_t = smoothstep(water_y + 8., water_y + 20., h);
+                rgb = lerp_rgb(rgb, highland, high_t * 0.5);
+
+                let shore_t = 1. - smoothstep(water_y - 0.15, water_y + 0.42, h);
+                rgb = lerp_rgb(rgb, sand, shore_t);
+                let deep_t = 1. - smoothstep(water_y - 2.6, water_y - 0.25, h);
+                rgb = lerp_rgb(rgb, bed, deep_t);
+
+                let rock_t = smoothstep(0.15, 0.32, slope);
+                let rock_col = lerp_rgb(cliff, dark_rock, smoothstep(0.32, 0.62, slope));
+                rgb = lerp_rgb(rgb, rock_col, rock_t);
+
+                [
+                    rgb[0].clamp(0., 255.) as u8,
+                    rgb[1].clamp(0., 255.) as u8,
+                    rgb[2].clamp(0., 255.) as u8,
+                    0,
+                ]
+            };
+            vcolors.push(rgba);
+        }
+    }
+
+    for z in 0..(rows - 1) {
+        for x in 0..(cols - 1) {
+            let a = (z * cols + x) as u32;
+            let b = a + 1;
+            let c = a + cols as u32;
+            let d = c + 1;
+            // Counter-clockwise from +Y so face normals point upward.
+            indices.extend_from_slice(&[a, c, b, b, c, d]);
+        }
+    }
+
+    let (detail_albedo, detail_normal) = terrain_detail_textures();
+    let mesh = Mesh3d::new(positions, indices)
+        .map_err(anyhow::Error::msg)?
+        .with_normals(normals)
+        .map_err(anyhow::Error::msg)?
+        .with_uvs(uvs)
+        .map_err(anyhow::Error::msg)?
+        .with_texture(detail_albedo.clone())
+        .map_err(anyhow::Error::msg)?
+        .with_colors(vcolors)
+        .map_err(anyhow::Error::msg)?
+        .with_occlusion(occlusion)
+        .map_err(anyhow::Error::msg)?
+        .with_finish(Finish3d {
+            metallic: 0.0,
+            roughness: 0.88,
+            emission: 0.0,
+            opacity: 1.0,
+            normal_scale: 0.42,
+            normal_map: Some(detail_normal.clone()),
+        })
+        .map_err(anyhow::Error::msg)?
+        .with_reflectance(Reflectance3d { specular: 0.24, ..Default::default() })
+        .map_err(anyhow::Error::msg)?;
+
+    TERRAINS.with_borrow_mut(|map| {
+        if map.len() >= 16 && !map.contains_key(id) {
+            map.clear();
+        }
+        map.insert(id.to_owned(), mesh);
+    });
+    Ok(())
+}
+
+fn terrain_mesh(id: &str) -> Option<Mesh3d> {
+    TERRAINS.with_borrow(|map| map.get(id).cloned())
+}
+
+fn water_mesh(w: f32, d: f32, time: f32, opacity: f32) -> Result<Mesh3d> {
+    const SEG: usize = 24;
+    let cols = SEG + 1;
+    let n = cols * cols;
+    let mut positions = Vec::with_capacity(n);
+    let mut normals = Vec::with_capacity(n);
+    let mut uvs = Vec::with_capacity(n);
+    let mut colors = Vec::with_capacity(n);
+    let mut indices = Vec::with_capacity(SEG * SEG * 6);
+    let amp = 0.09_f32;
+    let fx = 0.28_f32;
+    let fz = 0.24_f32;
+
+    for iz in 0..cols {
+        let vz = iz as f32 / SEG as f32 - 0.5;
+        let lz = vz * d;
+        for ix in 0..cols {
+            let vx = ix as f32 / SEG as f32 - 0.5;
+            let lx = vx * w;
+            let p1 = lx * fx + time * 1.45 + lz * 0.11;
+            let p2 = lz * fz - time * 1.15 - lx * 0.09;
+            let y = (p1.sin() * 0.62 + p2.cos() * 0.38) * amp;
+            let dydx = (p1.cos() * fx * 0.62 + p2.sin() * 0.09 * 0.38) * amp;
+            let dydz = (p1.cos() * 0.11 * 0.62 - p2.sin() * fz * 0.38) * amp;
+            let nrm = Vec3::new(-dydx, 1.0, -dydz).normalize_or_zero();
+            positions.push([lx, y, lz]);
+            normals.push([nrm.x, nrm.y, nrm.z]);
+            uvs.push([lx * 0.13 + time * 0.032, lz * 0.13 - time * 0.024]);
+            let crest = ((y / amp) * 0.5 + 0.5).clamp(0., 1.);
+            let r = (196. + crest * 54.).clamp(0., 255.) as u8;
+            let g = (232. + crest * 23.).clamp(0., 255.) as u8;
+            let b = (244. + crest * 11.).clamp(0., 255.) as u8;
+            colors.push([r, g, b, 0]);
+        }
+    }
+    for iz in 0..SEG {
+        for ix in 0..SEG {
+            let a = (iz * cols + ix) as u32;
+            let b = a + 1;
+            let c = a + cols as u32;
+            let d_idx = c + 1;
+            indices.extend_from_slice(&[a, c, b, b, c, d_idx]);
+        }
+    }
+    let (water_albedo, water_normal) = water_detail_textures();
+    Mesh3d::new(positions, indices)
+        .map_err(anyhow::Error::msg)?
+        .with_normals(normals)
+        .map_err(anyhow::Error::msg)?
+        .with_uvs(uvs)
+        .map_err(anyhow::Error::msg)?
+        .with_texture(water_albedo.clone())
+        .map_err(anyhow::Error::msg)?
+        .with_colors(colors)
+        .map_err(anyhow::Error::msg)?
+        .with_finish(Finish3d {
+            metallic: 0.10,
+            roughness: 0.07,
+            emission: 0.04,
+            opacity: opacity.clamp(0.25, 0.96),
+            normal_scale: 0.65,
+            normal_map: Some(water_normal.clone()),
+        })
+        .map_err(anyhow::Error::msg)?
+        .with_reflectance(Reflectance3d {
+            specular: 1.0,
+            clearcoat: 0.94,
+            coat_roughness: 0.05,
+            ..Default::default()
+        })
+        .map_err(anyhow::Error::msg)
+        .map(|m| m.with_optics(SurfaceOptics::Nacre))
+}
 fn vec3(v: &Value, start: usize) -> Vec3 {
     Vec3::new(number(&v[start]), number(&v[start + 1]), number(&v[start + 2]))
 }
@@ -116,7 +493,7 @@ fn ring3d_mesh() -> Mesh3d {
     static RING: OnceLock<Mesh3d> = OnceLock::new();
     RING.get_or_init(|| {
         const SEG: u32 = 28;
-        const INNER: f32 = 0.78;
+        const INNER: f32 = 0.84;
         let mut pos = vec![];
         let mut norm = vec![];
         let mut idx = vec![];
@@ -436,6 +813,8 @@ pub fn build_eye(
     let mut mat_override: Option<MaterialOverride> = None;
     let mut frustum: Option<Frustum3d> = None;
     let mut triangles = 0;
+    let mut shadow_span: f32 = 45.;
+    let mut explicit_shadow_span = false;
     for v in commands {
         match v[0].as_str() {
             Some("material") => {
@@ -547,6 +926,50 @@ pub fn build_eye(
                 if number(&v[6]) > 0. {
                     scene.fog = Some((color(&v[5]), number(&v[6]) * 0.32, number(&v[6])));
                 }
+                let span = number(&v[7]);
+                if span > 8. {
+                    shadow_span = span.clamp(12., 180.);
+                    explicit_shadow_span = true;
+                }
+            }
+            Some("terrain") => {
+                let id = v[1].as_str().unwrap_or("");
+                if let Some(base_mesh) = terrain_mesh(id) {
+                    let mesh = apply_override(base_mesh, mat_override.as_ref())?;
+                    triangles += mesh.indices().len() / 3;
+                    let tint = if v[2].is_string() { color(&v[2]) } else { jian_ui::Color::WHITE };
+                    scene.objects.push(Object3d::new(
+                        scene.objects.len() as u64,
+                        mesh,
+                        Mat4::IDENTITY,
+                        tint,
+                    ));
+                    if !explicit_shadow_span {
+                        shadow_span = shadow_span.max(76.);
+                    }
+                }
+            }
+            Some("water") => {
+                let center = vec3(v, 1);
+                let w = number(&v[4]);
+                let d = number(&v[5]);
+                if w > 0.1 && d > 0.1 {
+                    let tint = if v[6].is_string() {
+                        color(&v[6])
+                    } else {
+                        color(&Value::String("#2e96b8".into()))
+                    };
+                    let time = number(&v[7]);
+                    let opacity = v.get(8).and_then(Value::as_f64).map(|x| x as f32).unwrap_or(0.78);
+                    let mesh = apply_override(water_mesh(w, d, time, opacity)?, mat_override.as_ref())?;
+                    triangles += mesh.indices().len() / 3;
+                    scene.objects.push(Object3d::new(
+                        scene.objects.len() as u64,
+                        mesh,
+                        Mat4::from_translation(center),
+                        tint,
+                    ));
+                }
             }
             Some("loft") => {
                 let mesh = apply_override(loft(&v[4])?, mat_override.as_ref())?;
@@ -630,9 +1053,22 @@ pub fn build_eye(
                     crate::i18n::tr("3D 场景的几何体过多", "3D scene exceeds geometry budget")
                 );
             }
-            Some("model" | "swim") => {
+            Some("model" | "modelFloor" | "swim") => {
                 let key = v[1].as_str().unwrap_or("");
                 let Some(media) = assets.get(key) else { continue };
+                let pos_world = vec3(v, 2);
+                let size_m = number(&v[5]).abs();
+                if size_m <= 1e-4 {
+                    continue;
+                }
+                let floor_grounded = v[0] == "modelFloor";
+                let bound_center =
+                    if floor_grounded { pos_world + Vec3::new(0., size_m * 0.5, 0.) } else { pos_world };
+                if let Some(fr) = &frustum
+                    && !fr.sphere_visible(bound_center, size_m * 1.15)
+                {
+                    continue;
+                }
                 let swimming = v[0] == "swim" && matches!(media, Media::Imported(_));
                 let posed_owned: Option<Vec<Object3d>> = match media {
                     Media::Imported(m)
@@ -642,13 +1078,18 @@ pub fn build_eye(
                         let clip_idx = v[9].as_u64().map(|n| n as usize);
                         let time = number(&v[10]);
                         let looping = v.get(11).and_then(Value::as_bool).unwrap_or(true);
-                        Some(m.pose_clip(clip_name, clip_idx, time, looping)?)
+                        Some(if floor_grounded {
+                            m.pose_clip_floor(clip_name, clip_idx, time, looping)?
+                        } else {
+                            m.pose_clip(clip_name, clip_idx, time, looping)?
+                        })
                     }
                     _ => None,
                 };
                 let models: &[Object3d] = match (&posed_owned, media) {
                     (Some(posed), _) => posed.as_slice(),
                     (_, Media::Imported(m)) if swimming => m.swimming_parts()?,
+                    (_, Media::Imported(m)) if floor_grounded => &m.floor_pieces,
                     (_, Media::Imported(m)) => &m.pieces,
                     (_, Media::Model(m)) => instances
                         .entry(key.into())
@@ -687,7 +1128,7 @@ pub fn build_eye(
         scene.camera.view_projection(aspect).is_some() && !scene.objects.is_empty(),
         crate::i18n::tr("3D 视图为空或无效", "Empty or invalid 3D view")
     );
-    scene.shadow = scene.camera.fitted_shadow(aspect, scene.light_direction, 45., 2048);
+    scene.shadow = scene.camera.fitted_shadow(aspect, scene.light_direction, shadow_span, 2048);
     Ok(scene)
 }
 
@@ -762,6 +1203,37 @@ mod tests {
         assert_eq!(scene.objects.len(), 2);
         assert_eq!(scene.objects[0].mesh.optics(), SurfaceOptics::Nacre);
         assert_eq!(scene.objects[1].mesh.optics(), SurfaceOptics::Sheer);
+        Ok(())
+    }
+
+    #[test]
+    fn terrain_and_water_have_upward_faces_and_open_world_shadow_span() -> Result<()> {
+        let heights = vec![
+            0.0_f32, 0.4, 0.9, 1.2, //
+            0.2, 0.8, 1.4, 1.6, //
+            0.1, 0.6, 1.1, 1.3, //
+            -0.2, 0.2, 0.5, 0.7,
+        ];
+        register_terrain("test_valley", 4, 4, 2.0, -3.0, -3.0, &heights, None, 0.0)?;
+        let cmds = vec![
+            serde_json::json!(["camera", 0, 8, 14, 0, 1, 0, 58]),
+            serde_json::json!(["light", 0.5, 0.9, 0.3, 0.42, "#c8e0f8", 180]),
+            serde_json::json!(["terrain", "test_valley", "#ffffff"]),
+            serde_json::json!(["water", 0, 0.1, 0, 12, 12, "#2e96b8", 1.25, 0.78]),
+        ];
+        let scene = build(&cmds, &BTreeMap::new(), 16. / 9., &[])?;
+        assert_eq!(scene.objects.len(), 2);
+        for obj in &scene.objects {
+            let pos = obj.mesh.positions();
+            for tri in obj.mesh.indices().chunks_exact(3) {
+                let a = Vec3::from(pos[tri[0] as usize]);
+                let b = Vec3::from(pos[tri[1] as usize]);
+                let c = Vec3::from(pos[tri[2] as usize]);
+                let face = (b - a).cross(c - a);
+                assert!(face.y > 0., "terrain/water triangle must face +Y, got {face:?}");
+            }
+        }
+        assert_eq!(scene.objects[1].mesh.optics(), SurfaceOptics::Nacre);
         Ok(())
     }
 }

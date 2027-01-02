@@ -709,7 +709,12 @@ function scene3D(canvas, decode, textures = []) {
         live.add(c[1]);
         actorPose(c, dt, advance);
         setRoot(identity);
-      } else if (k === "model" || k === "swim") {
+      } else if (k === "water") {
+        const prev = matOverride;
+        matOverride = [0.06, 0.08, 0.05, Number(c[8] ?? 0.78)];
+        draw(cube, matrix(c[1], c[2] - 0.06, c[3], c[4], 0.12, c[5], 0, 0, 0), c[6] || "#2e96b8");
+        matOverride = prev;
+      } else if (k === "model" || k === "modelFloor" || k === "swim") {
         const model = data.files[data.roles[c[1]]];
         if (!model || !model.mesh) continue;
         const sc = c[5] / model.scale;
@@ -717,7 +722,7 @@ function scene3D(canvas, decode, textures = []) {
         setRoot(matrix(c[2], c[3], c[4], sc, sc, sc, c[6], c[7], c[8]));
         let animMats = null,
           animShapes = null;
-        if (k === "model" && c.length > 9 && Array.isArray(model.anims) && model.anims.length) {
+        if ((k === "model" || k === "modelFloor") && c.length > 9 && Array.isArray(model.anims) && model.anims.length) {
           const sel = c[9],
             rawT = Number(c[10]) || 0,
             loop = c[11] !== false;

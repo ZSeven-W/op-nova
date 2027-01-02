@@ -994,7 +994,12 @@
         ellipsoid:(x,y,z,rx,ry,rz,color,yaw=0,pitch=0,roll=0)=>emit("ellipsoid",x,y,z,rx,ry,rz,color,yaw,pitch,roll),
         ortho:(x,y,z,tx,ty,tz,height=12)=>camera(x,y,z,tx,ty,tz,60,Math.max(.01,Math.min(20000,height))),
         actor:(id,x,y,z,opt={})=>emit("actor",String(id),x,y,z,valueOr(opt.yaw,0),valueOr(opt.height,1.82),valueOr(opt.runSpeed,0),valueOr(opt.weapon,"none"),!!opt.fire,valueOr(opt.color,"#556777")),
-        light:(x,y,z,ambient=.45,fog="#8898B3",distance=0)=>emit("light",x,y,z,ambient,fog,distance),
+        light:(x,y,z,ambient=.45,fog="#8898B3",distance=0,shadowSpan=0)=>
+            shadowSpan>0?emit("light",x,y,z,ambient,fog,distance,shadowSpan):emit("light",x,y,z,ambient,fog,distance),
+        terrainCreate:(id,cols,rows,cell,ox,oz,heights,colors=null,waterY=0)=>
+            native&&host&&host.terrain?!!host.terrain(String(id),cols|0,rows|0,+cell||1,+ox||0,+oz||0,heights,colors||null,+waterY||0):false,
+        terrainDraw:(id,color="#ffffff")=>emit("terrain",String(id),color),
+        water:(x,y,z,w,d,color="#2e96b8",time=0,opacity=0.78)=>emit("water",x,y,z,w,d,color,time,opacity),
         box:(x,y,z,w,h,d,color,yaw=0,pitch=0,roll=0)=>emit("box",x,y,z,w,h,d,color,yaw,pitch,roll),
         boxes:native ? host.boxes
                      : (coords,color)=>{if(!coords||!coords.length)return;for(let k=0;k+5<coords.length;k+=6)emit("box",coords[k],coords[k+1],coords[k+2],coords[k+3],coords[k+4],coords[k+5],color,0,0,0);},
@@ -1008,6 +1013,10 @@
             anim&&typeof anim==="object"
                 ? emit("model",role,x,y,z,size,yaw,pitch,roll,valueOr(anim.clip,0),valueOr(anim.time,0),anim.loop!==false)
                 : emit("model",role,x,y,z,size,yaw,pitch,roll),
+        modelFloor:(role,x,y,z,size,yaw=0,pitch=0,roll=0,anim=null)=>
+            anim&&typeof anim==="object"
+                ? emit("modelFloor",role,x,y,z,size,yaw,pitch,roll,valueOr(anim.clip,0),valueOr(anim.time,0),anim.loop!==false)
+                : emit("modelFloor",role,x,y,z,size,yaw,pitch,roll),
         rect:native ? host.rect
                     : (x,y,w,h,color,r=0)=>emit("rect",x,y,w,h,color,r),
         rects:native ? host.rects
@@ -1042,8 +1051,8 @@
     if (native) {
         const empty = Object.freeze({});
         const defaultPose = Object.freeze({ yaw: 0, pitch: 0, roll: 0, available: false });
-        const input = attachInputHelpers({ down: empty, hit: empty, mx: 0, my: 0, dx: 0, dy: 0, fire: false, click: false, touch: false, pose: defaultPose, pads: [] });
-        return function(dt, mx, my, dx, dy, fire, click, down, hit, pads) {
+        const input = attachInputHelpers({ down: empty, hit: empty, mx: 0, my: 0, dx: 0, dy: 0, fire: false, click: false, rmb: false, wheel: 0, touch: false, pose: defaultPose, pads: [] });
+        return function(dt, mx, my, dx, dy, fire, click, down, hit, pads, rmb, wheel) {
             stepTweens(dt);
             input.mx = mx;
             input.my = my;
@@ -1051,6 +1060,8 @@
             input.dy = dy;
             input.fire = fire;
             input.click = click;
+            input.rmb = !!rmb;
+            input.wheel = Number(wheel) || 0;
             input.down = down || empty;
             input.hit = hit || empty;
             input.pads = Array.isArray(pads) ? pads : [];

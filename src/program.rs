@@ -58,7 +58,7 @@ impl Program {
             )
         );
         ensure!(
-            !self.code.is_empty() && self.code.len() <= 96 * 1024,
+            !self.code.is_empty() && self.code.len() <= 256 * 1024,
             crate::i18n::tr("脚本为空或过长", "Script is empty or too long")
         );
         Ok(())
@@ -87,6 +87,9 @@ impl Program {
                         | "cone"
                         | "ring3d"
                         | "model"
+                        | "modelFloor"
+                        | "terrain"
+                        | "water"
                         | "actor"
                 )
             )
@@ -125,6 +128,8 @@ pub struct Input {
     pub dy: f32,
     pub fire: bool,
     pub click: bool,
+    pub rmb: bool,
+    pub wheel: f32,
 }
 impl Input {
     pub fn key(&mut self, key: &str, pressed: bool) {
@@ -581,6 +586,7 @@ pub struct Machine {
     pub input: Input,
     pub paused: bool,
     previous: Instant,
+    stepped: bool,
 }
 fn js_err(err: rquickjs::CaughtError<'_>) -> anyhow::Error {
     anyhow::anyhow!(tr_format!(
@@ -1298,6 +1304,65 @@ impl Machine {
                 let js_rect = unsafe { JsValue::from_raw(cx.clone(), raw_fn) };
                 host.set("rect", js_rect).catch(&cx).map_err(js_err)?;
             }
+            let terrain_fn = Function::new(
+                cx.clone(),
+                move |_cx: Ctx<'_>, args: Rest<JsValue<'_>>| -> rquickjs::Result<bool> {
+                    if args.0.len() < 7 {
+                        return Ok(false);
+                    }
+                    let id = args.0[0].as_string().and_then(|s| s.to_string().ok()).unwrap_or_default();
+                    let cols = js_to_f32(&args.0[1]) as i32;
+                    let rows = js_to_f32(&args.0[2]) as i32;
+                    let cell = js_to_f32(&args.0[3]);
+                    let ox = js_to_f32(&args.0[4]);
+                    let oz = js_to_f32(&args.0[5]);
+                    if cols < 2 || rows < 2 {
+                        return Ok(false);
+                    }
+                    let heights_val = &args.0[6];
+                    let heights: Vec<f32> = if let Some(ta) = heights_val
+                        .as_object()
+                        .and_then(|o| rquickjs::TypedArray::<f32>::from_object(o.clone()).ok())
+                    {
+                        let bytes = unsafe { ta.as_bytes() }.unwrap_or(&[]);
+                        bytes
+                            .chunks_exact(4)
+                            .map(|c| f32::from_ne_bytes([c[0], c[1], c[2], c[3]]))
+                            .collect()
+                    } else if let Some(arr) = heights_val.as_array() {
+                        let mut v = Vec::with_capacity(arr.len());
+                        for i in 0..arr.len() {
+                            v.push(js_to_f32(&arr.get::<JsValue<'_>>(i)?));
+                        }
+                        v
+                    } else {
+                        return Ok(false);
+                    };
+                    let colors: Option<Vec<[u8; 4]>> = args.0.get(7).and_then(|cv| {
+                        let ta = cv
+                            .as_object()
+                            .and_then(|o| rquickjs::TypedArray::<u8>::from_object(o.clone()).ok())?;
+                        let bytes = unsafe { ta.as_bytes() }.unwrap_or(&[]);
+                        Some(bytes.chunks_exact(4).map(|c| [c[0], c[1], c[2], c[3]]).collect())
+                    });
+                    let water_y = args.0.get(8).map(js_to_f32).unwrap_or(0.);
+                    let ok = crate::space::register_terrain(
+                        &id,
+                        cols as usize,
+                        rows as usize,
+                        cell,
+                        ox,
+                        oz,
+                        &heights,
+                        colors.as_deref(),
+                        water_y,
+                    )
+                    .is_ok();
+                    Ok(ok)
+                },
+            )
+            .catch(&cx)
+            .map_err(js_err)?;
             #[cfg(not(target_pointer_width = "64"))]
             host.set("rect", rect_fn).catch(&cx).map_err(js_err)?;
             host.set("rects", rects_fn).catch(&cx).map_err(js_err)?;
@@ -1321,6 +1386,7 @@ impl Machine {
             host.set("level", level_fn).catch(&cx).map_err(js_err)?;
             host.set("particles", particles_fn).catch(&cx).map_err(js_err)?;
             host.set("particlesDraw", particles_draw_fn).catch(&cx).map_err(js_err)?;
+            host.set("terrain", terrain_fn).catch(&cx).map_err(js_err)?;
             cx.globals().set("__nova_host", host).catch(&cx).map_err(js_err)?;
             #[cfg(target_pointer_width = "64")]
             let _guard = FastSinkGuard::enter(&sink);
@@ -1355,6 +1421,7 @@ impl Machine {
             input: Input { mx: spec.size().0 * 0.5, my: spec.size().1 * 0.5, ..Default::default() },
             paused: false,
             previous: Instant::now(),
+            stepped: false,
         };
         m.step(1. / 60.)?;
         Ok(m)
@@ -1373,7 +1440,9 @@ impl Machine {
         self.profiler.borrow_mut().begin_frame();
         let step_t0 = Instant::now();
         self.interrupts.set(0);
-        self.deadline.set(Instant::now() + Duration::from_millis(100));
+        let budget_ms = if self.stepped { 100 } else { 250 };
+        self.stepped = true;
+        self.deadline.set(Instant::now() + Duration::from_millis(budget_ms));
         self.ctx.with(|cx| -> Result<()> {
             let f: Function = cx.globals().get("__step").catch(&cx).map_err(js_err)?;
             let down: JsValue<'_> = if self.input.down.is_empty() {
@@ -1398,7 +1467,7 @@ impl Machine {
                 Some(snap) => json_to_js(&cx, snap).catch(&cx).map_err(js_err)?,
                 None => JsValue::new_null(cx.clone()),
             };
-            let mut args = Args::new(cx.clone(), 10);
+            let mut args = Args::new(cx.clone(), 12);
             args.push_args([dt, self.input.mx, self.input.my, self.input.dx, self.input.dy])
                 .catch(&cx)
                 .map_err(js_err)?;
@@ -1407,6 +1476,8 @@ impl Machine {
             args.push_arg(down).catch(&cx).map_err(js_err)?;
             args.push_arg(hit).catch(&cx).map_err(js_err)?;
             args.push_arg(pads_js).catch(&cx).map_err(js_err)?;
+            args.push_arg(self.input.rmb).catch(&cx).map_err(js_err)?;
+            args.push_arg(self.input.wheel).catch(&cx).map_err(js_err)?;
             #[cfg(target_pointer_width = "64")]
             let _guard = FastSinkGuard::enter(&self.sink);
             let call_res = f.call_arg::<()>(args);
@@ -1461,8 +1532,8 @@ impl Machine {
                     }
                 }
                 "camera" | "box" | "sphere" | "loft" | "ellipsoid" | "swim" | "cylinder" | "cone"
-                | "ring3d" | "model" | "light" | "pointLight" | "spotLight" | "sky" | "tonemap"
-                | "actor" | "material" | "xr" => true,
+                | "ring3d" | "model" | "modelFloor" | "terrain" | "water" | "light" | "pointLight"
+                | "spotLight" | "sky" | "tonemap" | "actor" | "material" | "xr" => true,
                 "rect" | "strokeRect" | "line" | "sprite" => {
                     c[1].is_number() || kind == "sprite" && c[1].is_string()
                 }
@@ -1507,6 +1578,7 @@ impl Machine {
         self.input.click = false;
         self.input.dx = 0.;
         self.input.dy = 0.;
+        self.input.wheel = 0.;
         Ok(())
     }
     pub fn tick(&mut self) -> bool {
