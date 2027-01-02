@@ -20,6 +20,7 @@ impl Render for Field {
             data: self.0.commands.clone(),
             packed: self.0.packed.clone(),
             art: Default::default(),
+            shaders: self.0.shaders.clone(),
         })
     }
 }

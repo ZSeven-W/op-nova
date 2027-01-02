@@ -29,6 +29,7 @@ struct Canvas {
     data: Rc<Vec<Value>>,
     packed: Rc<Vec<f32>>,
     art: BTreeMap<String, Media>,
+    shaders: Rc<std::cell::RefCell<crate::shader_dsl::ShaderLibrary>>,
 }
 impl IntoElement for Canvas {
     type Element = Self;
@@ -64,7 +65,19 @@ impl Element for Canvas {
         p: &mut dyn Painter,
     ) {
         let z = r.size.x / self.logical_width;
-        let pt = |x: &Value, y: &Value| r.origin + P::new(number(x), number(y)) * z;
+        let shake = self.data.iter().rev().find(|v| v[0] == "postfx" && v[1] == "shake");
+        let shake_off = shake.map_or(P::ZERO, |s| {
+            P::new(s[2].get("x").map(number).unwrap_or(0.) * z, s[2].get("y").map(number).unwrap_or(0.) * z)
+        });
+        let origin = r.origin + shake_off;
+        let pt = |x: &Value, y: &Value| origin + P::new(number(x), number(y)) * z;
+        let stereo_ipd = self
+            .data
+            .iter()
+            .rev()
+            .find(|v| v[0] == "xr")
+            .map(|v| number(&v[1]).clamp(0., 0.3))
+            .unwrap_or(0.);
         let mut models = 0;
         let mut drawn = false;
         let mut shapes = Vec::new();
@@ -77,10 +90,177 @@ impl Element for Canvas {
             match v[0].as_str().unwrap_or("") {
                 "camera" if !drawn => {
                     drawn = true;
-                    if let Ok(world) =
+                    if stereo_ipd > 0.001 {
+                        let hw = r.size.x * 0.5;
+                        let aspect = hw / r.size.y.max(1.);
+                        let left_r = Rect { origin: r.origin, size: P::new(hw, r.size.y) };
+                        let right_r =
+                            Rect { origin: r.origin + P::new(hw, 0.), size: P::new(hw, r.size.y) };
+                        if let Ok(wl) = crate::space::build_eye(
+                            &self.data,
+                            &self.art,
+                            aspect,
+                            &self.actors,
+                            -stereo_ipd * 0.5,
+                        ) {
+                            p.draw_scene_3d(left_r, std::sync::Arc::new(wl));
+                        }
+                        if let Ok(wr) = crate::space::build_eye(
+                            &self.data,
+                            &self.art,
+                            aspect,
+                            &self.actors,
+                            stereo_ipd * 0.5,
+                        ) {
+                            p.draw_scene_3d(right_r, std::sync::Arc::new(wr));
+                        }
+                        p.stroke_line(
+                            P::new(r.origin.x + hw, r.origin.y),
+                            P::new(r.origin.x + hw, r.origin.y + r.size.y),
+                            Color::rgba_u8(0, 0, 0, 0.7),
+                            2.,
+                        );
+                    } else if let Ok(world) =
                         crate::space::build(&self.data, &self.art, r.size.x / r.size.y, &self.actors)
                     {
                         p.draw_scene_3d(r, std::sync::Arc::new(world));
+                    }
+                }
+                "shader" if n(4) > 0. && n(5) > 0. => {
+                    let name = v[1].as_str().unwrap_or("");
+                    if let Some(compiled) = self.shaders.borrow().shaders.get(name) {
+                        let opts = &v[6];
+                        let res =
+                            opts.get("res").and_then(Value::as_u64).unwrap_or(64).clamp(16, 160) as u32;
+                        let t = opts.get("t").map(number).unwrap_or(0.);
+                        let mut u = [0.0_f32; 8];
+                        for (k, slot) in u.iter_mut().enumerate() {
+                            *slot = opts.get(format!("u{k}")).map(number).unwrap_or(0.);
+                        }
+                        let rgba = compiled.render_rgba(res, res, t, u);
+                        use std::hash::{DefaultHasher, Hash, Hasher};
+                        let mut h = DefaultHasher::new();
+                        name.hash(&mut h);
+                        res.hash(&mut h);
+                        t.to_bits().hash(&mut h);
+                        for v in u {
+                            v.to_bits().hash(&mut h);
+                        }
+                        let id = h.finish() ^ 0x5A0D_E700;
+                        let frame = jian_widgets::VideoFrame {
+                            width: res,
+                            height: res,
+                            id,
+                            rgba: std::sync::Arc::from(rgba),
+                        };
+                        let dest = Rect { origin: pos(2), size: P::new(n(4), n(5)) };
+                        let placement = jian_widgets::VideoFramePlacement {
+                            rect: dest,
+                            mode: jian_widgets::ImageDrawMode::Fill,
+                            adjustments: jian_widgets::ImageAdjustments::default(),
+                            opacity: 1.,
+                            corner_radius: 0.,
+                            transform: None,
+                            blend_mode: jian_widgets::ImageBlendMode::Normal,
+                            tile_scale: 1.,
+                        };
+                        p.draw_video_frame(id, &frame, placement);
+                    }
+                }
+                "postfx" => {
+                    let kind = v[1].as_str().unwrap_or("");
+                    let opts = &v[2];
+                    let opt_f = |k: &str, d: f32| {
+                        opts.get(k).and_then(Value::as_f64).map(|x| x as f32).unwrap_or(d)
+                    };
+                    match kind {
+                        "vignette" => {
+                            let strength = opt_f("strength", 0.45).clamp(0., 1.);
+                            let col = opts.get("color").map(color).unwrap_or(Color::rgba_u8(0, 0, 0, 1.));
+                            p.fill_round_rect_radial_gradient(
+                                r,
+                                0.,
+                                &[
+                                    (0., Color { a: 0., ..col }),
+                                    (0.55, Color { a: strength * 0.25, ..col }),
+                                    (1., Color { a: strength, ..col }),
+                                ],
+                                0.5,
+                                0.5,
+                                0.72,
+                                1.,
+                            );
+                        }
+                        "bloom" => {
+                            let intensity = opt_f("intensity", 0.25).clamp(0., 0.85);
+                            let col =
+                                opts.get("color").map(color).unwrap_or(Color::rgba_u8(255, 240, 210, 1.));
+                            p.fill_round_rect_radial_gradient(
+                                r,
+                                0.,
+                                &[
+                                    (0., Color { a: intensity * 0.45, ..col }),
+                                    (0.6, Color { a: intensity * 0.14, ..col }),
+                                    (1., Color { a: 0., ..col }),
+                                ],
+                                0.5,
+                                0.5,
+                                0.65,
+                                1.,
+                            );
+                        }
+                        "crt" => {
+                            let strength = opt_f("strength", 0.22).clamp(0., 0.8);
+                            let step = (opt_f("scanlines", 4.) * z).max(2.5);
+                            let line_col = Color::rgba_u8(0, 0, 0, strength);
+                            let mut y = r.origin.y;
+                            let end_y = r.origin.y + r.size.y;
+                            while y < end_y {
+                                p.fill_round_rect(
+                                    Rect { origin: P::new(r.origin.x, y), size: P::new(r.size.x, 1.) },
+                                    0.,
+                                    line_col,
+                                );
+                                y += step;
+                            }
+                        }
+                        "chromatic" => {
+                            let strength = opt_f("strength", 0.18).clamp(0., 0.6);
+                            let strip = (opt_f("offset", 6.) * z).clamp(2., 24.);
+                            p.fill_round_rect(
+                                Rect { origin: r.origin, size: P::new(strip, r.size.y) },
+                                0.,
+                                Color::rgba_u8(255, 30, 80, strength),
+                            );
+                            p.fill_round_rect(
+                                Rect {
+                                    origin: P::new(r.origin.x + r.size.x - strip, r.origin.y),
+                                    size: P::new(strip, r.size.y),
+                                },
+                                0.,
+                                Color::rgba_u8(30, 220, 255, strength),
+                            );
+                        }
+                        "grade" => {
+                            let col =
+                                opts.get("tint").map(color).unwrap_or(Color::rgba_u8(255, 220, 180, 0.15));
+                            let alpha = opt_f("strength", col.a.min(0.45)).clamp(0., 0.8);
+                            p.fill_round_rect(r, 0., Color { a: alpha, ..col });
+                        }
+                        "shockwave" => {
+                            let cx = r.origin.x + opt_f("x", self.logical_width * 0.5) * z;
+                            let cy = r.origin.y + opt_f("y", r.size.y * 0.5 / z.max(1e-4)) * z;
+                            let rad = opt_f("radius", 120.) * z;
+                            let w = (opt_f("width", 14.) * z).clamp(1., 64.);
+                            let col =
+                                opts.get("color").map(color).unwrap_or(Color::rgba_u8(160, 235, 255, 0.65));
+                            if rad > 0. {
+                                let sq =
+                                    Rect { origin: P::new(cx - rad, cy - rad), size: P::splat(rad * 2.) };
+                                p.stroke_round_rect(sq, rad, col, w);
+                            }
+                        }
+                        _ => {}
                     }
                 }
                 "gradient" if n(3) > 0. && n(4) > 0. => {
@@ -232,6 +412,7 @@ pub(super) fn game_frame(m: &crate::program::Machine, media: BTreeMap<String, Me
             data: m.commands.clone(),
             packed: m.packed.clone(),
             art: media,
+            shaders: m.shaders.clone(),
         });
     for t in m.commands.iter().filter(|v| v[0] == "text").take(96) {
         let Some(label) = t[1].as_str() else { continue };

@@ -22,6 +22,7 @@ mod imported;
 mod library;
 mod mini;
 mod motion;
+mod multiplayer;
 mod native_export;
 mod nav;
 mod package;
@@ -49,6 +50,7 @@ mod sculpt;
 mod setup;
 #[cfg(test)]
 mod setup_tests;
+mod shader_dsl;
 mod space;
 mod star_pack;
 mod starter;

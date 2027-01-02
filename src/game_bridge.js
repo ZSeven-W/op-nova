@@ -346,6 +346,31 @@
         clear:()=>navCall("clear",{}),
     });
 
+    const netCall=(op,args={})=>native&&host&&host.net?host.net(op,args):webHost&&webHost.net?webHost.net(op,args):null;
+    const netApi=Object.freeze({
+        host:(cfg={})=>netCall("host",cfg),
+        connect:(url,cfg={})=>netCall("connect",{url,...cfg}),
+        status:()=>netCall("status",{})||{connected:false,id:null,isHost:false,peers:[]},
+        sync:(data)=>!!netCall("sync",{data}),
+        broadcast:(data)=>!!netCall("broadcast",{data}),
+        send:(to,data)=>!!netCall("send",{to,data}),
+        poll:()=>netCall("poll",{})||[],
+        state:()=>netCall("state",{}),
+        close:()=>!!netCall("close",{}),
+    });
+    const shaderApi=Object.freeze({
+        define:(name,expr)=>{
+            if(native&&host&&host.shader)return !!host.shader(String(name),String(expr));
+            if(webHost&&webHost.shaders)return !!webHost.shaders.define(String(name),String(expr));
+            return false;
+        },
+        draw:(name,x,y,w,h,opts={})=>emit("shader",String(name).slice(0,32),x,y,w,h,opts||{}),
+    });
+    const xrApi=Object.freeze({
+        stereo:(ipd=0.064)=>emit("xr",Math.max(0.01,Math.min(0.3,Number(ipd)||0.064))),
+        off:()=>emit("xr",0),
+    });
+
     const gfx=Object.freeze({
         width:W, height:H, has:role=>art.has(role), ray,
         camera,project,unprojectY,param,sweepCircle,loft,
@@ -358,6 +383,11 @@
         phys2d:phys2dApi,
         phys3d:phys3dApi,
         nav:navApi,
+        net:netApi,
+        shader:shaderApi,
+        xr:xrApi,
+        material:(opts=null)=>emit("material",opts&&typeof opts==="object"?opts:null),
+        postfx:(name,opts={})=>emit("postfx",String(name||"").slice(0,24),opts||{}),
         swim:(role,x,y,z,size,yaw=0,pitch=0,roll=0,phase=0)=>emit("swim",role,x,y,z,size,yaw,pitch,roll,phase),
         ellipsoid:(x,y,z,rx,ry,rz,color,yaw=0,pitch=0,roll=0)=>emit("ellipsoid",x,y,z,rx,ry,rz,color,yaw,pitch,roll),
         ortho:(x,y,z,tx,ty,tz,height=12)=>camera(x,y,z,tx,ty,tz,60,Math.max(.01,Math.min(20000,height))),
@@ -399,7 +429,8 @@
     })();
     if (native) {
         const empty = Object.freeze({});
-        const input = { down: empty, hit: empty, mx: 0, my: 0, dx: 0, dy: 0, fire: false, click: false, touch: false };
+        const defaultPose = Object.freeze({ yaw: 0, pitch: 0, roll: 0, available: false });
+        const input = { down: empty, hit: empty, mx: 0, my: 0, dx: 0, dy: 0, fire: false, click: false, touch: false, pose: defaultPose };
         return function(dt, mx, my, dx, dy, fire, click, down, hit) {
             stepTweens(dt);
             input.mx = mx;
@@ -420,6 +451,7 @@
         calls=0;
         const input=decode(keys);
         input.touch=!!input.touch;
+        if(!input.pose)input.pose={yaw:0,pitch:0,roll:0,available:false};
         step(dt,observe ? observe(input) : input,gfx);
         return encode([output,done]);
     };
